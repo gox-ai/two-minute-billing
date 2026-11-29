@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ChevronDownIcon, MonitorIcon, SmartphoneIcon, TextIcon } from "lucide-react";
+import { BracesIcon, ChevronDownIcon, MonitorIcon, SmartphoneIcon, TextIcon } from "lucide-react";
 import { ActionForm } from "@/components/form/action-form";
 import { Field } from "@/components/form/field";
 import { SubmitButton } from "@/components/form/submit-button";
@@ -19,8 +19,12 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   Dialog,
   DialogContent,
@@ -189,8 +193,7 @@ export function TemplateEditor({
   const errors = issues.filter((i) => i.severity === "error");
   const fieldIssues = (f: FieldKey) => issues.filter((i) => i.field === f);
 
-  // ── inserting variables into whichever field was last focused ──────────────────
-  const focused = React.useRef<FieldKey>("body");
+  // ── inserting variables: each field carries its own menu ──────────────────────
   const bodyRef = React.useRef<RichBodyHandle>(null);
   const htmlRef = React.useRef<HTMLTextAreaElement>(null);
   const footerRef = React.useRef<RichBodyHandle>(null);
@@ -221,8 +224,7 @@ export function TemplateEditor({
     });
   }
 
-  function insert(open: string, close?: string) {
-    const f = focused.current;
+  function insert(f: FieldKey, open: string, close?: string) {
     if (f === "body" || f === "footer") {
       const rich = (f === "body" ? bodyRef : footerRef).current;
       if (mode === "visual") {
@@ -246,7 +248,21 @@ export function TemplateEditor({
     () => Object.fromEntries(template.variables.map((v) => [v.key, v.label])),
     [template.variables],
   );
-  const [fallbackFor, setFallbackFor] = React.useState<string | null>(null);
+  const [fallbackFor, setFallbackFor] = React.useState<{ key: string; field: FieldKey } | null>(
+    null,
+  );
+  const variableMenu = (field: FieldKey, fieldLabel: string, look: "toolbar" | "field") => (
+    <VariableMenu
+      variables={template.variables}
+      fieldLabel={fieldLabel}
+      look={look}
+      onInsert={(key) => insert(field, `{{${key}}}`)}
+      onFallback={(key) => setFallbackFor({ key, field })}
+      onSection={(key, negate) =>
+        insert(field, `{{#${negate ? "unless" : "if"} ${key}}}`, `{{/${negate ? "unless" : "if"}}}`)
+      }
+    />
+  );
 
   const statusMeta = template.inherits_from
     ? "Using your Invoice issued wording"
@@ -296,13 +312,13 @@ export function TemplateEditor({
 
           <div className="px-5 py-4">
             <IssueField name="subject" label="Subject" issues={fieldIssues("subject")}>
-              <Input
+              <VariableInput
                 ref={subjectRef}
                 name="subject_edit"
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
-                onFocus={() => (focused.current = "subject")}
                 maxLength={500}
+                menu={variableMenu("subject", "subject", "field")}
               />
             </IssueField>
           </div>
@@ -314,26 +330,29 @@ export function TemplateEditor({
               help="The bold line at the top of the email."
               issues={fieldIssues("heading")}
             >
-              <Input
+              <VariableInput
                 ref={headingRef}
                 name="heading_edit"
                 value={heading}
                 onChange={(e) => setHeading(e.target.value)}
-                onFocus={() => (focused.current = "heading")}
                 maxLength={200}
+                menu={variableMenu("heading", "heading", "field")}
               />
             </IssueField>
           </div>
 
           <div className="space-y-2 px-5 py-4">
-            <span className="text-sm font-medium">Message</span>
+            <div className="flex min-h-8 items-center justify-between gap-3">
+              <span className="text-sm font-medium">Message</span>
+              {mode === "html" ? variableMenu("body", "message", "toolbar") : null}
+            </div>
             {mode === "visual" ? (
               <RichBodyEditor
                 ref={bodyRef}
                 value={body}
                 seed={bodySeed}
                 onChange={setBody}
-                onFocus={() => (focused.current = "body")}
+                toolbarEnd={variableMenu("body", "message", "toolbar")}
                 labels={labels}
                 portalLinkable={template.variables.some((v) => v.key === "portalUrl")}
                 invalid={fieldIssues("body").some((i) => i.severity === "error")}
@@ -344,7 +363,6 @@ export function TemplateEditor({
                 aria-label="Email body HTML"
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
-                onFocus={() => (focused.current = "body")}
                 rows={14}
                 maxLength={20000}
                 className="font-mono text-sm"
@@ -360,13 +378,16 @@ export function TemplateEditor({
           </div>
 
           <div className="space-y-2 px-5 py-4">
-            <div>
-              <span className="text-sm font-medium">Footer</span>
-              <p className="text-xs text-muted-foreground">
-                {footer.trim()
-                  ? "The footer of this email. It replaces your business footer."
-                  : "Empty, so this email uses your business footer from Sender settings. To give this email its own footer, type it here."}
-              </p>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <span className="text-sm font-medium">Footer</span>
+                <p className="text-xs text-muted-foreground">
+                  {footer.trim()
+                    ? "The footer of this email. It replaces your business footer."
+                    : "Empty, so this email uses your business footer from Sender settings. To give this email its own footer, type it here."}
+                </p>
+              </div>
+              {mode === "html" ? variableMenu("footer", "footer", "toolbar") : null}
             </div>
             {mode === "visual" ? (
               <RichBodyEditor
@@ -374,7 +395,7 @@ export function TemplateEditor({
                 value={footer}
                 seed={bodySeed}
                 onChange={setFooter}
-                onFocus={() => (focused.current = "footer")}
+                toolbarEnd={variableMenu("footer", "footer", "toolbar")}
                 labels={labels}
                 portalLinkable={template.variables.some((v) => v.key === "portalUrl")}
                 invalid={fieldIssues("footer").some((i) => i.severity === "error")}
@@ -386,7 +407,6 @@ export function TemplateEditor({
                 aria-label="Email footer HTML"
                 value={footer}
                 onChange={(e) => setFooter(e.target.value)}
-                onFocus={() => (focused.current = "footer")}
                 rows={5}
                 maxLength={20000}
                 className="font-mono text-sm"
@@ -413,15 +433,6 @@ export function TemplateEditor({
           </div>
         </SettingsCard>
 
-        <VariablePalette
-          variables={template.variables}
-          onInsert={(key) => insert(`{{${key}}}`)}
-          onFallback={(key) => setFallbackFor(key)}
-          onSection={(key, negate) =>
-            insert(`{{#${negate ? "unless" : "if"} ${key}}}`, `{{/${negate ? "unless" : "if"}}}`)
-          }
-        />
-
         <LayoutCard
           hasAction={hasAction}
           defaultCtaLabel={template.default_cta_label}
@@ -429,7 +440,7 @@ export function TemplateEditor({
           ctaLabel={ctaLabel}
           setCtaLabel={setCtaLabel}
           ctaRef={ctaRef}
-          onCtaFocus={() => (focused.current = "cta_label")}
+          ctaMenu={variableMenu("cta_label", "button text", "field")}
           ctaIssues={fieldIssues("cta_label")}
           showFacts={showFacts}
           setShowFacts={setShowFacts}
@@ -496,12 +507,13 @@ export function TemplateEditor({
       <PreviewPane preview={preview} pending={pending} error={previewError} />
 
       <FallbackDialog
-        varKey={fallbackFor}
-        label={fallbackFor ? tokenLabel(`{{${fallbackFor}}}`, labels) : ""}
+        varKey={fallbackFor?.key ?? null}
+        label={fallbackFor ? tokenLabel(`{{${fallbackFor.key}}}`, labels) : ""}
         onClose={() => setFallbackFor(null)}
         onInsert={(key, text) => {
+          const field = fallbackFor?.field ?? "body";
           setFallbackFor(null);
-          insert(`{{${key} | default: "${text.replace(/["{}<>]/g, "")}"}}`);
+          insert(field, `{{${key} | default: "${text.replace(/["{}<>]/g, "")}"}}`);
         }}
       />
     </div>
@@ -648,80 +660,130 @@ function IssueList({ issues }: { issues: Issue[] }) {
   );
 }
 
-function VariablePalette({
+/** A text input with its variable menu beside it. `Field` passes id and aria props through. */
+function VariableInput({
+  menu,
+  className,
+  ...props
+}: React.ComponentProps<typeof Input> & { menu: React.ReactNode }) {
+  return (
+    <div className="flex max-w-full items-center gap-2">
+      <Input {...props} className={cn("min-w-0 flex-1", className)} />
+      {menu}
+    </div>
+  );
+}
+
+/**
+ * Inserts a variable into the one field it sits on, at that field's cursor. A
+ * "sometimes empty" variable also offers a fallback and show-only-when sections.
+ */
+function VariableMenu({
   variables,
+  fieldLabel,
+  look,
   onInsert,
   onFallback,
   onSection,
 }: {
   variables: TemplateEditorTemplate["variables"];
+  fieldLabel: string;
+  look: "toolbar" | "field";
   onInsert: (key: string) => void;
   onFallback: (key: string) => void;
   onSection: (key: string, negate: boolean) => void;
 }) {
-  const groups = [
-    { title: "Always set", items: variables.filter((v) => v.always) },
-    { title: "Sometimes empty", items: variables.filter((v) => !v.always) },
-  ].filter((g) => g.items.length);
+  // After an insert the field takes focus back, so the trigger must not.
+  const picked = React.useRef(false);
+  const always = variables.filter((v) => v.always);
+  const sometimes = variables.filter((v) => !v.always);
+  const label = `Insert a variable in the ${fieldLabel}`;
+  const pick = (run: () => void) => () => {
+    picked.current = true;
+    run();
+  };
+  const sample = (v: TemplateEditorTemplate["variables"][number]) =>
+    v.sample ? (
+      <span className="ml-auto max-w-32 truncate pl-3 text-xs text-muted-foreground">
+        {v.sample}
+      </span>
+    ) : null;
+
+  const trigger =
+    look === "toolbar" ? (
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        aria-label={label}
+        onMouseDown={(e) => e.preventDefault()}
+      >
+        <BracesIcon className="size-4" />
+        Variable
+        <ChevronDownIcon className="size-3.5 text-muted-foreground" />
+      </Button>
+    ) : (
+      <Button
+        type="button"
+        variant="outline"
+        size="icon"
+        aria-label={label}
+        onMouseDown={(e) => e.preventDefault()}
+        className="shrink-0"
+      >
+        <BracesIcon className="size-4" />
+      </Button>
+    );
 
   return (
-    <SettingsCard title="Insert a variable" meta="Goes at the last cursor position" padded>
-      <div className="space-y-3">
-        <p className="m-0 text-sm text-muted-foreground">
-          Use variables in the subject, heading, message, footer or button text. Use the arrow to
-          add a fallback, or to show text only when a value is set.
-        </p>
-        {groups.map((g) => (
-          <div key={g.title} className="space-y-1.5">
-            <div className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-              {g.title}
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {g.items.map((v) => (
-                <div key={v.key} className="flex overflow-hidden rounded-md border">
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => onInsert(v.key)}
-                    className="touch-target relative px-2 py-1 text-xs hover:bg-muted"
-                    title={v.sample ? `e.g. ${v.sample}` : `{{${v.key}}}`}
-                  >
-                    {v.label}
-                  </button>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <button
-                        type="button"
-                        onMouseDown={(e) => e.preventDefault()}
-                        aria-label={`More ways to insert ${v.label}`}
-                        className="touch-target relative border-l px-1 text-muted-foreground hover:bg-muted"
-                      >
-                        <ChevronDownIcon className="size-3.5" />
-                      </button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start" onCloseAutoFocus={(e) => e.preventDefault()}>
-                      <DropdownMenuLabel className="font-mono text-xs">{`{{${v.key}}}`}</DropdownMenuLabel>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem onSelect={() => onInsert(v.key)}>Insert</DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => onFallback(v.key)}>
-                        Insert with a fallback…
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem onSelect={() => onSection(v.key, false)}>
-                        Show selection only when set
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => onSection(v.key, true)}>
-                        Show selection only when empty
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
-              ))}
-            </div>
-          </div>
+    <DropdownMenu>
+      {look === "field" ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
+          </TooltipTrigger>
+          <TooltipContent>Insert a variable</TooltipContent>
+        </Tooltip>
+      ) : (
+        <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
+      )}
+      <DropdownMenuContent
+        align="end"
+        className="w-72"
+        onCloseAutoFocus={(e) => {
+          if (picked.current) e.preventDefault();
+          picked.current = false;
+        }}
+      >
+        {always.length ? <DropdownMenuLabel>Always set</DropdownMenuLabel> : null}
+        {always.map((v) => (
+          <DropdownMenuItem key={v.key} onSelect={pick(() => onInsert(v.key))}>
+            {v.label}
+            {sample(v)}
+          </DropdownMenuItem>
         ))}
-      </div>
-    </SettingsCard>
+        {always.length && sometimes.length ? <DropdownMenuSeparator /> : null}
+        {sometimes.length ? <DropdownMenuLabel>Sometimes empty</DropdownMenuLabel> : null}
+        {sometimes.map((v) => (
+          <DropdownMenuSub key={v.key}>
+            <DropdownMenuSubTrigger>{v.label}</DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              <DropdownMenuItem onSelect={pick(() => onInsert(v.key))}>Insert</DropdownMenuItem>
+              <DropdownMenuItem onSelect={pick(() => onFallback(v.key))}>
+                Insert with a fallback…
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={pick(() => onSection(v.key, false))}>
+                Show selection only when set
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={pick(() => onSection(v.key, true))}>
+                Show selection only when empty
+              </DropdownMenuItem>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -836,7 +898,7 @@ function LayoutCard({
   ctaLabel,
   setCtaLabel,
   ctaRef,
-  onCtaFocus,
+  ctaMenu,
   ctaIssues,
   showFacts,
   setShowFacts,
@@ -850,7 +912,7 @@ function LayoutCard({
   ctaLabel: string;
   setCtaLabel: (v: string) => void;
   ctaRef: React.RefObject<HTMLInputElement | null>;
-  onCtaFocus: () => void;
+  ctaMenu: React.ReactNode;
   ctaIssues: Issue[];
   showFacts: boolean;
   setShowFacts: (v: boolean) => void;
@@ -888,15 +950,15 @@ function LayoutCard({
             }
             issues={ctaIssues}
           >
-            <Input
+            <VariableInput
               ref={ctaRef}
               name="cta_label_edit"
               value={ctaLabel}
               placeholder={defaultCtaLabel ?? ""}
               onChange={(e) => setCtaLabel(e.target.value)}
-              onFocus={onCtaFocus}
               maxLength={60}
               className="max-w-72"
+              menu={ctaMenu}
             />
           </IssueField>
         </div>

@@ -1,4 +1,5 @@
 import { syncMeterBilling } from "./meter-billing";
+import { repeatedProduct, repeatedProductMessage } from "./item-set";
 import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { withTenant } from "@/platform/db";
 import { publicId } from "@/platform/ids";
@@ -480,6 +481,12 @@ export async function addSubscriptionItem(input: {
    * scheduled.
    */
   invoiceImmediately?: boolean;
+  /**
+   * Items the same edit removes right after this add (`applyItemOperations` adds before it
+   * removes). Not counted by the one-line-per-add-on rule, so moving an add-on to another
+   * of its prices as add + remove is allowed.
+   */
+  removedNextItemIds?: readonly string[];
   now: Date;
 }): Promise<{
   item: typeof subscriptionItems.$inferSelect;
@@ -503,6 +510,36 @@ export async function addSubscriptionItem(input: {
     { monthlyUsage: sub.billUsageMonthly },
   );
   if (cadenceReason) throw new SubscriptionError(cadenceReason);
+  {
+    const present = await withTenant(organizationId, (tx) =>
+      tx
+        .select({
+          itemId: subscriptionItems.publicId,
+          productId: prices.productId,
+          kind: products.kind,
+        })
+        .from(subscriptionItems)
+        .innerJoin(prices, eq(subscriptionItems.priceId, prices.id))
+        .innerJoin(products, eq(prices.productId, products.id))
+        .where(eq(subscriptionItems.subscriptionId, sub.id)),
+    );
+    const [own] = await withTenant(organizationId, (tx) =>
+      tx
+        .select({ kind: products.kind })
+        .from(products)
+        .where(eq(products.id, input.price.productId))
+        .limit(1),
+    );
+    const leaving = new Set(input.removedNextItemIds ?? []);
+    const repeat = repeatedProduct(
+      [
+        ...present.filter((r) => !leaving.has(r.itemId)).map((r) => ({ ...r, pricePublicId: "" })),
+        { productId: input.price.productId, kind: own?.kind, pricePublicId: input.price.publicId },
+      ],
+      present,
+    );
+    if (repeat) throw new SubscriptionError(repeatedProductMessage(repeat));
+  }
   if (input.customAmountMinor != null) {
     if (!isOverridable(input.price.model)) {
       throw new SubscriptionError(

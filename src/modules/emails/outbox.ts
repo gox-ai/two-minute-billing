@@ -931,12 +931,6 @@ async function resolveSubscription(c: EventCtx, emailType: EmailType): Promise<T
   if (!sub) return null;
   const customerId = sub.customerId;
 
-  // The non-payment cancellation template speaks only of the cancellation itself
-  // (TEMPLATE_VARS: common + reason), so it takes none of the lifecycle vars below.
-  if (emailType === "subscription_canceled_nonpayment") {
-    return { customerId, vars: { reason: sub.cancelReason ?? cancelReasonOf(c.ev) } };
-  }
-
   const base: Partial<RenderVars> = {
     subscriptionId: sub.publicId,
     planName: await planNameFor(c.tx, sub.id),
@@ -1002,6 +996,15 @@ async function resolveSubscription(c: EventCtx, emailType: EmailType): Promise<T
           ...base,
           cancelDate: localDate(sub.canceledAt ?? c.at, c.tz),
           reason: sub.cancelReason ?? sub.cancelReasonCode ?? undefined,
+        },
+      };
+    case "subscription_canceled_nonpayment":
+      return {
+        customerId,
+        vars: {
+          ...base,
+          cancelDate: localDate(sub.canceledAt ?? c.at, c.tz),
+          reason: sub.cancelReason ?? cancelReasonOf(c.ev),
         },
       };
     // ── trial lifecycle. All three state the trial's own boundary, and TEMPLATE_VARS

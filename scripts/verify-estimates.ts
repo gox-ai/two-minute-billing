@@ -590,6 +590,80 @@ const creditLegsAccountForTheNote = (label: string, est: Estimate) => {
       /Billing period mismatch/.test(createRefused),
     ],
   );
+
+  // One line per add-on: its monthly AND its yearly price is the add-on charged twice.
+  // Refused on create, the estimates, a composition edit and a single add; moving the line
+  // to its other price (or add + remove in one edit) stays legal.
+  const refusal = async (fn: () => Promise<unknown>): Promise<string> => {
+    try {
+      await fn();
+      return "";
+    } catch (e) {
+      return (e as Error).message;
+    }
+  };
+  const twice = /already on this subscription/;
+  const c3 = await createCustomer({ ...ctx, email: "estrepeat@a.com" });
+  const both = [
+    { price: yearPrice, quantity: 1 },
+    { price: seatMonthly, quantity: 1 },
+    { price: seatYearly, quantity: 1 },
+  ];
+  const seatItem = booked.find((i) => i.priceId === seatMonthly.id)!;
+  const repeatEst = await refusal(() =>
+    estimateNewSubscription({ ...ctx, customerId: c3.id, items: both, now: new Date() }),
+  );
+  const repeatCreate = await refusal(() =>
+    createSubscription({ ...ctx, customerId: c3.id, items: both, now: new Date() }),
+  );
+  const repeatChangeEst = await refusal(() =>
+    estimateChange({
+      ...ctx,
+      subscriptionId: subscription.id,
+      now: new Date(),
+      changes: [],
+      adds: [{ priceId: seatYearly.publicId, quantity: 1 }],
+    }),
+  );
+  const repeatChange = await refusal(() =>
+    changeSubscription({
+      ...ctx,
+      subscriptionId: subscription.id,
+      now: new Date(),
+      changes: [],
+      adds: [{ priceId: seatYearly.publicId, quantity: 1 }],
+    }),
+  );
+  const repeatAdd = await refusal(() =>
+    addSubscriptionItem({
+      ...ctx,
+      subscriptionId: subscription.id,
+      price: seatYearly,
+      quantity: 1,
+      now: new Date(),
+    }),
+  );
+  const swapEst = await refusal(() =>
+    estimateChange({
+      ...ctx,
+      subscriptionId: subscription.id,
+      now: new Date(),
+      changes: [],
+      adds: [{ priceId: seatYearly.publicId, quantity: 1 }],
+      removes: [seatItem.publicId],
+    }),
+  );
+  console.log(
+    `repeat: est="${repeatEst.slice(0, 50)}" create="${repeatCreate.slice(0, 50)}" change="${repeatChange.slice(0, 50)}" add="${repeatAdd.slice(0, 50)}" swap="${swapEst.slice(0, 50)}"`,
+  );
+  checks.push(
+    ["one add-on on two lines: refused by the new-subscription estimate", twice.test(repeatEst)],
+    ["one add-on on two lines: refused by create", twice.test(repeatCreate)],
+    ["one add-on on two lines: refused by the change estimate", twice.test(repeatChangeEst)],
+    ["one add-on on two lines: refused by a composition edit", twice.test(repeatChange)],
+    ["one add-on on two lines: refused by a single add", twice.test(repeatAdd)],
+    ["add-on moved to its other price by add + remove: allowed", swapEst === ""],
+  );
 }
 
 // ── the same fold, but reached by a plan CHANGE rather than at create ────────────
@@ -2075,6 +2149,8 @@ const moneyRowCounts = async () =>
     quantity: 10,
     now: changeAt,
     invoiceImmediately: true,
+    // As `applyItemOperations` passes it: the line this add replaces goes next.
+    removedNextItemIds: [B.connItem.publicId],
   });
   await removeSubscriptionItem({
     ...cctx,
@@ -2165,6 +2241,18 @@ const moneyRowCounts = async () =>
     amountMinor: 1500,
     interval: "month",
   });
+  // The add-on the adds-only calls attach: a second line of `seatPrice` is refused.
+  const extraProd = await createProduct({ ...ctx, name: "Solo extras", kind: "addon" });
+  const extraPrice = await createPrice({
+    ...ctx,
+    productId: extraProd.id,
+    name: "Solo extra monthly",
+    type: "recurring",
+    model: "per_unit",
+    currency: "USD",
+    amountMinor: 1500,
+    interval: "month",
+  });
   const termStart = new Date("2026-08-01T00:00:00.000Z");
   const at = new Date("2026-08-16T00:00:00.000Z");
 
@@ -2205,21 +2293,21 @@ const moneyRowCounts = async () =>
     subscriptionId: addA.subscriptionId,
     now: at,
     changes: [],
-    adds: [{ priceId: seatPrice.publicId, quantity: 2 }],
+    adds: [{ priceId: extraPrice.publicId, quantity: 2 }],
   });
   const addViaChange = await changeSubscription({
     ...ctx,
     subscriptionId: addA.subscriptionId,
     now: at,
     changes: [],
-    adds: [{ priceId: seatPrice.publicId, quantity: 2 }],
+    adds: [{ priceId: extraPrice.publicId, quantity: 2 }],
     invoiceImmediately: true,
   });
   const addB = await mk("adds-only-item@a.com");
   const { invoice: addViaItems } = await addSubscriptionItem({
     ...ctx,
     subscriptionId: addB.subscriptionId,
-    price: seatPrice,
+    price: extraPrice,
     quantity: 2,
     now: at,
     invoiceImmediately: true,

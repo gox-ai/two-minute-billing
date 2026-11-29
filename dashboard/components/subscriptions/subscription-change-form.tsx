@@ -68,6 +68,7 @@ import type {
   SubscriptionChangeLine,
 } from "@/lib/api/subscriptions";
 import { differentialAmount, type DifferentialRule } from "@/lib/differential";
+import { cadenceCompatible, cycleNoun, foldMultiple } from "@/lib/cadence";
 import { creditLegSentences, creditNarrativeFromEstimate } from "@/lib/credit-legs";
 import {
   applySubscriptionChangeAction,
@@ -323,6 +324,18 @@ export function SubscriptionChangeForm({
   const planLine = lines.find((l) => !("removed" in l && l.removed) && kindOf(l.price) === "plan");
   const planProduct = planLine ? productOfPrice(planLine.price) : undefined;
   const planPrice = planLine ? priceById.get(planLine.price) : undefined;
+  /** The plan price the stored item snapshots were folded on: the one before this edit. */
+  const storedPlanPrice =
+    planLine && planLine.kind === "existing" ? priceById.get(planLine.originalPrice) : planPrice;
+  /**
+   * ×N a non-plan line's own-cadence rate is billed at on `cycle` (₹800/month on a yearly
+   * plan → ×12), as the engine folds it. 1 for the plan and for anything not folded.
+   */
+  const foldFor = (l: Line, cycle: Price | undefined): number => {
+    const p = priceById.get(l.price);
+    if (!p || !cycle || kindOf(l.price) === "plan") return 1;
+    return foldMultiple({ interval: cycle.interval, interval_count: cycle.interval_count }, p);
+  };
 
   // ── PRODUCT GROUP ──────────────────────────────────────────────────────────
   //
@@ -355,7 +368,10 @@ export function SubscriptionChangeForm({
    *   1. explicit override typed into the row
    *   2. an existing item's stored snapshot (only while its price is unchanged) —
    *      this reflects any prior custom price / differential and fixes the bug
-   *      where overridden addons rendered ₹0.00 against the catalog price
+   *      where overridden addons rendered ₹0.00 against the catalog price. The
+   *      snapshot is folded into the cycle (×12 for a monthly add-on on a yearly
+   *      plan), so it is unfolded here: this is the rate the field shows and posts,
+   *      and the engine folds a posted rate again
    *   3. the plan-specific differential price for an addon, if configured
    *   4. the catalog list price
    */
@@ -363,7 +379,7 @@ export function SubscriptionChangeForm({
     if (l.unit_price_minor !== "") return Number(l.unit_price_minor);
     const price = priceById.get(l.price);
     if (l.kind === "existing" && l.price === l.originalPrice && l.itemUnitMinor != null)
-      return l.itemUnitMinor;
+      return Math.round(l.itemUnitMinor / foldFor(l, storedPlanPrice));
     if (price && kindOf(l.price) === "addon") {
       const diff = differentialAmount(
         differentials,
@@ -392,6 +408,10 @@ export function SubscriptionChangeForm({
     );
     return diff ?? price.amount_minor ?? null;
   };
+
+  /** What a line bills for one cycle: own-cadence rate × quantity × its fold. */
+  const lineAmountMinor = (l: Line): number =>
+    effectiveUnitMinor(l) * (l.quantity || 1) * foldFor(l, planPrice);
 
   // Billing frequency change on the plan line — server auto-resets the term when true.
   const planOriginalPrice =
@@ -1492,7 +1512,7 @@ export function SubscriptionChangeForm({
   // inventing them. Everything else must use `renewalDueMinor` below.
   const reactivationTermMinor = lines
     .filter((l) => !(l.kind === "existing" && l.removed) && l.price && billsUpFront(l.price))
-    .reduce((sum, l) => sum + effectiveUnitMinor(l) * (l.quantity || 1), 0);
+    .reduce((sum, l) => sum + lineAmountMinor(l), 0);
   // The engine's own answer for "Next invoice of …": the post-change composition with
   // tax and coupons in, net of the credit this change hands forward.
   //
@@ -1806,8 +1826,8 @@ export function SubscriptionChangeForm({
         .map((l) => ({
           description: nameOfPrice(l.price),
           units: isQuantityBased(priceById.get(l.price)?.model) ? l.quantity || 1 : null,
-          unitPriceMinor: effectiveUnitMinor(l),
-          amountMinor: effectiveUnitMinor(l) * (l.quantity || 1),
+          unitPriceMinor: effectiveUnitMinor(l) * foldFor(l, planPrice),
+          amountMinor: lineAmountMinor(l),
         }));
   // Ending the trial with no item edits: the change estimate is never called (nothing to
   // prorate), so ITEMISE the first-term invoice from the renewal estimate instead of
@@ -2099,15 +2119,40 @@ export function SubscriptionChangeForm({
         p.active !== false &&
         p.kind === kind &&
         inGroup(p) &&
-        (kind !== "addon" || applicableAddonIds.has(p.id)),
+        (kind !== "addon" || (applicableAddonIds.has(p.id) && !presentAddonIds.has(p.id))),
     );
+  /**
+   * Add-ons already on a line. A subscription has one line per add-on (the engine refuses
+   * a second): another price of it is a price change on that line, from its ⋮ menu.
+   */
+  const presentAddonIds = new Set(
+    lines
+      .filter(
+        (l) => !(l.kind === "existing" && l.removed) && l.price && kindOf(l.price) === "addon",
+      )
+      .map((l) => priceById.get(l.price)?.product)
+      .filter((id): id is string => !!id),
+  );
   /**
    * The prices attachable to this subscription: its currency only — the backend
    * rejects a cross-currency change, so offering another one would defer the
    * rejection to submit. With one currency the picker drops that step.
    */
   const catalogPricesFor = (productId: string): Price[] =>
-    prices.filter((p) => p.product === productId && p.active !== false && p.currency === currency);
+    prices.filter(
+      (p) =>
+        p.product === productId &&
+        p.active !== false &&
+        p.currency === currency &&
+        // A non-plan price must fit the plan's cycle (exact, or a shorter period that
+        // divides it), as on the create form; the engine refuses anything else on Save.
+        (!planPrice ||
+          productById.get(productId)?.kind === "plan" ||
+          cadenceCompatible(
+            { interval: planPrice.interval, interval_count: planPrice.interval_count },
+            p,
+          )),
+    );
 
   /**
    * Price-per-unit input adapter: the field edits MAJOR units; state stays minor.
@@ -2205,6 +2250,7 @@ export function SubscriptionChangeForm({
       // plan — it still has to appear in its own picker.
       products:
         product && !catalog.some((p) => p.id === product.id) ? [product, ...catalog] : catalog,
+      // (`catalog` already leaves out the other add-ons on this subscription.)
       startAt,
       search: kind === "charge" ? "Search charges…" : "Search addons…",
       confirm: "Save",
@@ -2216,7 +2262,18 @@ export function SubscriptionChangeForm({
     const prod = l.price ? productOfPrice(l.price) : undefined;
     const price = l.price ? priceById.get(l.price) : undefined;
     const isRemoved = l.kind === "existing" && l.removed;
-    const lineTotal = effectiveUnitMinor(l) * (l.quantity || 1);
+    const lineTotal = lineAmountMinor(l);
+    const fold = foldFor(l, planPrice);
+    const repeated =
+      !isRemoved &&
+      slot === "addon" &&
+      !!price &&
+      lines.filter(
+        (o) =>
+          !(o.kind === "existing" && o.removed) &&
+          o.price &&
+          priceById.get(o.price)?.product === price.product,
+      ).length > 1;
     const isPlan = slot === "plan";
     const qtyBased = isQuantityBased(price?.model);
 
@@ -2279,10 +2336,20 @@ export function SubscriptionChangeForm({
         // to the cadence. The chip is gone rather than corrected: every line shares one
         // currency — the engine refuses otherwise — so the table heading states it once.
         name={displayName}
-        subtitle={lineSubtitle(price?.interval, slot)}
+        subtitle={lineSubtitle(
+          price?.interval,
+          slot,
+          planPrice ? { multiple: fold, cycle: cycleNoun(planPrice) } : undefined,
+        )}
         badges={
           l.kind === "new" && l.required && !isRemoved ? (
             <Chip className="px-1.5 py-0 text-xs">Required</Chip>
+          ) : repeated ? (
+            // Only a subscription saved before the one-line rule can hold this. The
+            // engine keeps it, but it bills the add-on twice: remove one line.
+            <Chip tone="tan" className="px-1.5 py-0 text-xs">
+              Also on another line
+            </Chip>
           ) : null
         }
         // No `picker`: the item cell is static wrapped text on both screens now.

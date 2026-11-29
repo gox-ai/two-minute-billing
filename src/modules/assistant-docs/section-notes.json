@@ -4750,16 +4750,18 @@
     "hash": "f8eec4dbd3fe"
   },
   "developers/recipes/export-to-csv-files#preview": {
-    "context": "On the export recipe: preview an export without writing anything, the record types and the filters each one takes (status, from, to, date field, archived).",
+    "context": "On the export recipe: preview an export without writing anything, counts alone with samples false or samples for chosen record types, and the filters each record type takes (status, from, to, date field, archived).",
     "asks": [
       "export only paid invoices",
       "export invoices from last month",
       "filter an export by date",
       "export only active subscriptions",
       "how many rows will the export have",
-      "export usage records"
+      "export usage records",
+      "preview is slow",
+      "count export rows without samples"
     ],
-    "hash": "9d596d68b877"
+    "hash": "e5de90f55680"
   },
   "developers/recipes/export-to-csv-files#preview~2": {
     "context": "On the export recipe: an export also writes the records its rows refer to (customers, subscriptions, prices, coupons, refunded payments) so the files import on their own, and include_related turns that off.",
@@ -4770,7 +4772,7 @@
       "why does my export have extra customers",
       "export that I can import again"
     ],
-    "hash": "9d14f9229134"
+    "hash": "566f5aeba5fe"
   },
   "developers/recipes/export-to-csv-files#start": {
     "context": "On the export recipe: start an export in the background, follow its progress and status, the export_completed and export_failed webhooks, the email, and one export at a time.",

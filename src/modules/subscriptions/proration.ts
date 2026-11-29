@@ -1,4 +1,5 @@
 import { changeCurrency } from "./currency-switch";
+import { repeatedProduct, repeatedProductMessage } from "./item-set";
 import { syncMeterBilling } from "./meter-billing";
 import { and, asc, eq, gt, lte, ne } from "drizzle-orm";
 import { enforceMetadataRules, type MetadataRuleScope } from "@/modules/metadata-rules/service";
@@ -3966,6 +3967,25 @@ async function applyChange(input: {
           billingCycles: add.billingCycles ?? null,
         });
       }
+    }
+
+    // One line per plan and add-on product, counted after the whole edit (see item-set.ts).
+    {
+      const postPrice = new Map(resolved.map((r) => [r.current.item.id, r.newPrice]));
+      const repeat = repeatedProduct(
+        [
+          ...rows
+            .filter((r) => !removedItemIds.has(r.item.id))
+            .map((r) => postPrice.get(r.item.id) ?? r.price),
+          ...addResolved.map((a) => a.price),
+        ].map((p) => ({
+          productId: p.productId,
+          kind: kindById.get(p.productId),
+          pricePublicId: p.publicId,
+        })),
+        rows.map((r) => ({ productId: r.price.productId })),
+      );
+      if (repeat) throw new ProrationError(repeatedProductMessage(repeat));
     }
 
     // A frequency change moves the cycle every OTHER item is rated against, and an item

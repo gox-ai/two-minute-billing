@@ -114,6 +114,25 @@ await refused("rules: mixed currencies are refused", [
 ]);
 await refused("rules: an optional plan is refused", [{ price: planUsd.publicId, optional: true }]);
 await refused("rules: an unknown price is refused", [{ price: "nope" }]);
+const seatsYearly = await createPrice({
+  organizationId: orgId,
+  businessId: biz.id,
+  productId: seats.id,
+  type: "recurring",
+  model: "flat",
+  currency: "USD",
+  amountMinor: 7000,
+  interval: "year",
+});
+await refused("rules: two prices of one add-on are refused", [
+  { price: planUsd.publicId },
+  { price: seatsUsd.publicId },
+  { price: seatsYearly.publicId },
+]);
+await refused("rules: a yearly add-on on a monthly plan is refused", [
+  { price: planUsd.publicId },
+  { price: seatsYearly.publicId },
+]);
 
 // ── A purchase link, two buyers ───────────────────────────────────────────────
 const created = await op("POST", "/payment_links", {

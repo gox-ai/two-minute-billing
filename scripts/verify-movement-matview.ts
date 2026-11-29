@@ -14,6 +14,8 @@
  *   D. RESTATEMENTS NET. A correction at the same instant as the row it corrects is summed
  *      with it before any column adds magnitudes — folded, and when written after the refresh
  *      against an original the fold already holds.
+ *   E. A FRESH INSTALL. With the matview never populated, reports answer from the ledger and
+ *      the first refresh succeeds (plain, since CONCURRENTLY refuses an unpopulated matview).
  *
  *   pnpm verify:movement-matview
  */
@@ -218,6 +220,32 @@ async function tables(fold: boolean) {
   movementFold.enabled = true;
   return out;
 }
+
+// ── E. A fresh install ───────────────────────────────────────────────────────
+// The baseline creates the matview WITH NO DATA: reports read the ledger, the first refresh
+// is plain (CONCURRENTLY refuses an unpopulated matview).
+await systemDb.execute(sql`refresh materialized view mrr_movement_summary_mv with no data`);
+resetMovementPath();
+let unpopulatedRead = false;
+try {
+  await resolveReport(orgId, biz.id, "mrr_movement_summary", {});
+  unpopulatedRead = movementPath.rebuilt === 1 && movementPath.fromMatview === 0;
+} catch (e) {
+  console.error(e);
+}
+ok("an unpopulated fold answers from the ledger instead of throwing", unpopulatedRead);
+let firstRefresh = false;
+try {
+  await refreshMovementSummary();
+  firstRefresh = true;
+} catch (e) {
+  console.error(e);
+}
+ok("the first refresh of an unpopulated fold succeeds", firstRefresh);
+const [populated] = (await systemDb.execute(
+  sql`select ispopulated from pg_matviews where matviewname = 'mrr_movement_summary_mv'`,
+)) as unknown as Array<{ ispopulated: boolean }>;
+ok("…and leaves it populated", populated?.ispopulated === true);
 
 await refreshMovementSummary();
 

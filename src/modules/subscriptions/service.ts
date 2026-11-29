@@ -1,4 +1,5 @@
 import { reactivationCurrency } from "./currency-switch";
+import { repeatedProduct, repeatedProductMessage } from "./item-set";
 import { syncMeterBilling } from "./meter-billing";
 import { and, asc, desc, eq, gt, inArray, sql, type Column, type SQL } from "drizzle-orm";
 import { notDeleted } from "./deleted-sql";
@@ -1546,6 +1547,15 @@ export async function createSubscription(input: {
     const addonProductIds = new Set(
       requestedProducts.filter((r) => r.kind === "addon").map((r) => r.id),
     );
+    const kindOf = new Map(requestedProducts.map((r) => [r.id, r.kind]));
+    const repeat = repeatedProduct(
+      input.items.map((i) => ({
+        productId: i.price.productId,
+        kind: kindOf.get(i.price.productId),
+        pricePublicId: i.price.publicId,
+      })),
+    );
+    if (repeat) throw new SubscriptionError(repeatedProductMessage(repeat));
     const mandatory = await resolveMandatoryAttachedItems(tx, {
       businessId: input.businessId,
       planProductIds,

@@ -56,8 +56,14 @@ export const INTERVAL_LABEL: Record<string, string> = {
  * row: every line on a subscription shares one currency (the engine refuses
  * otherwise), so the table heading states it once.
  */
-export function lineSubtitle(interval: string | null | undefined, slot: string): string {
-  return interval ? `${INTERVAL_LABEL[interval] ?? interval} ${slot}` : slot;
+export function lineSubtitle(
+  interval: string | null | undefined,
+  slot: string,
+  /** A shorter-cadence item folded into the cycle: its ×N and the cycle it bills on. */
+  fold?: { multiple: number; cycle: string },
+): string {
+  const base = interval ? `${INTERVAL_LABEL[interval] ?? interval} ${slot}` : slot;
+  return fold && fold.multiple > 1 ? `${base} · ×${fold.multiple} each ${fold.cycle}` : base;
 }
 
 /** Group heading: quiet metadata that separates rows, not a band competing with them. */

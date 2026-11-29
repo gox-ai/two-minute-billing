@@ -148,9 +148,22 @@ export const RichBodyEditor = React.forwardRef<
     compact?: boolean;
     /** Accessible name; defaults to the email body/footer wording. */
     ariaLabel?: string;
+    /** Rendered at the end of the toolbar (the variable menu). */
+    toolbarEnd?: React.ReactNode;
   }
 >(function RichBodyEditor(
-  { value, seed, onChange, onFocus, labels, portalLinkable, invalid, compact, ariaLabel },
+  {
+    value,
+    seed,
+    onChange,
+    onFocus,
+    labels,
+    portalLinkable,
+    invalid,
+    compact,
+    ariaLabel,
+    toolbarEnd,
+  },
   ref,
 ) {
   const onChangeRef = React.useRef(onChange);
@@ -242,13 +255,21 @@ export const RichBodyEditor = React.forwardRef<
         invalid && "border-destructive",
       )}
     >
-      {editor ? <Toolbar editor={editor} portalLinkable={portalLinkable} /> : null}
+      {editor ? <Toolbar editor={editor} portalLinkable={portalLinkable} end={toolbarEnd} /> : null}
       <EditorContent editor={editor} />
     </div>
   );
 });
 
-function Toolbar({ editor, portalLinkable }: { editor: Editor; portalLinkable: boolean }) {
+function Toolbar({
+  editor,
+  portalLinkable,
+  end,
+}: {
+  editor: Editor;
+  portalLinkable: boolean;
+  end?: React.ReactNode;
+}) {
   // Re-render on selection moves so the active states follow the cursor.
   const [, force] = React.useReducer((n: number) => n + 1, 0);
   React.useEffect(() => {
@@ -308,6 +329,7 @@ function Toolbar({ editor, portalLinkable }: { editor: Editor; portalLinkable: b
       <span className="mx-1 h-5 w-px bg-border" />
       {btn("Undo", Undo2Icon, false, () => c().undo().run(), !editor.can().undo())}
       {btn("Redo", Redo2Icon, false, () => c().redo().run(), !editor.can().redo())}
+      {end ? <div className="ml-auto">{end}</div> : null}
     </div>
   );
 }

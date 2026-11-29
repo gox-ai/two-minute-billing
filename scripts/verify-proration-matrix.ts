@@ -33,6 +33,13 @@ const biz = await createBusiness({
   livemode: "test",
 });
 const product = await createProduct({ organizationId: orgId, businessId: biz.id, name: "Plans" });
+// The add-ons beside a plan: a subscription has one line per product.
+const extras = await createProduct({
+  organizationId: orgId,
+  businessId: biz.id,
+  name: "Extras",
+  kind: "addon",
+});
 const A = await createPrice({
   organizationId: orgId,
   businessId: biz.id,
@@ -236,7 +243,7 @@ const checks: Array<[string, boolean]> = [];
   const P = await createPrice({
     organizationId: orgId,
     businessId: biz.id,
-    productId: product.id,
+    productId: extras.id,
     type: "recurring",
     model: "per_unit",
     currency: "USD",
@@ -596,9 +603,22 @@ const checks: Array<[string, boolean]> = [];
   // Tiered/package/percentage have no unambiguous ×12, so billing one period of twelve
   // would be a silent under-charge. `cadenceMismatch` already words this.
   {
+    const TA = await createPrice({
+      organizationId: orgId,
+      businessId: biz.id,
+      productId: extras.id,
+      type: "recurring",
+      model: "tiered",
+      currency: "USD",
+      interval: "month",
+      tiers: [
+        { upToMinor: 10, unitAmountMinor: 1000, flatAmountMinor: 0 },
+        { upToMinor: null, unitAmountMinor: 500, flatAmountMinor: 0 },
+      ],
+    });
     const s6 = await mkSub([
       { price: A, quantity: 1 },
-      { price: T, quantity: 5 },
+      { price: TA, quantity: 5 },
     ]);
     const items6 = await getSubscriptionItems(orgId, s6.id);
     let refused: string | null = null;
@@ -619,7 +639,7 @@ const checks: Array<[string, boolean]> = [];
     console.log(`matrix tiered-refusal: ${refused ? refused.slice(0, 80) : "ACCEPTED (wrong)"}`);
     checks.push([
       "a TIERED add-on blocks a cadence change instead of being billed one month of twelve",
-      refused != null && refused.includes(T.publicId),
+      refused != null && refused.includes(TA.publicId),
     ]);
   }
 

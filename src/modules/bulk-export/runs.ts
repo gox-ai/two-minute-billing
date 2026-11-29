@@ -23,6 +23,7 @@ import {
   Skipped,
   PAYMENT_STATUSES,
   SUBSCRIPTION_STATUSES,
+  takesAll,
   toCells,
   type DbRow,
   type EntityFilter,
@@ -54,6 +55,8 @@ export interface ExportInput {
   entities: ExportEntity[];
   filters?: ExportFilters;
   include_related?: boolean;
+  /** Preview only: sample rows for every file (default), none, or these record types. */
+  samples?: boolean | ExportEntity[];
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -160,8 +163,17 @@ export async function previewExport(
         if (!n.entities.includes(e) && !n.includeRelated) continue;
         const rows = await count(tx, countQuery(ctx, e));
         if (!n.entities.includes(e) && rows === 0) continue;
-        const chosen = n.entities.includes(e) ? await count(tx, chosenCountQuery(ctx, e)) : 0;
-        const sample = await sampleRows(tx, fileQuery(ctx, e), e);
+        // A type that takes everything has no related rows: its count is the chosen count.
+        const chosen = !n.entities.includes(e)
+          ? 0
+          : takesAll(ctx, e)
+            ? rows
+            : await count(tx, chosenCountQuery(ctx, e));
+        const wantSample =
+          input.samples === undefined || input.samples === true
+            ? true
+            : Array.isArray(input.samples) && input.samples.includes(e);
+        const sample = wantSample && rows > 0 ? await sampleRows(tx, fileQuery(ctx, e), e) : [];
         files.push({
           entity: e,
           rows,

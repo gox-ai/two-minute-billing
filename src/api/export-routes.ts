@@ -44,13 +44,16 @@ const body = z.object({
   filters: z.partialRecord(entity, filter).optional(),
   include_related: z.boolean().optional(),
 });
+const previewBody = body.extend({
+  samples: z.union([z.boolean(), z.array(entity).max(EXPORT_ENTITIES.length)]).optional(),
+});
 const listQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional(),
   starting_after: z.string().uuid().optional(),
 });
 
 /** The API's snake_case filters → the module's. */
-function toInput(d: z.infer<typeof body>): ExportInput {
+function toInput(d: z.infer<typeof previewBody>): ExportInput {
   const filters: ExportFilters = {};
   for (const [e, f] of Object.entries(d.filters ?? {}))
     if (f)
@@ -61,7 +64,12 @@ function toInput(d: z.infer<typeof body>): ExportInput {
         to: f.to ?? null,
         includeArchived: f.include_archived,
       };
-  return { entities: d.entities, filters, include_related: d.include_related };
+  return {
+    entities: d.entities,
+    filters,
+    include_related: d.include_related,
+    ...(d.samples !== undefined ? { samples: d.samples } : {}),
+  };
 }
 
 async function fail(reply: FastifyReply, e: unknown) {
@@ -84,7 +92,7 @@ export async function registerExportRoutes(app: FastifyInstance): Promise<void> 
     async (req, reply) => {
       const biz = await resolveBusiness(req, reply);
       if (!biz) return;
-      const parsed = parseRequest(body, req.body);
+      const parsed = parseRequest(previewBody, req.body);
       if (!parsed.success) return badRequest(reply, parsed.error);
       try {
         return await previewExport(req.organization!.id, biz.id, toInput(parsed.data));

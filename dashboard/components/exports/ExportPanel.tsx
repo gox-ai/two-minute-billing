@@ -108,6 +108,8 @@ const DATED: ImportEntity[] = [
 ];
 const ARCHIVABLE: ImportEntity[] = ["plans", "addons", "coupons"];
 const POLL_MS = 2000;
+/** After this, the screen stops waiting for the counts and says so. */
+const PREVIEW_LIMIT_MS = 30_000;
 
 /** Today in the business's time zone, as YYYY-MM-DD. */
 function today(tz: string | null): string {
@@ -236,25 +238,87 @@ export function ExportPanel({
   const usageNeedsDate = selected.includes("usage") && !request.filters?.usage?.from;
 
   // Counts and samples follow the choices, a moment after the last change.
+  // The count only advises: it never holds the screen. One count runs at a time and the newest
+  // choice wins: a change while one runs waits as a single pending request, so a burst of
+  // clicks does not queue a count per click (server actions run one after another). Each count
+  // has a time limit, a failed call says why, and a re-render that hands in new action
+  // references does not restart it (only a change of the request does).
   const nothingToCount = !selected.length || usageNeedsDate;
+  const previewRef = React.useRef(actions.previewAction);
+  React.useLayoutEffect(() => {
+    previewRef.current = actions.previewAction;
+  });
+  const requestKey = JSON.stringify(request);
+  const wanted = React.useRef<string | null>(null);
+  const running = React.useRef(false);
+  const unmounted = React.useRef(false);
   React.useEffect(() => {
-    if (nothingToCount) return;
-    let live = true;
-    const t = setTimeout(async () => {
-      setCounting(true);
-      const res = await actions.previewAction(biz, request);
-      if (!live) return;
+    // Development mounts every effect twice: clear the flag on each mount.
+    unmounted.current = false;
+    return () => {
+      unmounted.current = true;
+    };
+  }, []);
+
+  const runCount = React.useCallback(
+    async function run(key: string): Promise<void> {
+      running.current = true;
+      let limit: ReturnType<typeof setTimeout> | undefined;
+      let res: PreviewResult;
+      try {
+        res = await Promise.race([
+          previewRef.current(biz, { ...(JSON.parse(key) as ExportRequest), samples: false }),
+          new Promise<PreviewResult>((resolve) => {
+            limit = setTimeout(
+              () =>
+                resolve({
+                  ok: false,
+                  message: "Counting takes too long. You can export without the counts.",
+                }),
+              PREVIEW_LIMIT_MS,
+            );
+          }),
+        ]);
+      } catch {
+        res = {
+          ok: false,
+          message:
+            "We could not reach the server to count them. You can export without the counts, or reload the page.",
+        };
+      } finally {
+        clearTimeout(limit);
+        running.current = false;
+      }
+      if (unmounted.current) return;
+      // A newer choice came in while this one ran: count that instead, and show nothing stale.
+      if (wanted.current && wanted.current !== key) {
+        void run(wanted.current);
+        return;
+      }
       setCounting(false);
       if (res.ok) {
         setPreview(res.preview);
         setPreviewError(null);
-      } else setPreviewError(res.message);
+      } else {
+        setPreview(null);
+        setPreviewError(res.message);
+      }
+    },
+    [biz],
+  );
+
+  React.useEffect(() => {
+    if (nothingToCount) {
+      wanted.current = null;
+      return;
+    }
+    wanted.current = requestKey;
+    const t = setTimeout(() => {
+      setCounting(true);
+      if (!running.current && wanted.current) void runCount(wanted.current);
     }, 400);
-    return () => {
-      live = false;
-      clearTimeout(t);
-    };
-  }, [actions, biz, request, nothingToCount]);
+    return () => clearTimeout(t);
+  }, [requestKey, nothingToCount, runCount]);
 
   // A running export is read again until it ends.
   const active = run?.status === "queued" || run?.status === "running";
@@ -277,6 +341,22 @@ export function ExportPanel({
   const fileOf = (e: ImportEntity) => shown?.files.find((f) => f.entity === e) ?? null;
   const total = shown?.files.reduce((n, f) => n + f.rows, 0) ?? 0;
   const fileCount = shown?.files.filter((f) => f.rows > 0).length ?? 0;
+
+  // The rows of one file, fetched when its Preview opens: counting all files skips them.
+  const [sampleLoading, setSampleLoading] = React.useState<ImportEntity | null>(null);
+  async function openSample(e: ImportEntity) {
+    setSampleLoading(e);
+    let res: PreviewResult;
+    try {
+      res = await previewRef.current(biz, { ...request, samples: [e] });
+    } catch {
+      res = { ok: false, message: "We could not reach the server. Try again." };
+    }
+    setSampleLoading(null);
+    const f = res.ok ? res.preview.files.find((x) => x.entity === e) : null;
+    if (f) setSample(f);
+    else toast.error(`We could not load the preview. ${res.ok ? "" : res.message}`.trim());
+  }
 
   function toggle(e: ImportEntity, on: boolean) {
     setSelected((cur) =>
@@ -369,10 +449,8 @@ export function ExportPanel({
               focused={e === focus}
               onToggle={(on) => toggle(e, on)}
               onChange={(p) => change(e, p)}
-              onSample={() => {
-                const f = fileOf(e);
-                if (f) setSample(f);
-              }}
+              sampling={sampleLoading === e}
+              onSample={() => void openSample(e)}
             />
           ))}
         </ul>
@@ -402,7 +480,9 @@ export function ExportPanel({
           ) : usageNeedsDate ? (
             "Select a date range for usage. Usage can be very large."
           ) : counting && !shown ? (
-            "Counting the records…"
+            "Counting the records… You can export now: the counts only show what the files hold."
+          ) : !shown ? (
+            `The files have the ${selected.length === 1 ? "record type" : `${selected.length} record types`} you selected, all from one moment. We keep the files for 7 days.`
           ) : (
             <>
               <span className="font-medium text-foreground tabular-nums">
@@ -418,7 +498,13 @@ export function ExportPanel({
         <Button
           onClick={start}
           disabled={
-            !canManage || !selected.length || usageNeedsDate || active || starting || total === 0
+            // Only a count that came back 0 stops an export; a missing count does not.
+            !canManage ||
+            !selected.length ||
+            usageNeedsDate ||
+            active ||
+            starting ||
+            (shown !== null && total === 0)
           }
         >
           <Download aria-hidden />
@@ -443,7 +529,9 @@ function EntityRow({
   onToggle,
   onChange,
   onSample,
+  sampling,
 }: {
+  sampling: boolean;
   entity: ImportEntity;
   on: boolean;
   choice: Choice;
@@ -491,7 +579,13 @@ function EntityRow({
                   <span className="text-muted-foreground"> that the chosen rows refer to</span>
                 ) : null}
               </span>
-              <Button variant="ghost" size="sm" onClick={onSample}>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={onSample}
+                disabled={sampling}
+                aria-busy={sampling || undefined}
+              >
                 <Eye aria-hidden />
                 Preview
               </Button>

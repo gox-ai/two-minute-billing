@@ -14534,9 +14534,29 @@ const openapiSpec = {
         tags: ["Businesses"],
         summary: "Preview an export",
         description:
-          "Writes nothing. For each file the export would write: the number of records, how many of them its own filters chose and how many come because other rows refer to them, the file's columns, and the first rows exactly as the file will have them.",
+          "Writes nothing. For each file the export would write: the number of records, how many of them its own filters chose and how many come because other rows refer to them, the file's columns, and the first rows exactly as the file will have them. Send `samples: false` for the counts alone (faster on a large business), or a list of record types to sample only those.",
         parameters: [bizParam],
-        requestBody: exportBody,
+        requestBody: {
+          ...exportBody,
+          content: {
+            "application/json": {
+              schema: {
+                ...exportBody.content["application/json"].schema,
+                properties: {
+                  ...exportBody.content["application/json"].schema.properties,
+                  samples: {
+                    oneOf: [
+                      { type: "boolean" },
+                      { type: "array", items: { type: "string", enum: importEntityEnum } },
+                    ],
+                    description:
+                      "Sample rows for every file (`true`, the default), none (`false`), or only these record types.",
+                  },
+                },
+              },
+            },
+          },
+        },
         responses: {
           "200": {
             description: "The files the export would write",

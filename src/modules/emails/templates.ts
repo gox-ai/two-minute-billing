@@ -715,7 +715,13 @@ export const TEMPLATE_VARS: Record<EmailType, TemplateVar[]> = {
     { key: "cancelDate", always: true },
     { key: "reason", always: false },
   ],
-  subscription_canceled_nonpayment: [...COMMON_TEMPLATE_VARS, { key: "reason", always: false }],
+  subscription_canceled_nonpayment: [
+    ...COMMON_TEMPLATE_VARS,
+    { key: "planName", always: true },
+    { key: "subscriptionId", always: true },
+    { key: "cancelDate", always: true },
+    { key: "reason", always: false },
+  ],
 
   card_expiring: [
     ...COMMON_TEMPLATE_VARS,

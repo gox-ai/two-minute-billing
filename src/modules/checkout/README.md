@@ -111,6 +111,8 @@ updated, so the buyer cannot alter what they were sent to buy. A change session 
 - Changing to the price the plan is *already* on is a no-op success (a double-submit is harmless).
 
 ## Changelog
+- **2026-11-28** — Payment links refuse two prices of one plan or add-on, and an item whose
+  cadence does not fit the plan's cycle (`cadenceMismatch`), so the checkout cannot fail at Pay.
 - **2026-11-27** — A hidden `billing.line1` also hides `billing.line2`/`line3` on the buyer's page
   (`buyerFieldConfig` = locks + this rule); stored values are kept.
 - **2026-11-27** — With `fill_export_street` on, the gateway lock lets `billing.line1` hide and keeps

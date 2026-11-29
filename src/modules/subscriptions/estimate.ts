@@ -3,6 +3,7 @@
  * that mirrors what billing/proration WOULD do, so a UI can show "you'll be
  * charged $X now" before committing.
  */
+import { repeatedProduct, repeatedProductMessage } from "./item-set";
 import { changeCurrency, reactivationCurrency } from "./currency-switch";
 import { loadEffectiveDunningConfig } from "@/modules/dunning-policies/effective";
 import { closingCommitment } from "./commitment";
@@ -1924,6 +1925,25 @@ export async function estimateChange(input: {
         if (prod) prodById.set(p.productId, { kind: prod.kind, publicId: prod.publicId });
       }
       addResolved.push({ price: p, qty: add.quantity ?? 1, snapshot });
+    }
+
+    // One line per plan and add-on product, counted after the whole edit (see item-set.ts).
+    {
+      const postPrice = new Map(resolved.map((r) => [r.current.item.id, r.newPrice]));
+      const repeat = repeatedProduct(
+        [
+          ...rows
+            .filter((r) => !removedItemIds.has(r.item.id))
+            .map((r) => postPrice.get(r.item.id) ?? r.price),
+          ...addResolved.map((a) => a.price),
+        ].map((p) => ({
+          productId: p.productId,
+          kind: kindById.get(p.productId),
+          pricePublicId: p.publicId,
+        })),
+        rows.map((r) => ({ productId: r.price.productId })),
+      );
+      if (repeat) throw new ProrationError(repeatedProductMessage(repeat));
     }
 
     const resetTerm = input.resetTerm === true || frequencyChanged;
@@ -4350,6 +4370,13 @@ export async function estimateNewSubscription(input: {
     }
     const reason = cadenceMismatch(i.price, interval ?? "month", intervalCount);
     if (reason) throw new ProrationError(reason);
+    // createSubscription's quantity guard, which the preview did not mirror.
+    const quantityInvariant =
+      i.price.model === "flat" || (i.price.model !== "usage" && isMeteredPrice(i.price));
+    if (quantityInvariant && i.quantity !== 1)
+      throw new ProrationError(
+        `quantity must be 1 for ${i.price.model} price ${i.price.publicId}. Quantity applies only to per-unit, tiered, volume and package items.`,
+      );
   }
   return withTenant(organizationId, async (tx) => {
     // CAT-3: reflect auto-included mandatory add-ons in the estimate.
@@ -4362,6 +4389,15 @@ export async function estimateNewSubscription(input: {
     const addonProductIds = new Set(
       requestedProducts.filter((r) => r.kind === "addon").map((r) => r.id),
     );
+    const kindOf = new Map(requestedProducts.map((r) => [r.id, r.kind]));
+    const repeat = repeatedProduct(
+      input.items.map((i) => ({
+        productId: i.price.productId,
+        kind: kindOf.get(i.price.productId),
+        pricePublicId: i.price.publicId,
+      })),
+    );
+    if (repeat) throw new ProrationError(repeatedProductMessage(repeat));
     const mandatory = await resolveMandatoryAttachedItems(tx, {
       businessId,
       planProductIds: planIds,

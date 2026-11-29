@@ -19,6 +19,8 @@ export interface ExportRequest {
   entities: ImportEntity[];
   filters?: Partial<Record<ImportEntity, ExportFilter>>;
   include_related?: boolean;
+  /** Preview only: sample rows for every file (default), none, or these record types. */
+  samples?: boolean | ImportEntity[];
 }
 
 export interface ExportPreviewFile {

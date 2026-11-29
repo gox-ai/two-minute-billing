@@ -121,6 +121,11 @@ scheduled_cancellation_removed/trial_ending/renewal_skipped/skip_scheduled/sched
   removal candidate under either (a subscription with no plan bills nothing).
 
 ## Changelog
+- **2026-11-28** — One line per plan and add-on product (`item-set.ts`): create, the estimates,
+  a composition edit and a single add refuse a NEW repeat (a second price of an add-on already
+  on the subscription); one-time charges may repeat; an existing repeat stays editable.
+  `addSubscriptionItem` takes `removedNextItemIds` so `applyItemOperations`' add-then-remove
+  re-price passes. `estimateNewSubscription` mirrors the create's quantity guard.
 - **2026-11-25** — A subscription may change currency where nothing is netted across the two
   (`currency-switch.ts`): reactivating a cancelled subscription onto prices in another currency,
   and an item edit that lands at the term end (end-of-term scheduled change, its estimate and

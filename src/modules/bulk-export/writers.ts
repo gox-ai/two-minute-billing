@@ -154,6 +154,24 @@ function chosen(ctx: Ctx, e: ExportEntity): SQL {
   }
 }
 
+/** `e` is chosen with nothing that narrows it: its own rows are every row of the business. */
+export function takesAll(ctx: Ctx, e: ExportEntity): boolean {
+  if (!ctx.entities.has(e)) return false;
+  const f = ctx.filters[e];
+  if (f?.from || f?.to) return false;
+  if (e === "plans" || e === "addons" || e === "coupons") return !!f?.includeArchived;
+  if (e === "subscriptions")
+    return !f?.status?.length || SUBSCRIPTION_STATUSES.every((x) => f.status!.includes(x));
+  if (e === "invoices")
+    return !f?.status?.length || INVOICE_STATUSES.every((x) => f.status!.includes(x));
+  // Payments: a refund's payment is a succeeded payment, so any filter that keeps
+  // succeeded payments with no dates still holds it; keep it simple and require no filter.
+  if (e === "payments")
+    return !f?.status?.length || PAYMENT_STATUSES.every((x) => f.status!.includes(x));
+  // Credit notes only count those with an invoice; customers and usage have no other filter.
+  return true;
+}
+
 /**
  * Every row of `e` the file holds: the chosen rows, and with `includeRelated` the ones that
  * other chosen rows refer to. History refers down (payment → invoice → subscription →
@@ -161,14 +179,22 @@ function chosen(ctx: Ctx, e: ExportEntity): SQL {
  */
 export function rowSet(ctx: Ctx, e: ExportEntity): SQL {
   const own = chosen(ctx, e);
-  if (!ctx.includeRelated) return own;
+  // A record type chosen with no filter already holds every record that others could refer
+  // to, so the related unions add nothing and only cost time (seconds on a large business).
+  if (!ctx.includeRelated || takesAll(ctx, e)) return own;
   const b = ctx.businessId;
-  const invoices = (): SQL => sql`${chosen(ctx, "invoices")}
+  const invoices = (): SQL =>
+    takesAll(ctx, "invoices")
+      ? chosen(ctx, "invoices")
+      : sql`${chosen(ctx, "invoices")}
     union select t.invoice_id from transactions t
       where t.id in (${chosen(ctx, "payments")}) and t.invoice_id is not null
     union select n.invoice_id from credit_notes n
       where n.id in (${chosen(ctx, "credit_notes")}) and n.invoice_id is not null`;
-  const subscriptions = (): SQL => sql`${chosen(ctx, "subscriptions")}
+  const subscriptions = (): SQL =>
+    takesAll(ctx, "subscriptions")
+      ? chosen(ctx, "subscriptions")
+      : sql`${chosen(ctx, "subscriptions")}
     union select i.subscription_id from invoices i
       where i.id in (${invoices()}) and i.subscription_id is not null
     union select u.subscription_id from usage_records u where u.id in (${chosen(ctx, "usage")})`;
@@ -260,7 +286,7 @@ export function fileQuery(ctx: Ctx, e: ExportEntity): SQL {
           li.quantity as line_quantity, li.kind as line_kind, lp.public_id as line_price_id
         from invoices i
         join customers c on c.id = i.customer_id
-        left join subscriptions s on s.id = i.subscription_id
+        left join subscriptions s on s.id = i.subscription_id and s.deleted_at is null
         left join invoice_line_items li on li.invoice_id = i.id
         left join prices lp on lp.id = li.price_id
         where i.id in (${ids}) order by i.created_at, i.id, li.seq, li.id`;

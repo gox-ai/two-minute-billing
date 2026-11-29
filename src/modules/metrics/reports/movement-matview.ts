@@ -66,7 +66,10 @@ export async function loadMovementCells(
     )) as unknown as Array<Record<string, unknown>>;
   } catch (e) {
     // Created WITH NO DATA and never refreshed: the ledger answers until the first refresh.
-    if (/has not been populated/i.test((e as Error).message)) return null;
+    // Drizzle wraps the driver error, so the SQLSTATE is on `cause`.
+    type PgErr = { code?: string; message?: string };
+    const pg = (e as { cause?: PgErr })?.cause ?? (e as PgErr);
+    if (pg?.code === "55000" && /has not been populated/i.test(pg.message ?? "")) return null;
     throw e;
   }
   if (raw.length === 0) return null;
@@ -112,13 +115,14 @@ export async function loadMovementCells(
  */
 export async function refreshMovementSummary(): Promise<{ ms: number }> {
   const started = Date.now();
-  try {
+  // A never-populated matview (a fresh install: the baseline creates it WITH NO DATA) cannot
+  // be refreshed concurrently, so its first refresh is plain.
+  const [mv] = (await systemDb.execute(
+    sql`select ispopulated from pg_matviews where schemaname = 'public' and matviewname = 'mrr_movement_summary_mv'`,
+  )) as unknown as Array<{ ispopulated: boolean }>;
+  if (mv?.ispopulated)
     await systemDb.execute(sql`refresh materialized view concurrently mrr_movement_summary_mv`);
-  } catch (e) {
-    // A never-populated matview cannot be refreshed concurrently; the first one is plain.
-    if (!/has not been populated/i.test((e as Error).message)) throw e;
-    await systemDb.execute(sql`refresh materialized view mrr_movement_summary_mv`);
-  }
+  else await systemDb.execute(sql`refresh materialized view mrr_movement_summary_mv`);
   const ms = Date.now() - started;
   log.info("mrr_movement_summary refreshed", { event: "movement_summary_refreshed", ms });
   return { ms };

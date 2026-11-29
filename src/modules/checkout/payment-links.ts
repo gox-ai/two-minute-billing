@@ -1,4 +1,6 @@
 import { and, count, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { repeatedProduct, repeatedProductMessage } from "@/modules/subscriptions/item-set";
+import { cadenceMismatch } from "@/modules/subscriptions/service";
 import { systemDb, withTenant } from "@/platform/db";
 import { publicId } from "@/platform/ids";
 import { config } from "@/platform/config";
@@ -155,6 +157,25 @@ export async function createPaymentLink(input: {
     throw new CheckoutError("A payment link with a recurring price needs exactly one plan");
   if (mode === "create" && resolved.some((r) => r.kind === "plan" && r.item.optional))
     throw new CheckoutError("The plan cannot be optional");
+  // The subscription the checkout creates must pass `createSubscription`; refuse here, not
+  // at the buyer's Pay.
+  const repeat = repeatedProduct(
+    resolved.map((r) => ({
+      productId: r.price.productId,
+      kind: r.kind,
+      pricePublicId: r.price.publicId,
+    })),
+  );
+  if (repeat) throw new CheckoutError(repeatedProductMessage(repeat));
+  const plan = mode === "create" ? resolved.find((r) => r.kind === "plan")?.price : undefined;
+  if (plan)
+    for (const r of resolved) {
+      if (r.kind === "plan") continue;
+      const reason = cadenceMismatch(r.price, plan.interval ?? "month", plan.intervalCount ?? 1, {
+        monthlyUsage: plan.billUsageMonthly,
+      });
+      if (reason) throw new CheckoutError(reason);
+    }
 
   const id = publicId("plink");
   await withTenant(input.organizationId, async (tx) => {

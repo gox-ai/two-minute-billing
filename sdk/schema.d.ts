@@ -37157,7 +37157,7 @@ export interface paths {
         put?: never;
         /**
          * Preview an export
-         * @description Writes nothing. For each file the export would write: the number of records, how many of them its own filters chose and how many come because other rows refer to them, the file's columns, and the first rows exactly as the file will have them.
+         * @description Writes nothing. For each file the export would write: the number of records, how many of them its own filters chose and how many come because other rows refer to them, the file's columns, and the first rows exactly as the file will have them. Send `samples: false` for the counts alone (faster on a large business), or a list of record types to sample only those.
          */
         post: {
             parameters: {
@@ -37326,6 +37326,8 @@ export interface paths {
                         };
                         /** @description Also export the records the chosen rows refer to (an invoice's customer and subscription, a subscription's prices and coupons), so the files import on their own. Default true. */
                         include_related?: boolean;
+                        /** @description Sample rows for every file (`true`, the default), none (`false`), or only these record types. */
+                        samples?: boolean | ("plans" | "addons" | "coupons" | "customers" | "subscriptions" | "invoices" | "credit_notes" | "payments" | "usage")[];
                     };
                 };
             };

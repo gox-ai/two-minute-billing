@@ -272,6 +272,7 @@ export async function applyItemOperations(input: {
         price: add.price,
         quantity: add.quantity,
         invoiceImmediately: input.invoiceImmediately,
+        removedNextItemIds: standaloneRemovals.map((r) => r.itemPublicId),
         now,
         deferEventsTo: buffered,
       });

@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useDefaultState } from "@/lib/use-default-state";
-import { cadenceCompatible, cadenceMultiple } from "@/lib/cadence";
+import { cadenceCompatible, cadenceMultiple, cycleNoun } from "@/lib/cadence";
 import {
   createSubscriptionFullAction,
   estimateNewSubscriptionAction,
@@ -601,12 +601,20 @@ export function SubscriptionCreateForm({
 
   // ─── Catalog picker inputs (the modal itself is shared with the change form) ──
   /** Candidate PRODUCTS of one kind, with this form's group/applicability filters. */
+  const addonProductsOnLines = new Set(
+    lines
+      .filter((l) => l.slot === "addon" && l.price)
+      .map((l) => priceById.get(l.price)?.product)
+      .filter((id): id is string => !!id),
+  );
   const catalogProducts = (kind: "plan" | "addon" | "charge"): Product[] =>
     products.filter((p) => {
       if (p.active === false || p.kind !== kind) return false;
       if (kind === "plan" && productGroup && p.product_group !== productGroup) return false;
       if (kind === "addon" && planProductIds.length > 0 && !applicableAddonIds.has(p.id))
         return false;
+      // One line per add-on: the engine refuses a second price of one already added.
+      if (kind === "addon" && addonProductsOnLines.has(p.id)) return false;
       return true;
     });
   /**
@@ -644,7 +652,9 @@ export function SubscriptionCreateForm({
     l.unit_price_minor !== ""
       ? String(toMajor(Number(l.unit_price_minor), lineCurrency(l)))
       : priceById.get(l.price)
-        ? String(toMajor(effectiveUnitMinor(l), lineCurrency(l)))
+        ? // The item's own-cadence rate, unfolded: a typed value is that rate and is
+          // folded again (here and by the engine), so the field must start from it.
+          String(toMajor(effectiveUnitMinor(l) / cadenceScale(l.price), lineCurrency(l)))
         : "";
   const onUnitFieldChange = (i: number, v: string) =>
     upd(i, {
@@ -676,7 +686,16 @@ export function SubscriptionCreateForm({
             )
           : l.slot === "charge"
             ? pricesByKind("charge")
-            : optionsForKind("addon");
+            : optionsForKind("addon").filter(
+                (p) =>
+                  p.product === price?.product ||
+                  !lines.some(
+                    (o, j) =>
+                      j !== i &&
+                      o.slot === "addon" &&
+                      priceById.get(o.price)?.product === p.product,
+                  ),
+              );
     const optionInList = l.price ? options.some((p) => p.id === l.price) : true;
 
     // A chosen row reads as a record — you open the ⋮ menu to change it, exactly as
@@ -690,7 +709,13 @@ export function SubscriptionCreateForm({
       <LineRow
         key={`${l.slot}-${i}`}
         name={prod?.name ?? price?.product ?? (isPlan ? "Plan" : l.slot)}
-        subtitle={lineSubtitle(price?.interval, l.slot)}
+        subtitle={lineSubtitle(
+          price?.interval,
+          l.slot,
+          planPrice && l.price
+            ? { multiple: cadenceScale(l.price), cycle: cycleNoun(planPrice) }
+            : undefined,
+        )}
         badges={
           incompatible || l.locked ? (
             <>
