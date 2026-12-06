@@ -5,6 +5,7 @@ import { requirePermission } from "@/lib/session";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { GroupsTable } from "@/components/catalog/groups-table";
+import { ListStream } from "@/components/patterns/list-stream";
 import { CreateDialog } from "@/components/create-dialog";
 import { ErrorState } from "@/components/states";
 import { fieldClass } from "@/lib/utils";
@@ -15,22 +16,10 @@ export const dynamic = "force-dynamic";
 export default async function ProductGroupsPage({ params }: { params: Promise<{ biz: string }> }) {
   await requirePermission("catalog:view", "manager");
   const { biz } = await params;
-
-  let businesses, groups;
-  try {
-    [businesses, groups] = await Promise.all([listBusinesses(), listProductGroups(biz)]);
-  } catch (e) {
-    return (
-      <>
-        <PageHeader title="Product groups" />
-        <ErrorState
-          description={<span className="font-mono text-xs">{(e as Error).message}</span>}
-        />
-      </>
-    );
-  }
-
-  const name = businesses.data.find((b) => b.id === biz)?.name ?? biz;
+  // `cache`d: the business layout already read it, so the chrome waits on nothing new.
+  const bizRow = await listBusinesses()
+    .then((r) => r.data.find((b) => b.id === biz))
+    .catch(() => undefined);
 
   // Create + import are dialogs — they live in the list top bar as slots.
   const importDialog = (
@@ -58,22 +47,45 @@ export default async function ProductGroupsPage({ params }: { params: Promise<{ 
   );
   const createDialog = <ProductGroupDialog biz={biz} triggerLabel="Create product group" />;
 
+  const chrome = {
+    page: {
+      title: "Product groups",
+      breadcrumbs: [
+        { label: bizRow?.name ?? biz, href: `/businesses/${biz}` },
+        { label: "Product catalog" },
+        { label: "Product groups" },
+      ],
+    },
+    biz,
+    createSlot: createDialog,
+    importSlot: importDialog,
+  };
+
   return (
-    <>
-      <GroupsTable
-        page={{
-          title: "Product groups",
-          breadcrumbs: [
-            { label: name, href: `/businesses/${biz}` },
-            { label: "Product catalog" },
-            { label: "Product groups" },
-          ],
-        }}
-        biz={biz}
-        rows={groups.data}
-        createSlot={createDialog}
-        importSlot={importDialog}
-      />
-    </>
+    <ListStream fallback={<GroupsTable {...chrome} rows={[]} />}>
+      <GroupRows chrome={chrome} />
+    </ListStream>
   );
+}
+
+type Chrome = Pick<
+  React.ComponentProps<typeof GroupsTable>,
+  "page" | "biz" | "createSlot" | "importSlot"
+> & { page: { breadcrumbs: { label: string; href?: string }[] } };
+
+async function GroupRows({ chrome }: { chrome: Chrome }) {
+  let groups;
+  try {
+    groups = await listProductGroups(chrome.biz);
+  } catch (e) {
+    return (
+      <>
+        <PageHeader title="Product groups" breadcrumbs={chrome.page.breadcrumbs} entrance={false} />
+        <ErrorState
+          description={<span className="font-mono text-xs">{(e as Error).message}</span>}
+        />
+      </>
+    );
+  }
+  return <GroupsTable {...chrome} rows={groups.data} />;
 }

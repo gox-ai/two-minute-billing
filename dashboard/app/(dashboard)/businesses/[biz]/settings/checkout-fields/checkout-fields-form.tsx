@@ -12,7 +12,13 @@ import type {
 import { useDefaultState } from "@/lib/use-default-state";
 import { SelectField } from "@/components/ui/select-field";
 import { SettingRow, SettingsCard } from "@/components/settings/settings-layout";
-import { NAME_KEY, keptVisibleBy, lockedBy, portalInputName } from "./field-matrix";
+import {
+  NAME_KEY,
+  keptVisibleBy,
+  lockedBy,
+  portalInputName,
+  postalFillableBy,
+} from "./field-matrix";
 
 const STATE_LABEL: Record<PortalFieldState, string> = {
   mandatory: "Required",
@@ -30,6 +36,10 @@ const CHECKOUT_NAME = options(["mandatory", "hide"]);
 const CHECKOUT_NAME_KEPT = options(["mandatory"]);
 const PORTAL_OPTIONS = options(["mandatory", "show", "hide", "read_only"]);
 const PORTAL_EDITABLE = options(["mandatory", "show"]);
+/** A field a lock needs, which the postal code may fill (`postalFillableBy`). */
+const FROM_POSTAL = { value: "hide", label: "From postal code" };
+const REQUIRED_OR_FROM_POSTAL = [...options(["mandatory"]), FROM_POSTAL];
+const ASKED_OR_FROM_POSTAL = [...options(["mandatory", "show"]), FROM_POSTAL];
 
 /** A key both matrices carry; checkout-only rows (email, PO number) are built separately. */
 type Row = { key: CheckoutFieldKey & PortalFieldKey; label: string; help?: React.ReactNode };
@@ -158,14 +168,19 @@ function FieldStateRow({
 }) {
   const lock = lockedBy(locks, row.key);
   const keptVisible = keptVisibleBy(locks, row.key);
+  const fromPostal = postalFillableBy(locks, row.key);
+  const fromPostalOptions =
+    row.key === "billing.state_code" ? REQUIRED_OR_FROM_POSTAL : ASKED_OR_FROM_POSTAL;
   const isName = row.key === NAME_KEY;
-  const checkoutOptions = isName
-    ? keptVisible
-      ? CHECKOUT_NAME_KEPT
-      : CHECKOUT_NAME
-    : keptVisible
-      ? CHECKOUT_NO_HIDDEN
-      : CHECKOUT_OPTIONS;
+  const checkoutOptions = fromPostal
+    ? fromPostalOptions
+    : isName
+      ? keptVisible
+        ? CHECKOUT_NAME_KEPT
+        : CHECKOUT_NAME
+      : keptVisible
+        ? CHECKOUT_NO_HIDDEN
+        : CHECKOUT_OPTIONS;
   const [c, setC] = useDefaultState<string>(lock ? "mandatory" : checkout);
   const [p, setP] = useDefaultState<string>(lock ? "mandatory" : portal);
   const followC = FOLLOWS_LINE1.has(row.key) && line1Hidden?.checkout === true;
@@ -206,7 +221,9 @@ function FieldStateRow({
                 setP(v);
                 onChange?.("portal", v);
               }}
-              options={keptVisible ? PORTAL_EDITABLE : PORTAL_OPTIONS}
+              options={
+                fromPostal ? fromPostalOptions : keptVisible ? PORTAL_EDITABLE : PORTAL_OPTIONS
+              }
               disabled={lock != null}
             />
           )}
@@ -215,6 +232,7 @@ function FieldStateRow({
       consequence={
         lock ??
         keptVisible ??
+        fromPostal ??
         (followC || followP
           ? "Address line 1 is hidden, so this line is hidden too."
           : undefined) ??

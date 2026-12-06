@@ -21,6 +21,11 @@ const blank = (v: string | null | undefined) => !(v ?? "").trim();
 
 export async function fillAddressFromPostal<T extends FillableAddress>(
   address: T | null | undefined,
+  /**
+   * Fields the business fills from the postal code (`postalFilledKeys`): the lookup's answer
+   * replaces whatever was sent, so GST place of supply follows the code. A miss keeps the value.
+   */
+  override: readonly ("city" | "state")[] = [],
 ): Promise<T | null | undefined> {
   if (!address || blank(address.postalCode) || blank(address.country)) return address;
   // Best effort: a process without the geo reference loaded saves the address as given.
@@ -34,8 +39,10 @@ export async function fillAddressFromPostal<T extends FillableAddress>(
     if (e instanceof GeoNotLoadedError) return address;
     throw e;
   }
-  const needState = hasSubdivisions && blank(address.stateCode) && blank(address.state);
-  const needCity = blank(address.city);
+  const needState =
+    hasSubdivisions &&
+    ((blank(address.stateCode) && blank(address.state)) || override.includes("state"));
+  const needCity = blank(address.city) || override.includes("city");
   if (!needState && !needCity) return address;
   const hit = await lookupPostal(country.code, address.postalCode!).catch(() => null);
   if (!hit) return address;
@@ -47,4 +54,43 @@ export async function fillAddressFromPostal<T extends FillableAddress>(
   const only = hit.cities.length === 1 ? hit.cities[0] : undefined;
   if (needCity && only) out.city = only;
   return out;
+}
+
+interface BodyAddress {
+  city?: string | null;
+  state?: string | null;
+  state_code?: string | null;
+  postal_code?: string | null;
+  country?: string | null;
+}
+
+/**
+ * `fillAddressFromPostal` over a snake_case request address, run before the requirement check
+ * so a field the page did not show is filled, not refused. `filled` = `postalFilledKeys`.
+ */
+export async function fillBodyAddressFromPostal<A extends BodyAddress>(
+  address: A,
+  filled: readonly string[],
+): Promise<A> {
+  const override = [
+    ...(filled.includes("billing.city") ? (["city"] as const) : []),
+    ...(filled.includes("billing.state_code") ? (["state"] as const) : []),
+  ];
+  const out = await fillAddressFromPostal(
+    {
+      city: address.city ?? null,
+      state: address.state ?? null,
+      stateCode: address.state_code ?? null,
+      postalCode: address.postal_code ?? null,
+      country: address.country ?? null,
+    },
+    override,
+  );
+  if (!out) return address;
+  return {
+    ...address,
+    ...(out.city ? { city: out.city } : {}),
+    ...(out.state ? { state: out.state } : {}),
+    ...(out.stateCode ? { state_code: out.stateCode } : {}),
+  };
 }

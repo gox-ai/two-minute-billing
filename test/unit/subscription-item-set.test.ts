@@ -37,6 +37,20 @@ describe("repeatedProduct", () => {
     );
   });
 
+  it("lets metered prices sit beside the plan's base fee on one product", () => {
+    const usage = { ...line("plan", "plan", "plan-usage"), metered: true };
+    expect(
+      repeatedProduct([line("plan", "plan"), usage, { ...usage, pricePublicId: "u2" }]),
+    ).toBeNull();
+    // A metered line on the before side does not excuse a second licensed price.
+    expect(
+      repeatedProduct(
+        [line("plan", "plan"), line("plan", "plan", "plan-yearly")],
+        [{ productId: "plan" }, { productId: "plan", metered: true }],
+      )?.pricePublicId,
+    ).toBe("plan-yearly");
+  });
+
   it("allows a line to move to another price of its own product", () => {
     expect(
       repeatedProduct(

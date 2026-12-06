@@ -1,8 +1,9 @@
 import { listBusinesses } from "@/lib/api";
-import { urlFilters } from "@/lib/list-source";
+import { PENDING_PAGE, urlFilters } from "@/lib/list-source";
 import { listCreditNotes } from "@/lib/api/credit-notes";
 import { requirePermission } from "@/lib/session";
 import { PageHeader } from "@/components/page-header";
+import { ListStream } from "@/components/patterns/list-stream";
 import { ErrorState } from "@/components/states";
 import { CreditNotesTable } from "@/components/credit-notes/credit-notes-table";
 import { Alert } from "@/components/ui/alert";
@@ -49,25 +50,75 @@ export default async function CreditNotesPage({
     { customer: true, kind: true, status: true },
   );
 
-  let businesses, notes;
+  // `cache`d: the business layout already read it, so the chrome waits on nothing new.
+  const bizRow = await listBusinesses()
+    .then((r) => r.data.find((b) => b.id === biz))
+    .catch(() => undefined);
+
+  // Create lives in the list top bar; the table owns its empty state.
+  const chrome = {
+    page: {
+      title: "Credit notes",
+      description: invoice ? (
+        <span className="text-sm text-muted-foreground">
+          Filtered to invoice <span className="font-mono">{invoice}</span>
+        </span>
+      ) : customer ? (
+        <span className="text-sm text-muted-foreground">
+          Filtered to customer <span className="font-mono">{customer}</span>
+          {kind || status
+            ? ` · ${[kind, status?.replace(/_/g, " ")].filter(Boolean).join(" · ")}`
+            : ""}
+        </span>
+      ) : undefined,
+      breadcrumbs: [
+        { label: bizRow?.name ?? biz, href: `/businesses/${biz}` },
+        { label: "Credit notes" },
+      ],
+      notice: (
+        <>
+          {msg ? (
+            <Alert tone="info" className="mb-6">
+              {msg}
+            </Alert>
+          ) : null}
+          {error ? <ErrorState className="mb-6" description={error} /> : null}
+        </>
+      ),
+    },
+    biz,
+    invoice,
+    initialFilters: deepLinkFilters,
+    createHref: `/businesses/${biz}/credit_notes/new${invoice ? `?invoice=${invoice}` : ""}`,
+  };
+
+  return (
+    <ListStream fallback={<CreditNotesTable {...chrome} {...PENDING_PAGE} />}>
+      <CreditNoteRows chrome={chrome} />
+    </ListStream>
+  );
+}
+
+type Chrome = Pick<
+  React.ComponentProps<typeof CreditNotesTable>,
+  "page" | "biz" | "invoice" | "initialFilters" | "createHref"
+> & { page: { breadcrumbs: { label: string; href?: string }[] } };
+
+async function CreditNoteRows({ chrome }: { chrome: Chrome }) {
+  const { biz, invoice, initialFilters } = chrome;
+  let notes;
   try {
-    [businesses, notes] = await Promise.all([
-      listBusinesses(),
-      // First page only — paginated server-side (docs/GUIDE.md §3.4).
-      // `customer`/`kind`/`status` exist so the customer page's Balances & Credits
-      // panel can deep-link the refundable figure to the notes that BACK it: customer
-      // + type + status, 3 filters, and the listed notes' available amounts sum to the
-      // tile. `customer` is a scope param the route allow-lists; kind/status go through
-      // the normal filter mechanism.
-      listCreditNotes(biz, { invoice, limit: PAGE_SIZE, filters: deepLinkFilters }),
-    ]);
+    // First page only — paginated server-side (docs/GUIDE.md §3.4).
+    // `customer`/`kind`/`status` exist so the customer page's Balances & Credits
+    // panel can deep-link the refundable figure to the notes that BACK it: customer
+    // + type + status, 3 filters, and the listed notes' available amounts sum to the
+    // tile. `customer` is a scope param the route allow-lists; kind/status go through
+    // the normal filter mechanism.
+    notes = await listCreditNotes(biz, { invoice, limit: PAGE_SIZE, filters: initialFilters });
   } catch (e) {
     return (
       <>
-        <PageHeader
-          title="Credit notes"
-          breadcrumbs={[{ label: biz, href: `/businesses/${biz}` }, { label: "Credit notes" }]}
-        />
+        <PageHeader title="Credit notes" breadcrumbs={chrome.page.breadcrumbs} entrance={false} />
         <ErrorState
           description={<span className="font-mono text-xs">{(e as Error).message}</span>}
         />
@@ -75,48 +126,13 @@ export default async function CreditNotesPage({
     );
   }
 
-  const business = businesses.data.find((b) => b.id === biz);
-  const name = business?.name ?? biz;
-
   return (
-    <>
-      {/* Create lives in the list top bar; the table owns its empty state. */}
-      <CreditNotesTable
-        page={{
-          title: "Credit notes",
-          description: invoice ? (
-            <span className="text-sm text-muted-foreground">
-              Filtered to invoice <span className="font-mono">{invoice}</span>
-            </span>
-          ) : customer ? (
-            <span className="text-sm text-muted-foreground">
-              Filtered to customer <span className="font-mono">{customer}</span>
-              {kind || status
-                ? ` · ${[kind, status?.replace(/_/g, " ")].filter(Boolean).join(" · ")}`
-                : ""}
-            </span>
-          ) : undefined,
-          breadcrumbs: [{ label: name, href: `/businesses/${biz}` }, { label: "Credit notes" }],
-          notice: (
-            <>
-              {msg ? (
-                <Alert tone="info" className="mb-6">
-                  {msg}
-                </Alert>
-              ) : null}
-              {error ? <ErrorState className="mb-6" description={error} /> : null}
-            </>
-          ),
-        }}
-        biz={biz}
-        rows={notes.data}
-        invoice={invoice}
-        total={notes.total ?? notes.data.length}
-        hasMore={notes.has_more}
-        nextCursor={notes.next_cursor}
-        initialFilters={deepLinkFilters}
-        createHref={`/businesses/${biz}/credit_notes/new${invoice ? `?invoice=${invoice}` : ""}`}
-      />
-    </>
+    <CreditNotesTable
+      {...chrome}
+      rows={notes.data}
+      total={notes.total ?? notes.data.length}
+      hasMore={notes.has_more}
+      nextCursor={notes.next_cursor}
+    />
   );
 }

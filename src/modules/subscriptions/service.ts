@@ -1553,6 +1553,7 @@ export async function createSubscription(input: {
         productId: i.price.productId,
         kind: kindOf.get(i.price.productId),
         pricePublicId: i.price.publicId,
+        metered: isMeteredPrice(i.price),
       })),
     );
     if (repeat) throw new SubscriptionError(repeatedProductMessage(repeat));
@@ -4340,6 +4341,173 @@ export function reactivationTerm(
   return { start, end: advancePeriod(start, interval, intervalCount, anchorDay, mode), anchorDay };
 }
 
+/**
+ * Replace a cancelled subscription's lines with `items` (the FULL desired set): resolved,
+ * currency-checked (`reactivationCurrency`), plan-scoped add-on prices applied, one cadence.
+ * Shared by reactivation and by an edit that keeps the subscription cancelled.
+ */
+async function rebuildCancelledItems(
+  tx: Tx,
+  input: {
+    organizationId: string;
+    businessId: string;
+    sub: typeof subscriptions.$inferSelect;
+    items: ReactivationItemInput[];
+  },
+): Promise<{
+  resolved: SubscriptionItemInput[];
+  currency: string;
+  cycle: { interval: Interval; intervalCount: number };
+}> {
+  const { organizationId, businessId, sub } = input;
+  let resolved: SubscriptionItemInput[] = [];
+  for (const it of input.items) {
+    const [price] = await tx
+      .select()
+      .from(prices)
+      .where(and(eq(prices.businessId, businessId), eq(prices.publicId, it.price)))
+      .limit(1);
+    if (!price) throw new SubscriptionError(`We could not find the price ${it.price}.`);
+    if (it.unitPriceMinor != null) {
+      if (!isOverridable(price.model)) {
+        throw new SubscriptionError(
+          `You can set a custom price only on a flat or per_unit price. This price is ${price.model}.`,
+        );
+      }
+      if (it.unitPriceMinor < 0) throw new SubscriptionError("unit_price_minor must be 0 or more");
+    }
+    resolved.push({
+      price,
+      quantity: it.quantity ?? 1,
+      customAmountMinor: it.unitPriceMinor ?? undefined,
+      freeQuantity: it.freeQuantity ?? undefined,
+      billingCycles: it.billingCycles ?? undefined,
+    });
+  }
+  const currency = await reactivationCurrency(
+    tx,
+    sub,
+    resolved.map((i) => i.price.currency),
+    (m) => new SubscriptionError(m),
+  );
+  // CAT-7, as in create: an add-on line with no custom price takes its plan-scoped
+  // differential. Without it a catalog-0 add-on froze at 0 and billed 0 at every renewal.
+  const productIds = [...new Set(resolved.map((i) => i.price.productId))];
+  const kinds = await tx
+    .select({ id: products.id, kind: products.kind })
+    .from(products)
+    .where(and(eq(products.businessId, businessId), inArray(products.id, productIds)));
+  resolved = await applyExplicitDifferentials(tx, {
+    currency,
+    planProductIds: kinds.filter((k) => k.kind === "plan").map((k) => k.id),
+    addonProductIds: new Set(kinds.filter((k) => k.kind === "addon").map((k) => k.id)),
+    items: resolved,
+  });
+  const recurring = resolved.find((i) => i.price.type === "recurring");
+  if (!recurring) throw new SubscriptionError("A subscription needs at least one recurring price");
+  // The line set is rebuilt, so create's cadence guard applies too.
+  const cycle = {
+    interval: (recurring.price.interval ?? "month") as Interval,
+    intervalCount: recurring.price.intervalCount ?? 1,
+  };
+  for (const i of resolved) {
+    const reason = cadenceMismatch(i.price, cycle.interval, cycle.intervalCount);
+    if (reason) throw new SubscriptionError(reason);
+  }
+
+  // Rebuild items from scratch (old rows are dropped).
+  await tx.delete(subscriptionItems).where(eq(subscriptionItems.subscriptionId, sub.id));
+  await tx.insert(subscriptionItems).values(
+    resolved.map((i) => ({
+      organizationId,
+      businessId,
+      subscriptionId: sub.id,
+      publicId: publicId("si"),
+      priceId: i.price.id,
+      quantity: i.quantity,
+      freeQuantity: i.freeQuantity ?? null,
+      billingCycles: i.billingCycles ?? null,
+      metadata: i.metadata ?? null,
+      priceSnapshot: alignSnapshotToCycle(
+        snapshotPrice(i.price, i.customAmountMinor, i.customTiers),
+        cycle,
+      ),
+    })),
+  );
+  await syncMeterBilling(tx, sub.id);
+  return { resolved, currency, cycle };
+}
+
+/**
+ * Change a CANCELLED subscription's lines (and so its currency) without restarting it:
+ * nothing is billed, the status, term and MRR stay, and no MRR movement is written, so
+ * reports keep the history they had. The next reactivation, restart link or portal restart
+ * bills these lines. Refused while money is owed in the old currency.
+ */
+export async function editCancelledSubscription(input: {
+  organizationId: string;
+  businessId: string;
+  subscriptionId: string;
+  items: ReactivationItemInput[];
+}): Promise<{ subscription: Sub }> {
+  const { organizationId, businessId, subscriptionId } = input;
+  if (input.items.length === 0) throw new SubscriptionError("Add at least one line.");
+  // A held invoice (usage grace) closes first, on the lines its period ran on.
+  await (await import("./renewal")).closeHeldInvoiceFirst(organizationId, subscriptionId);
+  return withTenant(organizationId, async (tx) => {
+    const [sub] = await tx
+      .select()
+      .from(subscriptions)
+      .where(eq(subscriptions.id, subscriptionId))
+      .for("update")
+      .limit(1);
+    if (!sub) throw new SubscriptionError("Subscription not found");
+    if (sub.status !== "cancelled") {
+      throw new SubscriptionError(
+        `You can save changes without reactivating only on a cancelled subscription. This subscription is ${sub.status}.`,
+      );
+    }
+    const before = await subscriptionSnapshot(tx, sub);
+    const { currency, cycle } = await rebuildCancelledItems(tx, {
+      organizationId,
+      businessId,
+      sub,
+      items: input.items,
+    });
+    // `updated_at` and `resource_version` move with the row (bump_row_version trigger).
+    const [updated] = await tx
+      .update(subscriptions)
+      .set({
+        ...(currency !== sub.currency ? { currency } : {}),
+        billingPeriod: cycle.intervalCount,
+        billingPeriodUnit: cycle.interval,
+      })
+      .where(eq(subscriptions.id, sub.id))
+      .returning();
+    await emitEvent(tx, {
+      organizationId,
+      businessId,
+      type: "subscription_changed",
+      // `while_cancelled` on the envelope: a webhook, but no customer email for lines the
+      // customer has not bought yet.
+      data: buildEventData(
+        "subscription_changed",
+        { id: updated!.publicId, status: updated!.status, currency: updated!.currency },
+        updated!.resourceVersion,
+        { while_cancelled: true },
+      ),
+    });
+    await auditSubscription(tx, {
+      organizationId,
+      businessId,
+      action: "subscription.edit_cancelled",
+      before,
+      after: updated!,
+    });
+    return { subscription: updated! as unknown as Sub };
+  });
+}
+
 export async function reactivateSubscriptionWithOptions(input: {
   organizationId: string;
   businessId: string;
@@ -4374,85 +4542,12 @@ export async function reactivateSubscriptionWithOptions(input: {
     let resolved: SubscriptionItemInput[] | null = null;
     let currency = sub.currency;
     if (input.items && input.items.length > 0) {
-      resolved = [];
-      for (const it of input.items) {
-        const [price] = await tx
-          .select()
-          .from(prices)
-          .where(and(eq(prices.businessId, businessId), eq(prices.publicId, it.price)))
-          .limit(1);
-        if (!price) throw new SubscriptionError(`We could not find the price ${it.price}.`);
-        if (it.unitPriceMinor != null) {
-          if (!isOverridable(price.model)) {
-            throw new SubscriptionError(
-              `You can set a custom price only on a flat or per_unit price. This price is ${price.model}.`,
-            );
-          }
-          if (it.unitPriceMinor < 0)
-            throw new SubscriptionError("unit_price_minor must be 0 or more");
-        }
-        resolved.push({
-          price,
-          quantity: it.quantity ?? 1,
-          customAmountMinor: it.unitPriceMinor ?? undefined,
-          freeQuantity: it.freeQuantity ?? undefined,
-          billingCycles: it.billingCycles ?? undefined,
-        });
-      }
-      // CAT-7, as in create: an add-on line with no custom price takes its plan-scoped
-      // differential. Without it a catalog-0 add-on froze at 0 and billed 0 at every renewal.
-      currency = await reactivationCurrency(
-        tx,
+      ({ resolved, currency } = await rebuildCancelledItems(tx, {
+        organizationId,
+        businessId,
         sub,
-        resolved.map((i) => i.price.currency),
-        (m) => new SubscriptionError(m),
-      );
-      const productIds = [...new Set(resolved.map((i) => i.price.productId))];
-      const kinds = await tx
-        .select({ id: products.id, kind: products.kind })
-        .from(products)
-        .where(and(eq(products.businessId, businessId), inArray(products.id, productIds)));
-      resolved = await applyExplicitDifferentials(tx, {
-        currency,
-        planProductIds: kinds.filter((k) => k.kind === "plan").map((k) => k.id),
-        addonProductIds: new Set(kinds.filter((k) => k.kind === "addon").map((k) => k.id)),
-        items: resolved,
-      });
-      const recurring = resolved.find((i) => i.price.type === "recurring");
-      if (!recurring)
-        throw new SubscriptionError("A subscription needs at least one recurring price");
-      // Reactivation rebuilds the item set, so it needs create's cadence guard too —
-      // it only ever validated currency and custom prices. Same cycle the block below
-      // re-derives from `resolved`; computed here because the snapshots need it.
-      const newCycle = {
-        interval: (recurring.price.interval ?? "month") as Interval,
-        intervalCount: recurring.price.intervalCount ?? 1,
-      };
-      for (const i of resolved) {
-        const reason = cadenceMismatch(i.price, newCycle.interval, newCycle.intervalCount);
-        if (reason) throw new SubscriptionError(reason);
-      }
-
-      // Rebuild items from scratch (fresh lifecycle — old rows are dropped).
-      await tx.delete(subscriptionItems).where(eq(subscriptionItems.subscriptionId, sub.id));
-      await tx.insert(subscriptionItems).values(
-        resolved.map((i) => ({
-          organizationId,
-          businessId,
-          subscriptionId: sub.id,
-          publicId: publicId("si"),
-          priceId: i.price.id,
-          quantity: i.quantity,
-          freeQuantity: i.freeQuantity ?? null,
-          billingCycles: i.billingCycles ?? null,
-          metadata: i.metadata ?? null,
-          priceSnapshot: alignSnapshotToCycle(
-            snapshotPrice(i.price, i.customAmountMinor, i.customTiers),
-            newCycle,
-          ),
-        })),
-      );
-      await syncMeterBilling(tx, sub.id);
+        items: input.items,
+      }));
     }
 
     // Cadence from the (new or existing) recurring item.

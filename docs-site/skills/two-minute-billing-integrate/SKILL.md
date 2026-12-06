@@ -66,7 +66,10 @@ A store with guest checkout (no accounts) links **orders**, not accounts: see "O
   axios follow a 303 silently, so the browser never leaves the page.
 - Create links per click. Never store, email or log them. A checkout link stays valid until its
   `expires_at` (24 hours by default); a portal link opens **once**, within one hour, so a mail
-  scanner that opens it spends it.
+  scanner that opens it spends it. One exception: when the buyer clicks Buy again for the same
+  order on the same page (they closed the popup), reopen the checkout link the page already holds,
+  in page memory only, instead of creating a new session. Saved details are still there, and the
+  checkout report counts one checkout, not one per click.
 - Allow-list the price ids the app offers; never pass a price from the request through unchecked.
 - The return page shows "processing" until the webhook arrives. It must not grant access itself.
 - A plan change with the buyer present: checkout `mode: "change"` with `subscription`. With no buyer
@@ -94,6 +97,15 @@ change. Full guide: https://twominutebilling.com/help/developers/recipes/embed-c
    `TMB.checkout.open({ url })` (popup), `TMB.checkout.mount("#checkout", { url })` (inline) or
    `TMB.portal.open({ url })`. Each returns a handle with `.on(event, fn)`.
 
+The popup is 480 x 760 px for checkout and 720 x 860 px for the portal. The operator can change
+the largest size under **Settings → Checkout → Embed on your website**, or set it with
+`tmb.businesses.embedding.setSizes(BIZ, { checkout_max_width: 760, checkout_max_height: 960 })`
+(`PUT /v1/businesses/{biz}/settings/embedding`; `portal_max_width` and `portal_max_height` too;
+null = default; width 360–1600, height 480–1400; create the session
+after the size is saved, because the size rides on its `url`). For one page only, pass
+`TMB.checkout.open({ url, maxWidth, maxHeight })`. It is never larger than the screen, and a phone
+gets the full screen.
+
 Browser events (these are `embed.js` events on the handle, not webhooks): `on("loaded")`,
 `on("step")` (`details` | `payment` | `done`), `on("success")` (`{ session, subscription, paid }`),
 and from the portal `on("subscription_changed")`, `on("payment_method_changed")`,
@@ -117,6 +129,11 @@ kind `charge` (pricing skill). Recipe: https://twominutebilling.com/help/develop
    the session, but only the metadata reaches the invoice.
 2. A guest buyer needs no customer up front: the checkout creates one from the email the buyer
    types. For a signed-in buyer who already has a customer, pass `customer_id` (`cus_…`) instead.
+   **Fields per order:** an order that ships something needs the street address, a digital one
+   does not. Send `field_config` with only the fields to change for this session, for example
+   `field_config: { "billing.line1": "mandatory" }` on a print order; each key replaces the
+   business setting for that field (`show`, `hide` or `mandatory`). A state that breaks a tax or
+   gateway rule gives 400. Not for `mode: "change"`.
 3. Coupons: pass the app's codes in `coupons: [...]`, or let the buyer type one on the hosted page,
    which shows a code box only when the business's `allow_customer_coupons` is `true` (see
    below). The coupons themselves go in `coupons` of `billing.catalog.json` (pricing skill).
@@ -366,11 +383,13 @@ only the changed one. A change sends `customer_updated`; a change to the address
 https://twominutebilling.com/help/developers/recipes/india-gst-invoices.md
 
 Do not ask for these twice. Hosted checkout already collects name, email, phone, company, tax
-registration number and the billing address (line 1, city, state, postal code and country are
-mandatory by default; `checkout_field_config` sets each one), and the portal's details page lets
-the buyer change them (`portal_field_config`). To prefill checkout, send `customer.email`,
-`customer.tax_registration_number` and `billing_address` on the session (`mode: "create"`
-without `customer_id`).
+registration number and the billing address (country, postal code and state code are mandatory by
+default; the other fields show and are optional; `checkout_field_config` sets each one), and the
+portal's details page lets the buyer change them (`portal_field_config`). To prefill checkout, send
+`customer.email`, `customer.tax_registration_number` and `billing_address` on the session
+(`mode: "create"` or `"purchase"`, without `customer_id`). Complete prefilled details save
+themselves when the page opens, so the buyer only enters the payment. To change the fields for one
+order only, send `field_config` on the session (see One-time purchases).
 
 ## Refunds and credit notes
 

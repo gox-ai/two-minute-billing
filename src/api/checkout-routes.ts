@@ -41,8 +41,10 @@ import {
   recordCheckoutSetupIntent,
   markCheckoutPaymentStarted,
   markCheckoutViewed,
+  markCheckoutDetailsStarted,
   markCheckoutDetailsSubmitted,
   recordCheckoutPaymentAttempt,
+  CheckoutDetailsRequiredError,
   CheckoutPaymentRefusedError,
   resolveCheckoutConsent,
   recordCheckoutConsent,
@@ -50,6 +52,7 @@ import {
   type CheckoutConsentRecord,
   setCheckoutItemQuantity,
   revokeCheckoutSession,
+  listOpenCheckoutSessions,
   getCheckoutSession,
   readCheckoutInvoiceState,
   CheckoutError,
@@ -64,6 +67,7 @@ import {
   NoChargeablePaymentMethodError,
   PaymentMethodConfigError,
   PaymentMethodVaultError,
+  PhoneRequiredError,
   VaultSetupUnsupportedError,
   listVaultGatewaysForBusiness,
   listPaymentMethods,
@@ -74,6 +78,7 @@ import { expectedRecurringDebit } from "@/modules/subscriptions/estimate";
 import { serializePaymentMethods } from "@/modules/payment-methods/serialize";
 import { resolveCustomerCurrency } from "@/modules/customers/service";
 import { getBusinessById } from "@/modules/tenancy/service";
+import { getSubscriptionByPublicId } from "@/modules/subscriptions/service";
 import {
   beginVaultSetup,
   serializeVaultSetup,
@@ -93,23 +98,44 @@ import {
   resolveCheckoutRedirect,
 } from "@/modules/checkout/storefront-config";
 import {
-  resolveCheckoutFieldConfig,
+  CHECKOUT_FIELD_KEYS,
+  sessionFieldConfig,
   isRequired,
   SHIPPING_ADDRESS_REQUIREMENTS,
   type CheckoutFieldConfig,
+  type CheckoutFieldKey,
 } from "@/modules/checkout/field-config";
 import {
   addressFieldLocksFor,
+  addressFieldLockViolation,
   addressRequirementIssues,
   billingDetailsMissing,
   buyerFieldConfig,
+  postalFilledKeys,
 } from "@/modules/checkout/address-field-rules";
+import { fillBodyAddressFromPostal } from "@/modules/customers/postal-fill";
 import { liveTaxRegimes } from "@/modules/tax/service";
 import { createLogger } from "@/platform/logger";
 import { parseRequest } from "./strict-params";
 import { BUYER_METHOD_TYPES } from "@/providers/method-types";
+import { PHONE_REQUIRED_TEXT } from "@/providers/payer-wording";
 
 const log = createLogger("checkout.routes");
+
+/**
+ * The gateway sets up recurring payments only with a phone number. The engine's sentence tells
+ * an operator to edit the customer; the buyer page opens its details step with phone required.
+ */
+function phoneRequired(reply: FastifyReply) {
+  return reply.code(400).send({
+    error: {
+      type: "invalid_request_error",
+      code: "phone_required",
+      message: PHONE_REQUIRED_TEXT,
+      missing: ["phone"],
+    },
+  });
+}
 
 /** Mint-time address defaults: format-checked like the buyer's, completeness left to the buyer's submit. */
 const prefillAddress = z
@@ -128,6 +154,18 @@ const prefillAddress = z
     phone: z.string().max(50).optional(),
   })
   .superRefine(addressRefinement);
+
+/** Per-session field overrides: the business matrix's keys and states, partial, no unknown keys. */
+const sessionFieldConfigBody = z
+  .object(
+    Object.fromEntries(
+      CHECKOUT_FIELD_KEYS.map((k) => [k, z.enum(["show", "hide", "mandatory"]).optional()]),
+    ) as Record<
+      CheckoutFieldKey,
+      z.ZodOptional<z.ZodEnum<{ show: "show"; hide: "hide"; mandatory: "mandatory" }>>
+    >,
+  )
+  .strict();
 
 export const mintBody = z
   .object({
@@ -200,6 +238,15 @@ export const mintBody = z
       .optional(),
     /** Create mode: billing-address defaults for the details step (same shape as the buyer's). */
     billing_address: prefillAddress.optional(),
+    /**
+     * Create and purchase mode: field states for this checkout only, laid over the
+     * business's checkout field settings key by key.
+     */
+    field_config: sessionFieldConfigBody.optional(),
+  })
+  .refine((v) => v.mode !== "change" || !v.field_config, {
+    message: 'field_config is only valid when mode is "create" or "purchase"',
+    path: ["field_config"],
   })
   .refine((v) => v.mode !== "change" || (!v.customer && !v.billing_address), {
     message:
@@ -462,20 +509,23 @@ async function buyerCouponsAllowed(ctx: { organizationId: string; businessId: st
   return biz?.allowCustomerCoupons === true;
 }
 
-/** This business's EFFECTIVE checkout field matrix: stored (0245) plus the tax locks (0334).
- *  Read per request — a merchant can change the matrix while a checkout is open. */
+/** This session's EFFECTIVE checkout field matrix: the business's stored config (0245) with the
+ *  session's overrides, plus the tax locks (0334). Read per request — a merchant can change the
+ *  matrix while a checkout is open. */
 async function checkoutFieldConfigFor(
-  ctx: { organizationId: string; businessId: string },
+  ctx: { organizationId: string; businessId: string; fieldConfig: Record<string, string> | null },
   rules: GatewayAddressRules,
-): Promise<CheckoutFieldConfig> {
+): Promise<{ fieldConfig: CheckoutFieldConfig; postalFilled: string[] }> {
   const [biz, regimes] = await Promise.all([
     getBusinessById(ctx.organizationId, ctx.businessId),
     liveTaxRegimes(ctx.organizationId, [ctx.businessId]),
   ]);
-  return buyerFieldConfig(
-    resolveCheckoutFieldConfig(biz),
-    addressFieldLocksFor(regimes.get(ctx.businessId) ?? [], rules),
-  );
+  const stored = sessionFieldConfig(biz, ctx.fieldConfig);
+  const locks = addressFieldLocksFor(regimes.get(ctx.businessId) ?? [], rules);
+  return {
+    fieldConfig: buyerFieldConfig(stored, locks),
+    postalFilled: postalFilledKeys(stored, locks),
+  };
 }
 
 /** 403, not 404: the route exists, this business has simply not enabled the box. */
@@ -511,6 +561,19 @@ export async function registerCheckoutRoutes(app: FastifyInstance) {
       if (!business) return;
       const parsed = parseRequest(mintBody, req.body);
       if (!parsed.success) return badRequest(reply, parsed.error);
+      if (parsed.data.field_config) {
+        // Same lock rules as the business setting, judged on the merged matrix.
+        const [biz, regimes, rules] = await Promise.all([
+          getBusinessById(req.organization!.id, business.id),
+          liveTaxRegimes(req.organization!.id, [business.id]),
+          gatewayAddressRules(req.organization!.id, business.id),
+        ]);
+        const violation = addressFieldLockViolation(
+          sessionFieldConfig(biz, parsed.data.field_config),
+          addressFieldLocksFor(regimes.get(business.id) ?? [], rules),
+        );
+        if (violation) return badRequest(reply, violation);
+      }
       try {
         const session = await createCheckoutSession({
           organizationId: req.organization!.id,
@@ -524,6 +587,7 @@ export async function registerCheckoutRoutes(app: FastifyInstance) {
           ...(parsed.data.metadata !== undefined ? { metadata: parsed.data.metadata } : {}),
           mode: parsed.data.mode,
           subscriptionId: parsed.data.subscription,
+          ...(parsed.data.field_config ? { fieldConfig: parsed.data.field_config } : {}),
           ...(parsed.data.customer_id ? { customerId: parsed.data.customer_id } : {}),
           replaceItemsList: parsed.data.replace_items_list,
           resetTerm: parsed.data.reset_term,
@@ -572,6 +636,7 @@ export async function registerCheckoutRoutes(app: FastifyInstance) {
           ...(parsed.data.cancel_url ? { cancel_url: parsed.data.cancel_url } : {}),
           ...(parsed.data.coupons?.length ? { coupons: parsed.data.coupons } : {}),
           ...(session.embedOrigin ? { embed_origin: session.embedOrigin } : {}),
+          field_config: parsed.data.field_config ?? null,
           // The bearer token is returned exactly once, at mint time.
           token: session.token,
           ...(session.url ? { url: session.url } : {}),
@@ -639,6 +704,40 @@ export async function registerCheckoutRoutes(app: FastifyInstance) {
     },
   );
 
+  // A subscription's checkout links the buyer can still pay on (open, unexpired, unrevoked),
+  // so an operator can find and revoke a stale one — a restart link in an old currency.
+  app.get(
+    "/v1/businesses/:biz/subscriptions/:sub/checkout_sessions",
+    { preHandler: [authenticate, requirePerm("checkout_sessions:view")] },
+    async (req, reply) => {
+      const business = await resolveBusiness(req, reply);
+      if (!business) return;
+      const { sub } = req.params as { sub: string };
+      const row = await getSubscriptionByPublicId(req.organization!.id, business.id, sub);
+      if (!row) return notFound(reply, `We could not find the subscription ${sub}.`);
+      const { data, hasMore } = await listOpenCheckoutSessions({
+        organizationId: req.organization!.id,
+        businessId: business.id,
+        subscriptionId: row.id,
+      });
+      return {
+        object: "list",
+        has_more: hasMore,
+        data: data.map((s) => ({
+          object: "checkout_session",
+          id: s.id,
+          mode: s.mode,
+          status: "open",
+          reactivate: s.reactivate,
+          items: s.items,
+          coupons: s.coupons,
+          created_at: s.createdAt.toISOString(),
+          expires_at: s.expiresAt.toISOString(),
+        })),
+      };
+    },
+  );
+
   // Retrieve a session — its outcome, and the context the caller stored with it.
   app.get(
     "/v1/businesses/:biz/checkout_sessions/:id",
@@ -675,6 +774,7 @@ export async function registerCheckoutRoutes(app: FastifyInstance) {
         embed_origin: r.embedOrigin,
         pass_thru_content: r.passThruContent,
         metadata: r.metadata,
+        field_config: r.fieldConfig,
         ...(r.prefill
           ? {
               customer_prefill: {
@@ -753,7 +853,11 @@ export async function registerCheckoutRoutes(app: FastifyInstance) {
          * same convention `storefront_config.collect_po_number` uses below.
          */
         const gatewayRules = await gatewayAddressRules(ctx.organizationId, ctx.businessId);
-        const fieldConfig = await checkoutFieldConfigFor(ctx, gatewayRules);
+        const { fieldConfig, postalFilled } = await checkoutFieldConfigFor(ctx, gatewayRules);
+        // City and state the page left out are filled from the postal code before the check;
+        // a field the business fills from it takes the lookup's answer (`postalFilledKeys`).
+        if (parsed.data.address)
+          parsed.data.address = await fillBodyAddressFromPostal(parsed.data.address, postalFilled);
         // Only an address the caller sent is checked: an early step may set the email alone.
         const missing = parsed.data.address
           ? addressRequirementIssues(fieldConfig, parsed.data.address, gatewayRules)
@@ -995,7 +1099,13 @@ export async function registerCheckoutRoutes(app: FastifyInstance) {
         // list when set, the adapter's capabilities when not, minus the rails the currency
         // rules out. See `effectiveMethodTypes`. A rail the gateway caps below this debit
         // (PayU UPI: ₹15,000) is left out.
-        const methodTypes = effectiveMethodTypes(g, currency, "setup").filter((m) => {
+        const methodTypes = effectiveMethodTypes(
+          g,
+          currency,
+          "setup",
+          undefined,
+          customer?.country,
+        ).filter((m) => {
           const cap = capOf(g.gatewayKey, m);
           return cap == null || expectedDebitMinor <= cap;
         });
@@ -1099,6 +1209,16 @@ export async function registerCheckoutRoutes(app: FastifyInstance) {
         deviceClass: parsed.data.device_class,
       });
       return reply.code(200).send({ object: "checkout_view", recorded: true });
+    },
+  );
+
+  // The buyer first typed in the details form: the "started entering details" funnel step.
+  app.post(
+    "/checkout/v1/started",
+    { preHandler: [authenticateCheckout, idempotency], onSend: idempotencyOnSend },
+    async (req, reply) => {
+      await markCheckoutDetailsStarted(req.checkoutSession!);
+      return reply.code(200).send({ object: "checkout_started", recorded: true });
     },
   );
 
@@ -1241,6 +1361,7 @@ export async function registerCheckoutRoutes(app: FastifyInstance) {
         if (outcome.intent) await recordCheckoutSetupIntent(ctx, outcome.intent.publicId);
         return reply.code(201).send(serializeVaultSetup(outcome));
       } catch (e) {
+        if (e instanceof PhoneRequiredError) return phoneRequired(reply);
         if (
           e instanceof PaymentMethodConfigError ||
           e instanceof VaultSetupUnsupportedError ||
@@ -1298,7 +1419,7 @@ export async function registerCheckoutRoutes(app: FastifyInstance) {
       if (!replaying) {
         const poBusiness = await getBusinessById(ctx.organizationId, ctx.businessId);
         const collectsPoNumber = resolveStorefrontConfig(poBusiness).collectPoNumber;
-        const fieldConfig = resolveCheckoutFieldConfig(poBusiness);
+        const fieldConfig = sessionFieldConfig(poBusiness, ctx.fieldConfig);
         if (
           collectsPoNumber &&
           isRequired(fieldConfig, "invoice.po_number") &&
@@ -1347,6 +1468,7 @@ export async function registerCheckoutRoutes(app: FastifyInstance) {
           });
           vaultedPmId = pm.id;
         } catch (e) {
+          if (e instanceof PhoneRequiredError) return phoneRequired(reply);
           if (e instanceof AchAuthorizationError || e instanceof PaymentMethodConfigError)
             return badRequest(reply, e.message);
           if (!(e instanceof VaultSetupIntentError)) throw e;
@@ -1482,6 +1604,17 @@ export async function registerCheckoutRoutes(app: FastifyInstance) {
             next_action: view.next_action,
           });
         }
+        // Nothing reached the gateway: not a failed payment. The page opens the details step.
+        if (e instanceof CheckoutDetailsRequiredError) {
+          return reply.code(400).send({
+            error: {
+              type: "invalid_request_error",
+              code: "billing_details_required",
+              message: e.message,
+              missing: e.missing,
+            },
+          });
+        }
         if (e instanceof CheckoutPaymentRefusedError) {
           await recordCheckoutPaymentAttempt(ctx, e.message);
           await countFailedPayment(clientIp(req));
@@ -1501,6 +1634,7 @@ export async function registerCheckoutRoutes(app: FastifyInstance) {
             .code(400)
             .send({ error: { type: "invalid_request_error", message: e.message } });
         }
+        if (e instanceof PhoneRequiredError) return phoneRequired(reply);
         if (e instanceof PaymentMethodConfigError) {
           return reply
             .code(400)

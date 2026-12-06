@@ -9,6 +9,7 @@
 import { describe, it, expect } from "vitest";
 import {
   resolveCheckoutFieldConfig,
+  sessionFieldConfig,
   isRequired,
   isHidden,
   DEFAULT_CHECKOUT_FIELD_CONFIG,
@@ -194,5 +195,27 @@ describe("billing.country may be hidden (email-only checkout)", () => {
   it("show is kept", () => {
     const cfg = resolveCheckoutFieldConfig({ checkoutFieldConfig: { "billing.country": "show" } });
     expect(cfg["billing.country"]).toBe("show");
+  });
+});
+
+describe("sessionFieldConfig", () => {
+  it("lays the session keys over the business config, key by key", () => {
+    const biz = { checkoutFieldConfig: { "billing.line1": "hide", "customer.phone": "mandatory" } };
+    const cfg = sessionFieldConfig(biz, { "billing.line1": "mandatory" });
+    expect(cfg["billing.line1"]).toBe("mandatory");
+    expect(cfg["customer.phone"]).toBe("mandatory");
+  });
+  it("can loosen a business key", () => {
+    const biz = { checkoutFieldConfig: { "billing.city": "mandatory" } };
+    expect(sessionFieldConfig(biz, { "billing.city": "hide" })["billing.city"]).toBe("hide");
+  });
+  it("equals the business config with no override", () => {
+    const biz = { checkoutFieldConfig: { "billing.line1": "hide" } };
+    expect(sessionFieldConfig(biz, null)).toEqual(resolveCheckoutFieldConfig(biz));
+    expect(sessionFieldConfig(null, undefined)).toEqual(DEFAULT_CHECKOUT_FIELD_CONFIG);
+  });
+  it("ignores an invalid override state", () => {
+    const biz = { checkoutFieldConfig: { "billing.line1": "hide" } };
+    expect(sessionFieldConfig(biz, { "billing.line1": "bogus" })["billing.line1"]).toBe("show");
   });
 });

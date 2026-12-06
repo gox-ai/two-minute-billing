@@ -352,3 +352,15 @@ describe("shortMoney", () => {
     expect(shortMoney(1500, "KWD")).toBe("KWD\u00A01.500");
   });
 });
+
+describe("payment_failed reason for the operator", () => {
+  it("names the missing billing details, not the sentence written for the payer", async () => {
+    const { declineReason } = await import("@/modules/notifications/facts");
+    expect(
+      declineReason(
+        "billing_details_required",
+        "Add your billing name and address. Then try again.",
+      ),
+    ).toBe("The gateway needs the customer's billing name and street address");
+  });
+});

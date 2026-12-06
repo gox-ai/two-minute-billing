@@ -17,6 +17,7 @@ export type FinalSubscriptionAction =
   | "pause"
   | "stop_charging"
   | "retain";
+import { cache } from "react";
 import { cookies } from "next/headers";
 
 import { forwardedFor } from "./forwarded-for";
@@ -418,6 +419,7 @@ export interface Business {
     portal_show_usage_projection?: boolean;
     /** Hosted checkout layout. Default `steps`; new businesses `one_page`. */
     checkout_layout?: "steps" | "one_page";
+    payment_form_early?: boolean;
     /** Apple Pay / Google Pay above the form. Default FALSE. */
     wallets_first?: boolean;
     /** Buyer agrees to the recurring charge. Default FALSE. */
@@ -1743,7 +1745,11 @@ export const apiPut = (path: string, body: unknown) => apiWrite(path, body, "PUT
 export const apiDelete = (path: string) => apiWrite(path, {}, "DELETE");
 
 export const getMe = () => api<Organization>("/v1/me");
-export const listBusinesses = () => api<List<Business>>("/v1/businesses");
+/**
+ * `cache`d per request: the shell layout, the business layout and a page's chrome all read
+ * it, and a list page draws its crumb from it before its rows arrive (`ListStream`).
+ */
+export const listBusinesses = cache(() => api<List<Business>>("/v1/businesses"));
 /** The business's name for a crumb when the page itself failed to load; never the raw id. */
 export const businessLabel = (biz: string) =>
   listBusinesses()

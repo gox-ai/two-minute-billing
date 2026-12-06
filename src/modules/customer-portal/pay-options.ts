@@ -1,5 +1,6 @@
 import { effectiveMethodTypes, listGatewayAccounts } from "@/modules/gateway/service";
 import { handlesCurrency } from "@/modules/gateway/router";
+import { getCustomerById } from "@/modules/customers/service";
 import {
   listPaymentMethods,
   listVaultGatewaysForBusiness,
@@ -199,10 +200,11 @@ export async function payOptionsFor(input: {
   /** gwa_… this customer's new methods go to (customer page), ahead of the routing. */
   customerGateway?: string | null;
 }): Promise<PayOptions> {
-  const [methods, accounts, listed] = await Promise.all([
+  const [methods, accounts, listed, customer] = await Promise.all([
     listPaymentMethods(input.organizationId, input.customerId),
     listGatewayAccounts(input.organizationId, input.businessId),
     listVaultGatewaysForBusiness(input.organizationId, input.businessId, input.currency, "payment"),
+    getCustomerById(input.organizationId, input.customerId),
   ]);
   const accById = new Map(accounts.map((a) => [a.id, a]));
   // Setup order, oldest first, and the rails each account really offers for this currency
@@ -210,7 +212,10 @@ export async function payOptionsFor(input: {
   const created = new Map(accounts.map((a) => [a.publicId, a.createdAt.getTime()]));
   const gateways = [...listed]
     .sort((a, b) => (created.get(a.id) ?? 0) - (created.get(b.id) ?? 0))
-    .map((g) => ({ ...g, methodTypes: effectiveMethodTypes(g, input.currency, "payment") }));
+    .map((g) => ({
+      ...g,
+      methodTypes: effectiveMethodTypes(g, input.currency, "payment", undefined, customer?.country),
+    }));
 
   const ordered = [...methods]
     .filter((m) => m.role !== "none")

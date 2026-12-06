@@ -1,3 +1,4 @@
+import * as React from "react";
 import Link from "next/link";
 import { reportCrumbs } from "@/lib/report-crumbs";
 import { listBusinesses, getReport } from "@/lib/api";
@@ -80,6 +81,57 @@ export default async function SalesReportPage({
   const asked = one(search.currency).toUpperCase();
   const cur = currencies.includes(asked) ? asked : (currencies[0] ?? "USD");
 
+  return (
+    <NavPendingProvider>
+      <PageHeader
+        title="Sales"
+        description="Orders for one-time products: how much you sold, who bought, what came back and where it sells."
+        breadcrumbs={crumbs}
+      />
+      <Stack>
+        <ZoneHeading zone="performance">
+          <ReportFilters
+            range={win.rangeId}
+            compare={compare}
+            filters={[
+              {
+                param: "currency",
+                ariaLabel: "Currency",
+                value: cur,
+                options: currencies.map((c) => ({ value: c, label: c })),
+              },
+            ]}
+          />
+          <ZoneMeta>
+            {spanLabel(win.start, win.end, tz)} · All figures in {cur}
+          </ZoneMeta>
+        </ZoneHeading>
+        <PendingContent skeleton={<HostedReportSkeleton label="sales report" />}>
+          {/* Header and filters draw at once; the figures stream in. */}
+          <React.Suspense fallback={<HostedReportSkeleton label="sales report" />}>
+            <SalesBody biz={biz} cur={cur} win={win} compare={compare} tz={tz} />
+          </React.Suspense>
+        </PendingContent>
+      </Stack>
+    </NavPendingProvider>
+  );
+}
+
+type Win = ReturnType<typeof resolveHostedWindow>;
+
+async function SalesBody({
+  biz,
+  cur,
+  win,
+  compare,
+  tz,
+}: {
+  biz: string;
+  cur: string;
+  win: Win;
+  compare: boolean;
+  tz: string | null;
+}) {
   const W = { start: win.start, end: win.end, grain: "month" as const };
   const C = compare ? { compare: "previous" as const } : {};
   const days = { start: win.start, end: win.end, grain: "day" as const };
@@ -119,12 +171,7 @@ export default async function SalesReportPage({
       grid("buyer_revenue_cohort"),
     ]);
   } catch (e) {
-    return (
-      <>
-        <PageHeader title="Sales" breadcrumbs={crumbs} />
-        <ErrorState error={e} thing="sales report" retry />
-      </>
-    );
+    return <ErrorState error={e} thing="sales report" retry />;
   }
 
   const total = (k: string) => pick(batch, k)?.total ?? null;
@@ -150,217 +197,186 @@ export default async function SalesReportPage({
     }));
 
   return (
-    <NavPendingProvider>
-      <PageHeader
-        title="Sales"
-        description="Orders for one-time products: how much you sold, who bought, what came back and where it sells."
-        breadcrumbs={crumbs}
-      />
-      <Stack>
-        <ZoneHeading zone="performance">
-          <ReportFilters
-            range={win.rangeId}
-            compare={compare}
-            filters={[
-              {
-                param: "currency",
-                ariaLabel: "Currency",
-                value: cur,
-                options: currencies.map((c) => ({ value: c, label: c })),
-              },
-            ]}
-          />
-          <ZoneMeta>
-            {spanLabel(win.start, win.end, tz)} · All figures in {cur}
-          </ZoneMeta>
-        </ZoneHeading>
-        <PendingContent skeleton={<HostedReportSkeleton label="sales report" />}>
-          <div className="flex flex-col gap-4">
-            <Grid className="gap-4">
-              <Headline
-                span={3}
-                label="Orders"
-                value={countOrDash(total("orders"))}
-                href={`/businesses/${biz}/orders?${new URLSearchParams([
-                  ["filter", `created_at:on_or_after:${win.start}`],
-                  ["filter", `created_at:on_or_before:${win.end}`],
-                ]).toString()}`}
-                change={chg("orders", "up")}
-              />
-              <Headline
-                span={3}
-                label="Order revenue"
-                value={moneyOrDash(total("revenue"))}
-                change={chg("revenue", "up")}
-              />
-              <Headline
-                span={3}
-                label="Average order value"
-                value={moneyOrDash(total("aov"))}
-                note="Revenue ÷ orders"
-                change={chg("aov", "up")}
-              />
-              <Headline
-                span={3}
-                label="Buyers"
-                value={countOrDash(total("buyers"))}
-                change={chg("buyers", "up")}
-              />
-              <Headline
-                span={3}
-                label="Returning buyer rate"
-                value={rate(total("returning_rate"))}
-                note="Buyers who ordered before"
-                change={chg("returning_rate", "up")}
-              />
-              <Headline
-                span={3}
-                label="Refunds"
-                value={moneyOrDash(total("refunds"))}
-                change={chg("refunds", "down")}
-              />
-              <Headline
-                span={3}
-                label="Refund rate"
-                value={rate(total("refund_rate"))}
-                change={chg("refund_rate", "down")}
-              />
-              <Headline
-                span={3}
-                label="Revenue per buyer, all time"
-                value={moneyOrDash(total("lifetime"))}
-                note="Order revenue ÷ buyers, to the end of the period"
-              />
-            </Grid>
+    <div className="flex flex-col gap-4">
+      <Grid className="gap-4">
+        <Headline
+          span={3}
+          label="Orders"
+          value={countOrDash(total("orders"))}
+          href={`/businesses/${biz}/orders?${new URLSearchParams([
+            ["filter", `created_at:on_or_after:${win.start}`],
+            ["filter", `created_at:on_or_before:${win.end}`],
+          ]).toString()}`}
+          change={chg("orders", "up")}
+        />
+        <Headline
+          span={3}
+          label="Order revenue"
+          value={moneyOrDash(total("revenue"))}
+          change={chg("revenue", "up")}
+        />
+        <Headline
+          span={3}
+          label="Average order value"
+          value={moneyOrDash(total("aov"))}
+          note="Revenue ÷ orders"
+          change={chg("aov", "up")}
+        />
+        <Headline
+          span={3}
+          label="Buyers"
+          value={countOrDash(total("buyers"))}
+          change={chg("buyers", "up")}
+        />
+        <Headline
+          span={3}
+          label="Returning buyer rate"
+          value={rate(total("returning_rate"))}
+          note="Buyers who ordered before"
+          change={chg("returning_rate", "up")}
+        />
+        <Headline
+          span={3}
+          label="Refunds"
+          value={moneyOrDash(total("refunds"))}
+          change={chg("refunds", "down")}
+        />
+        <Headline
+          span={3}
+          label="Refund rate"
+          value={rate(total("refund_rate"))}
+          change={chg("refund_rate", "down")}
+        />
+        <Headline
+          span={3}
+          label="Revenue per buyer, all time"
+          value={moneyOrDash(total("lifetime"))}
+          note="Order revenue ÷ buyers, to the end of the period"
+        />
+      </Grid>
 
-            <RecordCard
-              title="Orders and revenue"
-              meta={`Per day, ${spanLabel(win.start, win.end, tz)}`}
-            >
-              <BucketBars
-                labels={labels}
-                values={series("revenue_day")}
-                markers={series("orders_day")}
-                markerLabel="Orders"
-                seriesLabel="Order revenue"
-                tone="brand"
-                kind="money"
-                currency={cur}
-                height={240}
-                empty={<p className="text-sm text-muted-foreground">No orders in this period.</p>}
-              />
-            </RecordCard>
+      <RecordCard title="Orders and revenue" meta={`Per day, ${spanLabel(win.start, win.end, tz)}`}>
+        <BucketBars
+          labels={labels}
+          values={series("revenue_day")}
+          markers={series("orders_day")}
+          markerLabel="Orders"
+          seriesLabel="Order revenue"
+          tone="brand"
+          kind="money"
+          currency={cur}
+          height={240}
+          empty={<p className="text-sm text-muted-foreground">No orders in this period.</p>}
+        />
+      </RecordCard>
 
-            <RecordCard title="By product" meta="Sorted by revenue" flush>
-              <Table phone="stack">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="pl-5" phone="title">
-                      Product
-                    </TableHead>
-                    <TableHead className="text-right">Units</TableHead>
-                    <TableHead phone="aside" className="text-right">
-                      Revenue
-                    </TableHead>
-                    <TableHead className="pr-5 text-right">Refunds</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {products.map((p) => (
-                    <TableRow key={p.key}>
-                      <TableCell className="pl-5">
-                        {/* The report keys a product by its row id, which the Orders product filter does not take. */}
-                        <Link
-                          href={`/businesses/${biz}/catalog/charges`}
-                          className="text-primary hover:underline"
-                        >
-                          {splitRowLabel("product", p.key, p.label)}
-                        </Link>
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {countOrDash(unitRows.get(p.key) ?? null)}
-                      </TableCell>
-                      <TableCell className="text-right">{money(p.total, cur)}</TableCell>
-                      <TableCell className="pr-5 text-right">
-                        {money(refundRows.get(p.key) ?? 0, cur)}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {products.length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={4} className="pl-5 text-muted-foreground">
-                        No orders in this period.
-                      </TableCell>
-                    </TableRow>
-                  ) : null}
-                </TableBody>
-              </Table>
-            </RecordCard>
-
-            <Row span="6/6">
-              <RecordCard title="First-time and returning buyers" meta="Order revenue">
-                <BarList
-                  rows={bars("by_buyer", "buyer_type", (k, l) => BUYER_TYPE[k] ?? l)}
-                  format={(n) => money(n, cur)}
-                />
-              </RecordCard>
-              <RecordCard
-                title="Discounts"
-                meta="Given on orders"
-                footer={
+      <RecordCard title="By product" meta="Sorted by revenue" flush>
+        <Table phone="stack">
+          <TableHeader>
+            <TableRow>
+              <TableHead className="pl-5" phone="title">
+                Product
+              </TableHead>
+              <TableHead className="text-right">Units</TableHead>
+              <TableHead phone="aside" className="text-right">
+                Revenue
+              </TableHead>
+              <TableHead className="pr-5 text-right">Refunds</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {products.map((p) => (
+              <TableRow key={p.key}>
+                <TableCell className="pl-5">
+                  {/* The report keys a product by its row id, which the Orders product filter does not take. */}
                   <Link
-                    href={`/businesses/${biz}/customers?filter=order_count:gte:2`}
-                    className="text-sm text-primary hover:underline"
+                    href={`/businesses/${biz}/catalog/charges`}
+                    className="text-primary hover:underline"
                   >
-                    Repeat buyers
+                    {splitRowLabel("product", p.key, p.label)}
                   </Link>
-                }
-              >
-                <span className="text-2xl font-semibold tabular-nums">
-                  {moneyOrDash(total("discount"))}
-                </span>
-              </RecordCard>
-            </Row>
-
-            {repeat?.matrix && repeat.matrix.rows.length > 0 ? (
-              <RecordCard
-                title="Repeat purchases by cohort"
-                meta="Share of each month's first-time buyers who ordered again"
-                flush
-              >
-                <CohortGrid matrix={repeat.matrix} currency={cur} />
-              </RecordCard>
+                </TableCell>
+                <TableCell className="text-right">
+                  {countOrDash(unitRows.get(p.key) ?? null)}
+                </TableCell>
+                <TableCell className="text-right">{money(p.total, cur)}</TableCell>
+                <TableCell className="pr-5 text-right">
+                  {money(refundRows.get(p.key) ?? 0, cur)}
+                </TableCell>
+              </TableRow>
+            ))}
+            {products.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={4} className="pl-5 text-muted-foreground">
+                  No orders in this period.
+                </TableCell>
+              </TableRow>
             ) : null}
-            {revenueCohort?.matrix && revenueCohort.matrix.rows.length > 0 ? (
-              <RecordCard
-                title="Revenue per buyer by cohort"
-                meta="Order revenue so far, divided by the buyers in the cohort"
-                flush
-              >
-                <CohortGrid matrix={revenueCohort.matrix} currency={cur} />
-              </RecordCard>
-            ) : null}
+          </TableBody>
+        </Table>
+      </RecordCard>
 
-            <Row span="6/6">
-              <RecordCard title="Order revenue by country">
-                <BarList
-                  rows={bars("by_country", "country", (k, l) =>
-                    k.toLowerCase() === "none" ? l : regionName(k),
-                  )}
-                  format={(n) => money(n, cur)}
-                />
-              </RecordCard>
-              <RecordCard title="Order revenue by payment gateway">
-                <BarList rows={bars("by_gateway", "gateway")} format={(n) => money(n, cur)} />
-              </RecordCard>
-            </Row>
-            <RecordCard title="Order revenue by coupon">
-              <BarList rows={bars("by_coupon", "coupon")} format={(n) => money(n, cur)} />
-            </RecordCard>
-            {/* A top-buyers list is omitted: no customer list sorts by order revenue yet. */}
-          </div>
-        </PendingContent>
-      </Stack>
-    </NavPendingProvider>
+      <Row span="6/6">
+        <RecordCard title="First-time and returning buyers" meta="Order revenue">
+          <BarList
+            rows={bars("by_buyer", "buyer_type", (k, l) => BUYER_TYPE[k] ?? l)}
+            format={(n) => money(n, cur)}
+          />
+        </RecordCard>
+        <RecordCard
+          title="Discounts"
+          meta="Given on orders"
+          footer={
+            <Link
+              href={`/businesses/${biz}/customers?filter=order_count:gte:2`}
+              className="text-sm text-primary hover:underline"
+            >
+              Repeat buyers
+            </Link>
+          }
+        >
+          <span className="text-2xl font-semibold tabular-nums">
+            {moneyOrDash(total("discount"))}
+          </span>
+        </RecordCard>
+      </Row>
+
+      {repeat?.matrix && repeat.matrix.rows.length > 0 ? (
+        <RecordCard
+          title="Repeat purchases by cohort"
+          meta="Share of each month's first-time buyers who ordered again"
+          flush
+        >
+          <CohortGrid matrix={repeat.matrix} currency={cur} />
+        </RecordCard>
+      ) : null}
+      {revenueCohort?.matrix && revenueCohort.matrix.rows.length > 0 ? (
+        <RecordCard
+          title="Revenue per buyer by cohort"
+          meta="Order revenue so far, divided by the buyers in the cohort"
+          flush
+        >
+          <CohortGrid matrix={revenueCohort.matrix} currency={cur} />
+        </RecordCard>
+      ) : null}
+
+      <Row span="6/6">
+        <RecordCard title="Order revenue by country">
+          <BarList
+            rows={bars("by_country", "country", (k, l) =>
+              k.toLowerCase() === "none" ? l : regionName(k),
+            )}
+            format={(n) => money(n, cur)}
+          />
+        </RecordCard>
+        <RecordCard title="Order revenue by payment gateway">
+          <BarList rows={bars("by_gateway", "gateway")} format={(n) => money(n, cur)} />
+        </RecordCard>
+      </Row>
+      <RecordCard title="Order revenue by coupon">
+        <BarList rows={bars("by_coupon", "coupon")} format={(n) => money(n, cur)} />
+      </RecordCard>
+      {/* A top-buyers list is omitted: no customer list sorts by order revenue yet. */}
+    </div>
   );
 }

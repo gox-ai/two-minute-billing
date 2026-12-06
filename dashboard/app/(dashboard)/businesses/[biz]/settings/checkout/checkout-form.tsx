@@ -37,6 +37,8 @@ export interface CheckoutDefaults {
   /** Checkout: optional marketing opt-in. */
   marketingConsent: boolean;
   checkoutLayout: "steps" | "one_page";
+  /** `payment_form_early`: the payment form shows before the details are saved. */
+  paymentFormEarly: boolean;
   botCheckAfterFailures: number | null;
 }
 
@@ -60,6 +62,7 @@ export function CheckoutFields({
   const [requireTerms, setRequireTerms] = useDefaultState(d.requireTerms);
   const [marketing, setMarketing] = useDefaultState(d.marketingConsent);
   const [layout, setLayout] = useDefaultState<string>(d.checkoutLayout);
+  const [early, setEarly] = useDefaultState(d.paymentFormEarly);
   const [botCheck, setBotCheck] = useDefaultState<string>(
     d.botCheckAfterFailures == null ? "" : String(d.botCheckAfterFailures),
   );
@@ -88,6 +91,16 @@ export function CheckoutFields({
               ? "Details and payment show on one page. The payment methods show when the email and billing address are complete."
               : "The customer enters their details, then continues to a separate payment step."
           }
+        />
+        <SwitchRow
+          name="payment_form_early"
+          label="Show the payment form at once"
+          help="Applies to one-page purchases and to adding a payment method in the customer portal."
+          checked={early}
+          onChange={setEarly}
+          on="The payment form shows before the customer saves their details. With Stripe, the customer can enter their card while they fill in the details. With a payment provider that opens its own window, the Pay button shows at once and becomes available when the details are saved."
+          off="The payment form shows after the customer saves their details."
+          more="Subscriptions on the checkout keep the current order: details first, then payment."
         />
       </SettingsCard>
 
@@ -432,6 +445,72 @@ function OriginsList({ origins }: { origins: string[] }) {
  * The websites that may show the checkout, the portal and the usage widget in a frame. One list
  * (`businesses.embed_origins`); the page's save sends it with the rest of the form.
  */
+const SIZE_ROWS = [
+  {
+    key: "checkout_max_width",
+    label: "Checkout pop-over: maximum width",
+    dflt: 480,
+    lo: 360,
+    hi: 1600,
+    help: "The widest the checkout pop-over can be. A pop-over is never wider than the visitor's screen. On a phone it fills the screen.",
+  },
+  {
+    key: "checkout_max_height",
+    label: "Checkout pop-over: maximum height",
+    dflt: 760,
+    lo: 480,
+    hi: 1400,
+    help: "The tallest the checkout pop-over can be. It is never taller than the visitor's screen.",
+  },
+  {
+    key: "portal_max_width",
+    label: "Portal pop-over: maximum width",
+    dflt: 720,
+    lo: 360,
+    hi: 1600,
+    help: "The widest the customer portal pop-over can be.",
+  },
+  {
+    key: "portal_max_height",
+    label: "Portal pop-over: maximum height",
+    dflt: 860,
+    lo: 480,
+    hi: 1400,
+    help: "The tallest the customer portal pop-over can be.",
+  },
+] as const;
+
+/** Four optional pixel sizes. Empty = the default, shown as the placeholder. */
+function SizeRows({ embedding }: { embedding: EmbeddingSettings }) {
+  return SIZE_ROWS.map((r) => (
+    <SettingRow
+      key={r.key}
+      placement="end"
+      label={r.label}
+      htmlFor={`embed_${r.key}`}
+      errorFor={`embed_${r.key}`}
+      help={`${r.help} Enter ${r.lo} to ${r.hi} px. Leave it empty to use ${r.dflt} px.`}
+      control={
+        <div className="flex items-center gap-2">
+          <ErrorLinkedInput
+            id={`embed_${r.key}`}
+            name={`embed_${r.key}`}
+            type="number"
+            inputMode="numeric"
+            min={r.lo}
+            max={r.hi}
+            step={1}
+            defaultValue={embedding[r.key] ?? ""}
+            placeholder={String(r.dflt)}
+            className="w-24 tabular-nums"
+          />
+          <span className="text-sm text-muted-foreground">px</span>
+        </div>
+      }
+    />
+  ));
+}
+
 function EmbeddingCard({ embedding }: { embedding: EmbeddingSettings | null }) {
   const snippet = embedding?.script_url
     ? [
@@ -462,6 +541,7 @@ function EmbeddingCard({ embedding }: { embedding: EmbeddingSettings | null }) {
             help="Websites that can show your checkout, customer portal and usage widget inside their own pages. Enter the address only, with no path. Use https. http://localhost works in a test business only."
             control={<OriginsList origins={embedding.origins} />}
           />
+          <SizeRows embedding={embedding} />
           <div className="flex flex-col gap-2 px-5 py-4">
             {snippet ? (
               <>
@@ -472,6 +552,10 @@ function EmbeddingCard({ embedding }: { embedding: EmbeddingSettings | null }) {
                 <pre className="m-0 overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs">
                   {snippet}
                 </pre>
+                <p className="m-0 text-xs text-muted-foreground">
+                  The script changes when we update it. If your page uses the integrity attribute,
+                  paste this tag again after each change to the script.
+                </p>
               </>
             ) : (
               <p className="m-0 text-sm text-muted-foreground">

@@ -15,8 +15,9 @@
 /* A list card (`@container/list`, DataTable) narrower than 52.5rem stacks its rows: below
    the 56.875rem card of a 1280px window, above the ~51.9rem card a 1600px window keeps
    beside Billy's panel. The ONE threshold: `useListLayout` reads this verdict through a
-   probe, never a number of its own (test/unit/list-layout.test.ts). A wide card whose table
-   does not fit stacks too (`data-list-layout="phone"`): its rows render as in a narrow card. */
+   probe, never a number of its own (test/unit/list-layout.test.ts). Mounted rows
+   (`data-list-layout="phone"`) keep the narrow form while a Billy move holds the layout.
+   A wide card never stacks: a table that does not fit it scrolls. */
 @custom-variant list-narrow {
   @container list (width < 52.5rem) {
     @slot;
@@ -733,9 +734,25 @@ main:has([data-embed-root]) {
   min-height: auto;
   padding: 12px 12px 16px;
 }
-/* An overlay: the loader's close button sits in the top-right corner; nothing goes under it. */
+/* An overlay: the loader's close button (32px, 10px from the top and right) shares the top
+   row with the brand mark, so the page starts at the same 10px and the row leaves it room. */
 main:has([data-embed-mode="overlay"]) {
-  padding-top: 52px;
+  padding-top: 10px;
+}
+main:has([data-embed-mode="overlay"]) [data-sf-header],
+main:has([data-embed-mode="overlay"]) [data-sf-test-strip] {
+  padding-right: 40px;
+}
+main:has([data-embed-mode="overlay"]) [data-sf-header] {
+  min-height: 2rem;
+}
+main:has([data-embed-mode="overlay"]) [data-sf-header] img {
+  max-height: 2rem;
+}
+/* The initials tile and the square icon shrink to the close button's size (32px). */
+main:has([data-embed-mode="overlay"]) [data-sf-header] :is(span, img).size-10 {
+  width: 2rem;
+  height: 2rem;
 }
 
 /*
@@ -754,6 +771,12 @@ main:has([data-embed-mode="overlay"]) {
   is nothing to hide when only one step is on screen anyway.
 */
 .checkout-panes {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+/* The order and, on one page, the coupon under it: spaced the same in both layouts. */
+.checkout-rail {
   display: flex;
   flex-direction: column;
   gap: 1rem;
@@ -778,9 +801,6 @@ main:has([data-embed-mode="overlay"]) {
        sticky offset is enough — there is no scroll container to measure against. */
     position: sticky;
     top: 1.5rem;
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
   }
 }
 

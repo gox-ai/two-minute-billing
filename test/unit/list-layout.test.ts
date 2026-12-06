@@ -8,15 +8,16 @@ const read = (p: string) => readFileSync(new URL(`../../dashboard/${p}`, import.
 describe("chooseListLayout", () => {
   it("mounts both layouts until the card's verdict may be read", () => {
     expect(chooseListLayout(null)).toBe("both");
-    expect(chooseListLayout(null, true)).toBe("both");
   });
   it("then mounts only the one the card's container query shows", () => {
     expect(chooseListLayout(true)).toBe("phone");
     expect(chooseListLayout(false)).toBe("table");
   });
-  it("stacks a wide card whose table does not fit it", () => {
-    expect(chooseListLayout(false, true)).toBe("phone");
-    expect(chooseListLayout(true, true)).toBe("phone");
+  it("never stacks a wide card: a table that does not fit it scrolls", () => {
+    expect(chooseListLayout(false)).toBe("table");
+    const hook = read("lib/use-list-layout.ts");
+    expect(hook).not.toContain("tableNeed");
+    expect(hook).not.toContain("shouldStack");
   });
 });
 
@@ -39,7 +40,7 @@ describe("the list-narrow threshold", () => {
     expect(css.match(/@custom-variant list-narrow\b/g)).toHaveLength(1);
     // rem, not px: px container queries sort first and lose.
     expect(def).toContain("@container list (width < 52.5rem)");
-    // A wide card stacked because its table does not fit draws its rows the same way.
+    // Mounted rows keep the narrow form while a Billy move holds the layout.
     expect(def).toContain('[data-list-layout="phone"] &');
   });
 

@@ -25,8 +25,9 @@
  *
  * ── WHAT COUNTS AS A GUARD ──────────────────────────────────────────────────────
  * `requirePermission()` (role-checked), `requireUser()` (session-only, for things every
- * role may do), or `readStorefrontToken` (the buyer surfaces authorize on their own
- * HttpOnly cookie, not on an operator session).
+ * role may do), or a storefront token read — `readStorefrontToken`, or the per-tab
+ * `readSessionToken` / `readCheckoutToken` / `portalAuthFor` / `checkoutAuth` (the buyer surfaces authorize
+ * on their own HttpOnly cookie, not on an operator session).
  *
  *   pnpm verify:action-guards
  */
@@ -45,7 +46,8 @@ const PAGE_BUDGET = 0;
 
 const APP_DIR = new URL("../dashboard/app/", import.meta.url).pathname;
 
-const GUARD = /requirePermission\(|requireUser\(|readStorefrontToken/;
+const GUARD =
+  /requirePermission\(|requireUser\(|readStorefrontToken|readSessionToken|readCheckoutToken|portalAuthFor\(|checkoutAuth\(/;
 
 /**
  * Exempt, each for a stated reason — not "we forgot". A bare allow-list decays into a
@@ -138,6 +140,8 @@ const EXEMPT_PAGES = new Map<string, string>([
   ["(auth)/notifications/confirm/page.tsx", "reached with the emailed destination token"],
   ["(storefront)/buy/unavailable/page.tsx", "public: where a dead payment link lands"],
   ["(storefront)/pricing/[biz]/page.tsx", "public: a business's pricing page (E2)"],
+  ["(storefront)/checkout/approved/page.tsx", "static: tells the buyer to return to the checkout"],
+  ["(storefront)/portal/approved/page.tsx", "static: tells the buyer to return to the portal"],
   [
     "(storefront)/portal/continue/[token]/page.tsx",
     "reached with the emailed portal link; the peek spends nothing",

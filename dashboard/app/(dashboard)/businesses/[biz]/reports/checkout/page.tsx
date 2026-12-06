@@ -1,6 +1,8 @@
 import { reportCrumbs } from "@/lib/report-crumbs";
 import { listBusinesses, listProducts } from "@/lib/api";
 import { getCheckoutReport } from "@/lib/api/hosted-page-reports";
+import { fmtDate } from "@/lib/format-date";
+import { todayInBusinessZone } from "@/components/reports/cancellations/window";
 import { requirePermission } from "@/lib/session";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
@@ -153,6 +155,12 @@ export default async function CheckoutReportPage({
   const topFailure = r.failures.reasons[0];
   const tracking = r.tracking;
   const trackNote = collectingNote(tracking.since, r.start, tz);
+  // The step began on a known day; before it, a checkout counts there only if it entered details.
+  const startedNote = !r.started_since
+    ? "Started entering details is not recorded yet. Until it is, this step shows the checkouts that entered details."
+    : todayInBusinessZone(tz, new Date(r.started_since)) > r.start
+      ? `Started entering details is recorded from ${fmtDate(r.started_since, tz)}. Earlier checkouts count at this step only when they entered details.`
+      : null;
 
   return (
     <NavPendingProvider>
@@ -283,12 +291,15 @@ export default async function CheckoutReportPage({
               meta="Closed funnel: a checkout counts at a step when it reached that step or a later one"
               flush
               footer={
-                <span className="text-xs text-muted-foreground">
-                  Most exits:{" "}
-                  {exits.map((e) => `${e.label.toLowerCase()} ${count(e.left)}`).join(" · ")}
-                  {topFailure
-                    ? `. Most common payment failure: ${topFailure.reason} (${count(topFailure.sessions)}).`
-                    : "."}
+                <span className="flex flex-col gap-1 text-xs text-muted-foreground">
+                  <span>
+                    Left before each step:{" "}
+                    {exits.map((e) => `${e.label} ${count(e.left)}`).join(" · ")}
+                    {topFailure
+                      ? `. Most common payment failure: ${topFailure.reason} (${count(topFailure.sessions)}).`
+                      : "."}
+                  </span>
+                  {startedNote ? <span>{startedNote}</span> : null}
                 </span>
               }
             >

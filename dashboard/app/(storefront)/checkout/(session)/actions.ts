@@ -5,6 +5,7 @@ import {
   checkoutAddCoupon,
   checkoutRemoveCoupon,
   checkoutSetItem,
+  checkoutRecordStarted,
   checkoutRecordView,
   checkoutSetCustomer,
   checkoutBeginSetup,
@@ -21,6 +22,7 @@ import {
   type CheckoutCompletion,
   type CheckoutActionRequired,
   type CheckoutInvoiceState,
+  PHONE_REQUIRED,
 } from "@/lib/checkout-api";
 import { readCheckoutToken } from "@/lib/storefront-session";
 import { headers } from "next/headers";
@@ -60,6 +62,13 @@ export async function checkoutRecordViewAction(
   const token = await checkoutAuth(session);
   if (!token) return;
   await checkoutRecordView(token, { layout, device_class: deviceClass }).catch(() => undefined);
+}
+
+/** The buyer typed in the details form. Best effort, like the view call. */
+export async function checkoutRecordStartedAction(session: string): Promise<void> {
+  const token = await checkoutAuth(session);
+  if (!token) return;
+  await checkoutRecordStarted(token).catch(() => undefined);
 }
 
 export async function checkoutSetCustomerAction(
@@ -139,7 +148,9 @@ export async function checkoutBeginSetupAction(
   gatewayAccount?: string,
   methodType?: string,
   consent?: CheckoutConsentPost,
-): Promise<{ ok: true; setup: CheckoutVaultSetup } | { ok: false; error: string }> {
+): Promise<
+  { ok: true; setup: CheckoutVaultSetup } | { ok: false; error: string; phoneRequired?: boolean }
+> {
   const token = await checkoutAuth(session);
   if (!token) return { ok: false, error: NO_SESSION };
   const base = `${origin}${CHECKOUT_PATH}?s=${encodeURIComponent(session)}`;
@@ -154,8 +165,14 @@ export async function checkoutBeginSetupAction(
     methodType,
     consent,
   );
-  if (!res.ok || !res.data)
-    return { ok: false, error: res.error ?? "We could not start the card setup." };
+  if (!res.ok || !res.data) {
+    const code = (res.payload as { error?: { code?: string } } | undefined)?.error?.code;
+    return {
+      ok: false,
+      error: res.error ?? "We could not start the card setup.",
+      ...(code === PHONE_REQUIRED ? { phoneRequired: true } : {}),
+    };
+  }
   return { ok: true, setup: res.data };
 }
 
@@ -217,6 +234,10 @@ export async function checkoutCompleteAction(
   actionRequired?: CheckoutActionRequired;
   /** The engine asks for a Turnstile check before it takes this payment. */
   botCheck?: boolean;
+  /** Nothing was charged: the buyer must give their billing details first. */
+  detailsRequired?: boolean;
+  /** Nothing was charged: the buyer must give their phone number first. */
+  phoneRequired?: boolean;
 }> {
   const token = await checkoutAuth(session);
   if (!token) return { ok: false, error: NO_SESSION };
@@ -233,6 +254,8 @@ export async function checkoutCompleteAction(
       error: res.error,
       ...(res.actionRequired ? { actionRequired: res.actionRequired } : {}),
       ...("botCheck" in res && res.botCheck ? { botCheck: true } : {}),
+      ...("detailsRequired" in res && res.detailsRequired ? { detailsRequired: true } : {}),
+      ...("phoneRequired" in res && res.phoneRequired ? { phoneRequired: true } : {}),
     };
   }
   return {

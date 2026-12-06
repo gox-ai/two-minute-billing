@@ -16,7 +16,7 @@ import {
   type RenewalEstimate,
 } from "@/lib/api";
 import { accountHolderName } from "@/lib/names";
-import { requirePermission } from "@/lib/session";
+import { requirePermission, allows } from "@/lib/session";
 import { PageHeader } from "@/components/page-header";
 import { ErrorState } from "@/components/states";
 import { SubscriptionChangeForm } from "@/components/subscriptions/subscription-change-form";
@@ -48,7 +48,7 @@ export default async function ChangeSubscriptionPage({
 }) {
   const { biz, sub: subId } = await params;
   const { error } = await searchParams;
-  await requirePermission("subscriptions:view", "manager");
+  const user = await requirePermission("subscriptions:view", "manager");
 
   let sub,
     businesses,
@@ -141,6 +141,7 @@ export default async function ChangeSubscriptionPage({
     <SubscriptionChangeForm
       biz={biz}
       sub={subId}
+      canSendRestartLink={allows(user, "checkout_sessions:manage", "ops")}
       businessName={name}
       // Proration dates render in the business timezone, not UTC.
       tz={bizRow?.timezone ?? null}

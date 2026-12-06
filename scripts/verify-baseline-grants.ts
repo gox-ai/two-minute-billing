@@ -68,11 +68,18 @@ try {
 
   const chain = postgres(at(chainDb), { max: 1, onnotice: () => {} });
   const pub = postgres(at(publicDb), { max: 1, onnotice: () => {} });
+  // Partitions are left out: migrations create them relative to today and the baseline
+  // keeps those of its cut date, so they differ by month and the maintenance job owns them.
   const tables = async (sql: postgres.Sql) =>
     (
       await sql<{ t: string }[]>`
         select table_name as t from information_schema.tables
-         where table_schema = 'public' order by 1`
+         where table_schema = 'public'
+           and table_name not in (
+             select c.relname from pg_class c
+               join pg_namespace n on n.oid = c.relnamespace
+              where n.nspname = 'public' and c.relispartition)
+         order by 1`
     ).map((r) => r.t);
   const tablesDiff = diffMatrix(await tables(chain), await tables(pub));
   ok("same tables as the chain", !tablesDiff.onlyA.length && !tablesDiff.onlyB.length, tablesDiff);

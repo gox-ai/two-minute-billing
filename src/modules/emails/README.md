@@ -372,6 +372,7 @@ Beyond the log (`GET /emails`, `GET /emails/:id`, `POST /emails/:id/resend`):
   path. It is what caught the unescaped-template-body hole.
 
 ## Changelog
+- **2026-12-02** — `renderOperatorEmail` exports the account layout for operator and team mail, and the layout gains `sections` (heading, facts, short lists with "and N more", a rule between sections), a red `alert` tone on a fact, `mutedLead` and `reasonLink`. Tables and inline styles only; still escapes every value. Cover: `test/unit/operator-email-layout.test.ts`.
 - **2026-11-24** — `payment_source_updated` with `mandate_missing: true` sends `mandate_expired`: a debit that found no mandate asks the customer to authorize again.
 - **2026-11-24** — `new_link`, the second SYSTEM email type: the fresh link a customer asked for
   from an expired one (`new-link.ts`). Only to the customer's own address, through the business's

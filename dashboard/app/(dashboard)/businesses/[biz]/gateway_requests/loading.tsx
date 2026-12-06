@@ -1,5 +1,5 @@
 import { ListLoading } from "@/components/patterns/route-loading";
 
 export default function Loading() {
-  return <ListLoading cols={6} actions={1} />;
+  return <ListLoading title="Gateway requests" cols={6} actions={1} />;
 }

@@ -5,7 +5,7 @@ import * as React from "react";
 // for a buyer still typing an address, or paying through another gateway. This loads it
 // only when `loadStripe` runs, at the Stripe payment step.
 import { loadStripe } from "@stripe/stripe-js/pure";
-import type { Stripe as StripeJs } from "@stripe/stripe-js";
+import type { Stripe as StripeJs, StripeElements } from "@stripe/stripe-js";
 import { Elements, PaymentElement, useElements, useStripe } from "@stripe/react-stripe-js";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/dialog";
 import { stripeAppearance } from "@/lib/stripe-elements";
 import { refusalMessage, RETRY_IN_FORM, stripeClientFailure } from "@/lib/gateway-errors";
-import { confirmStripeIntent } from "@/lib/stripe-confirm";
+import { confirmStripeIntent, type BillingDetailsLike } from "@/lib/stripe-confirm";
 import { clearActiveIntent, reportBuyerError, setActiveGateway } from "@/lib/buyer-error-report";
 import { PAYER_CLIENT_REASON, PAYER_NEXT_STEP } from "../../../src/providers/payer-wording";
 import { ShieldCheck } from "lucide-react";
@@ -387,7 +387,7 @@ function StripeIntentFormInner({
     setError(null);
     try {
       onBeforeConfirm?.();
-      const outcome = await confirmStripeIntent(
+      const outcome = await confirmStripeIntent<StripeElements>(
         stripe,
         elements,
         purpose,
@@ -554,6 +554,154 @@ function Field() {
     <div className="flex flex-col gap-2">
       <Skeleton className="h-2.5 w-24" />
       <Skeleton className="h-9 w-full" />
+    </div>
+  );
+}
+
+/** What a page does with a Payment Element mounted before its intent exists. */
+export interface DeferredStripeApi {
+  /** `elements.submit()`: checks the fields. A string is the fault to show; null = go on. */
+  submit(lead?: string): Promise<string | null>;
+  /** Confirm the intent made after `submit`, with the card in the form. */
+  confirm(
+    purpose: "setup" | "payment",
+    clientSecret: string,
+    returnUrl?: string,
+    failureLead?: string,
+    /** Required with `billingFromPage`: the details the page took. */
+    billing?: BillingDetailsLike,
+  ): Promise<Awaited<ReturnType<typeof confirmStripeIntent>>>;
+}
+
+/**
+ * Stripe's Payment Element in deferred mode (`payment_form_early`): it mounts with the mode,
+ * amount and currency only, so the buyer types the card while the details are still open. The
+ * caller makes the intent at Pay and confirms it through `onApi`'s `confirm`. The options here
+ * must match the intent the engine makes (`StripeProvider.createIntent`): a payment is manual
+ * capture with Stripe's own method list; a setup saves for off-session use.
+ */
+export function DeferredStripeForm({
+  publishableKey,
+  brandColor,
+  mode,
+  amountMinor,
+  currency,
+  captureMethod,
+  paymentMethodTypes,
+  billingFromPage = false,
+  onApi,
+}: {
+  /**
+   * The page asks for the country and postal code itself, so the Payment Element does not ask
+   * again (it showed a second country, from the browser's location). `confirm` then sends them.
+   */
+  billingFromPage?: boolean;
+  publishableKey: string;
+  brandColor?: string | null;
+  mode: "payment" | "setup";
+  /** Payment only: the amount due now, updated as the totals change. */
+  amountMinor?: number;
+  currency: string;
+  captureMethod?: "manual" | "automatic";
+  /** Setup only: the methods the SetupIntent names (it always names them). */
+  paymentMethodTypes?: string[];
+  onApi: (api: DeferredStripeApi | null) => void;
+}) {
+  const stripePromise = React.useMemo<Promise<StripeJs | null>>(
+    () => loadStripe(publishableKey),
+    [publishableKey],
+  );
+  const appearance = React.useMemo(() => stripeAppearance(brandColor), [brandColor]);
+  const options = React.useMemo(
+    () =>
+      mode === "payment"
+        ? {
+            mode: "payment" as const,
+            amount: Math.max(1, amountMinor ?? 1),
+            currency: currency.toLowerCase(),
+            ...(captureMethod ? { captureMethod } : {}),
+            appearance,
+          }
+        : {
+            mode: "setup" as const,
+            currency: currency.toLowerCase(),
+            setupFutureUsage: "off_session" as const,
+            ...(paymentMethodTypes?.length ? { paymentMethodTypes } : {}),
+            appearance,
+          },
+    [mode, amountMinor, currency, captureMethod, paymentMethodTypes, appearance],
+  );
+  return (
+    <Elements stripe={stripePromise} options={options}>
+      <DeferredStripeFields onApi={onApi} billingFromPage={billingFromPage} />
+    </Elements>
+  );
+}
+
+function DeferredStripeFields({
+  onApi,
+  billingFromPage,
+}: {
+  onApi: (api: DeferredStripeApi | null) => void;
+  billingFromPage: boolean;
+}) {
+  const stripe = useStripe();
+  const elements = useElements();
+  const [ready, setReady] = React.useState(false);
+  const [loadFailed, setLoadFailed] = React.useState(false);
+  React.useEffect(() => {
+    if (!stripe || !elements || !ready) return onApi(null);
+    setActiveGateway("stripe");
+    onApi({
+      submit: async (lead = "We could not take your payment.") => {
+        const { error } = await elements.submit();
+        return error ? stripeClientFailure(lead, error, RETRY_IN_FORM) : null;
+      },
+      confirm: (purpose, clientSecret, returnUrl, failureLead, billing) =>
+        confirmStripeIntent<StripeElements>(
+          stripe,
+          elements,
+          purpose,
+          clientSecret,
+          returnUrl,
+          failureLead,
+          true,
+          billing,
+        ),
+    });
+    return () => {
+      onApi(null);
+      setActiveGateway(null);
+    };
+  }, [stripe, elements, ready, onApi]);
+  return (
+    <div className="flex flex-col gap-3">
+      <RefusalAlert
+        message={
+          loadFailed ? "We could not open the payment form. Reload the page. Then try again." : null
+        }
+        gateway="stripe"
+        step="payment_form"
+      />
+      {/* Mounted and in flow under the skeleton: see `StripeIntentFormInner`. */}
+      <div className={cn("relative", !ready && !loadFailed && "min-h-[360px]")}>
+        <div className={cn("transition-opacity", ready ? "opacity-100" : "opacity-0")}>
+          <PaymentElement
+            options={
+              billingFromPage
+                ? {
+                    fields: {
+                      billingDetails: { address: { country: "never", postalCode: "never" } },
+                    },
+                  }
+                : undefined
+            }
+            onReady={() => setReady(true)}
+            onLoadError={() => setLoadFailed(true)}
+          />
+        </div>
+        {!ready && !loadFailed ? <CardFormSkeleton /> : null}
+      </div>
     </div>
   );
 }

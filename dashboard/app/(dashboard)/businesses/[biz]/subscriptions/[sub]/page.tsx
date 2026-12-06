@@ -97,11 +97,14 @@ import {
   listPlanAddonRules,
   listRenewalSkips,
   listUpcomingRenewals,
+  listOpenCheckoutLinks,
+  type OpenCheckoutLink,
   type RenewalSkip,
   type SubscriptionCommitment,
   type UpcomingRenewal,
 } from "@/lib/api/subscriptions";
 import { CommitmentInline } from "@/components/subscriptions/commitment-inline";
+import { OpenCheckoutLinks } from "@/components/subscriptions/open-checkout-links";
 import {
   SkipRenewalDialog,
   SkippedRenewals,
@@ -158,6 +161,7 @@ export default async function SubscriptionDetail({
   // Skipping a renewal is an ops action, like pause.
   const isOps = allows(user, "subscriptions:lifecycle", "ops");
   const canSendCheckout = allows(user, "checkout_sessions:manage", "ops");
+  const canViewCheckout = allows(user, "checkout_sessions:view", "ops");
   const canEmail = allows(user, "emails:manage", "admin");
 
   let businesses, sub, invoices, prices, products, coupons, scheduled, unbilled, entitlements;
@@ -167,6 +171,7 @@ export default async function SubscriptionDetail({
   let listPriceItems: ListPriceItem[] = [];
   let upcomingRenewals: UpcomingRenewal[] = [];
   let renewalSkips: RenewalSkip[] = [];
+  let openLinks: OpenCheckoutLink[] = [];
   let commitment: SubscriptionCommitment | null = null;
   const rules: PlanAddonRule[] = [];
   try {
@@ -236,13 +241,18 @@ export default async function SubscriptionDetail({
       ? await getSubscriptionCommitment(biz, subId).catch(() => null)
       : null;
     // Non-fatal: without them the page offers no skip, which is the safe reading.
-    [upcomingRenewals, renewalSkips] = await Promise.all([
+    [upcomingRenewals, renewalSkips, openLinks] = await Promise.all([
       listUpcomingRenewals(biz, subId)
         .then((r) => r.data)
         .catch(() => []),
       listRenewalSkips(biz, subId)
         .then((r) => r.data)
         .catch(() => []),
+      canViewCheckout
+        ? listOpenCheckoutLinks(biz, subId)
+            .then((r) => r.data)
+            .catch(() => [] as OpenCheckoutLink[])
+        : Promise.resolve([] as OpenCheckoutLink[]),
     ]);
     // Build plan→addon/charge applicability rules for trigger_charge resolution.
     rules.push(...(await listPlanAddonRules(biz, products.data)));
@@ -582,6 +592,7 @@ export default async function SubscriptionDetail({
     pending_scheduled_count: pendingScheduled.length,
     revenue_to_date_minor: sub.revenue_to_date_minor ?? 0,
     revenue_billed_minor: sub.revenue_billed_minor ?? 0,
+    revenue_currency: sub.revenue_currency ?? null,
   };
 
   // Unpaid invoices, oldest first. The oldest drives the retry line; the track draws
@@ -1407,6 +1418,25 @@ export default async function SubscriptionDetail({
         </Zone>
 
         <Zone title="Charges">
+          {openLinks.length > 0 ? (
+            <Row span="12">
+              <RecordCard id="checkout_links" title="Open checkout links" flush>
+                <OpenCheckoutLinks
+                  biz={biz}
+                  sub={subId}
+                  links={openLinks}
+                  currency={sub.currency}
+                  priceNames={Object.fromEntries(
+                    prices.data.map((p) => [
+                      p.id,
+                      products.data.find((x) => x.id === p.product)?.name ?? p.id,
+                    ]),
+                  )}
+                  canRevoke={canSendCheckout}
+                />
+              </RecordCard>
+            </Row>
+          ) : null}
           <Row span="6/6">
             <RecordCard
               id="unbilled"

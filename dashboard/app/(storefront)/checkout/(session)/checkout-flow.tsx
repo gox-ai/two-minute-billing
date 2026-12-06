@@ -15,7 +15,7 @@ import { RollingNumber } from "@/components/ui/rolling-number";
 import { BusyLabel } from "../../storefront-motion";
 import { Input } from "@/components/ui/input";
 import { Field } from "@/components/form/field";
-import { AddressFields } from "@/components/customers/address-fields";
+import { AddressFields, postalFilledAddressKeys } from "@/components/customers/address-fields";
 import type { Country } from "@/lib/api/geo";
 import {
   checkoutSetCustomerAction,
@@ -25,6 +25,7 @@ import {
   checkoutPaymentMethodsAction,
   checkoutInvoiceStateAction,
   checkoutSetItemAction,
+  checkoutRecordStartedAction,
   checkoutRecordViewAction,
 } from "./actions";
 import { RadioGroup, RadioOption } from "@/components/ui/radio-group";
@@ -34,7 +35,7 @@ import { useRouter } from "next/navigation";
 import { MethodTypeChoice, type MethodType } from "../../method-choice";
 import { privacyText, railsForCurrency } from "../../storefront-text";
 import { useDefaultState } from "@/lib/use-default-state";
-import { useReportInstrument } from "../../storefront-footer";
+import { SecurePaymentNote, useReportInstrument, useReportProvider } from "../../storefront-footer";
 import { AchAuthorization } from "../../ach-authorization";
 import { PaymentMark, paymentMarkKey } from "@/components/brand/payment-mark";
 import {
@@ -44,6 +45,7 @@ import {
   savePendingVaultSetup,
 } from "@/lib/pending-vault-setup";
 import { readSdkReturnResult } from "@/lib/return-params";
+import type { BillingDetailsLike } from "@/lib/stripe-confirm";
 import {
   openRazorpayCheckout,
   vaultSetupDescription,
@@ -73,14 +75,16 @@ import {
   instrumentLabel,
 } from "../../chrome";
 import {
+  DeferredStripeForm,
   PaymentDialog,
   PaymentDialogFooter,
   RefusalAlert,
   StripeIntentForm,
   refusalMessage,
+  type DeferredStripeApi,
 } from "../../payment-dialog";
 import { TruncatedText } from "../../truncated-text";
-import { contactBusiness, NOT_YET_APPROVED_TEXT } from "@/lib/gateway-errors";
+import { CHALLENGE_UNFINISHED, contactBusiness, NOT_YET_APPROVED_TEXT } from "@/lib/gateway-errors";
 import { clearActiveIntent, reportBuyerError, setActiveIntent } from "@/lib/buyer-error-report";
 import type {
   CheckoutView,
@@ -558,6 +562,20 @@ const NO_CONSENT: ConsentState = {
   flag: () => {},
 };
 const ConsentContext = React.createContext<ConsentState>(NO_CONSENT);
+
+/**
+ * Opens the details step with a reason. The engine refuses a payment the gateway would refuse
+ * for missing billing details (`billing_details_required`), so the buyer is sent to the form
+ * instead of retrying the same card. Null outside the flow: the refusal is shown as usual.
+ */
+const OpenDetailsContext = React.createContext<
+  ((reason: string, needs?: { phone?: boolean }) => void) | null
+>(null);
+
+/** Why a change checkout asks for details: the gateway needs them for this payment. */
+const DETAILS_FOR_PAYMENT = "To take this payment, we need your billing name and street address.";
+/** The gateway sets up automatic payments only with the payer's phone number (`phone_required`). */
+const PHONE_FOR_PAYMENT = "To set up automatic payments, we need your phone number.";
 const consentStorageKey = (scope: string) => `tmb.checkout.consent.${scope}`;
 
 function readStoredConsent(scope: string): ConsentAnswers | null {
@@ -822,7 +840,16 @@ function usePaymentChallenge({
   showsRefusal = false,
   po: poOverride,
   consent: consentOverride,
+  confirmInline,
 }: {
+  /**
+   * The card is already in a Payment Element on the page (deferred mode): confirm Stripe's
+   * challenge with it, instead of opening the card form in a dialog.
+   */
+  confirmInline?: (
+    clientSecret: string,
+    returnUrl: string,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
   /** Non-secret per-session key for the redirect-leg stash — the checkout's public id. */
   scope: string;
   businessName: string;
@@ -854,6 +881,7 @@ function usePaymentChallenge({
   const po = poOverride ?? poFromContext;
   const consentFromContext = React.useContext(ConsentContext);
   const consent = consentOverride ?? consentFromContext;
+  const openDetails = React.useContext(OpenDetailsContext);
   const router = useRouter();
   const [stripeChallenge, setStripeChallenge] = React.useState<{
     clientSecret: string;
@@ -944,6 +972,17 @@ function usePaymentChallenge({
       canReturn ? window.location.origin : undefined,
     );
     if (!res.ok && res.botCheck) consent.setBotCheck(true);
+    // Nothing was charged: the buyer gives the missing details, then pays from Review.
+    if (!res.ok && res.phoneRequired && openDetails) {
+      setRefusal(null);
+      openDetails(PHONE_FOR_PAYMENT, { phone: true });
+      return null;
+    }
+    if (!res.ok && res.detailsRequired && openDetails) {
+      setRefusal(null);
+      openDetails(DETAILS_FOR_PAYMENT);
+      return null;
+    }
     // Matches resolveCheckoutConsent's text; reword both together. The price moved, so show
     // the new sentence and ask again.
     if (!res.ok && res.error?.startsWith("The amount changed after you agreed")) {
@@ -976,7 +1015,10 @@ function usePaymentChallenge({
      * useful thing left to say.
      */
     if (!res.actionRequired || leg > 1) {
-      const error = res.error ?? "We could not complete the checkout.";
+      // A second challenge: the buyer authenticated and the bank still did not confirm.
+      const error = res.actionRequired
+        ? CHALLENGE_UNFINISHED
+        : (res.error ?? "We could not complete the checkout.");
       if (inline) return error;
       if (quiet?.(error)) {
         onFailed?.(error);
@@ -984,7 +1026,7 @@ function usePaymentChallenge({
       }
       return refuse(error);
     }
-    const { paymentIntentId, nextAction, message } = res.actionRequired;
+    const { paymentIntentId, nextAction } = res.actionRequired;
     setActiveIntent(paymentIntentId);
     // A client result answers the intent it came with, so no later leg repeats it.
     completion = { ...completion };
@@ -1093,6 +1135,26 @@ function usePaymentChallenge({
 
     // Stripe 3DS. Elements in our own dialog rather than a redirect, so the order summary
     // the buyer is approving stays on screen behind it.
+    if (nextAction.mode === "client_secret" && nextAction.clientSecret && confirmInline) {
+      // A method that redirects leaves this tab; the pay return leg re-posts from the stash.
+      if (canReturn)
+        savePendingPaymentChallenge(scope, {
+          completion,
+          ...(gatewayAccount ? { gatewayAccount } : {}),
+          paymentIntent: paymentIntentId,
+        });
+      const confirmed = await confirmInline(
+        nextAction.clientSecret,
+        `${window.location.origin}${checkoutPath(scope)}&pay=return`,
+      );
+      if (!confirmed.ok) {
+        clearPendingPaymentChallenge(scope);
+        return refuse(confirmed.error);
+      }
+      const refused = await second();
+      clearPendingPaymentChallenge(scope);
+      return refused;
+    }
     if (nextAction.mode === "client_secret" && nextAction.clientSecret) {
       if (!nextAction.publishableKey)
         return refuse(
@@ -1153,7 +1215,9 @@ function usePaymentChallenge({
       return null;
     }
 
-    return refuse(message);
+    // A challenge this page cannot show: the engine's "needs your authentication" is a
+    // dead end for the buyer, so say what happened and what to do.
+    return refuse(CHALLENGE_UNFINISHED);
   }
 
   /**
@@ -1164,10 +1228,26 @@ function usePaymentChallenge({
   React.useLayoutEffect(() => {
     impl.current = post;
   });
-  const run = React.useCallback((completion: CheckoutCompletion, gatewayAccount?: string) => {
-    setRefusal(null);
-    return impl.current(completion, gatewayAccount, 1);
-  }, []);
+  /**
+   * One first post at a time, and Pay shows busy while it is out. A second press during
+   * the first minted a second charge: the buyer paid one and the page asked about the other.
+   */
+  const inFlight = React.useRef(false);
+  const run = React.useCallback(
+    async (completion: CheckoutCompletion, gatewayAccount?: string): Promise<string | null> => {
+      if (inFlight.current) return null;
+      inFlight.current = true;
+      setRefusal(null);
+      setBusy(true);
+      try {
+        return await impl.current(completion, gatewayAccount, 1);
+      } finally {
+        inFlight.current = false;
+        setBusy(false);
+      }
+    },
+    [],
+  );
 
   /**
    * Leg 2 for a challenge that OUTLIVED the page.
@@ -1242,6 +1322,9 @@ function usePaymentChallenge({
     >
       {stripeChallenge ? (
         <StripeIntentForm
+          // Stripe Elements keeps the client secret it mounted with: a new intent needs a
+          // new form, or the buyer pays the old intent while leg 2 asks about the new one.
+          key={stripeChallenge.clientSecret}
           purpose="payment"
           clientSecret={stripeChallenge.clientSecret}
           publishableKey={stripeChallenge.publishableKey}
@@ -1378,25 +1461,68 @@ export function CheckoutFlow({ view, countries }: { view: CheckoutView; countrie
   /** Completing this change restarts a cancelled subscription — see `change.reactivation`. */
   const reactivation = isChange ? view.change?.reactivation : undefined;
   const reactivate = reactivation != null;
+  /** The gateway needs details this customer does not have: ask before Review, not after a refusal. */
+  const changeNeedsDetails = isChange && (view.gateway_details_missing?.length ?? 0) > 0;
   /** Non-secret per-session key for the redirect-leg stash — see lib/pending-vault-setup.ts. */
   const scope = view.id;
   const successUrl = withSessionOutcome(view.redirect_url, view.id, "succeeded");
   const cancelUrl = withSessionOutcome(view.cancel_url, view.id, "cancelled");
   // Change mode starts at confirm (no details to collect); create mode at details.
   const [step, setStep] = React.useState<"details" | "confirm" | "card" | "pay" | "done">(
-    isChange ? "confirm" : "details",
+    isChange && !changeNeedsDetails ? "confirm" : "details",
   );
+  /** Shown on the details step when it was opened for the gateway (see `OpenDetailsContext`). */
+  const [detailsReason, setDetailsReason] = React.useState<string | null>(
+    changeNeedsDetails ? DETAILS_FOR_PAYMENT : null,
+  );
+  /** The gateway asked for a phone number: the details step requires it this time. */
+  const [detailsNeedPhone, setDetailsNeedPhone] = React.useState(false);
   React.useEffect(() => {
     embedPost("step", { step: step === "card" || step === "pay" ? "payment" : step });
   }, [embedPost, step]);
   /** One page: details and payment together (Hosted pages → layout). Plan changes keep their review step. */
   const onePage = view.layout === "one_page" && !isChange;
   const [detailsSavedHere, setDetailsSaved] = React.useState(false);
-  const detailsSaved = view.customer != null || detailsSavedHere;
+  // A prefill only fills the form: the details are saved when the buyer's form is.
+  const detailsSaved = (view.customer != null && !view.customer_prefill) || detailsSavedHere;
+  // Details that arrive complete (prefilled, or a known customer) leave only the card to
+  // enter: bring Payment into view once. Never after the buyer typed, so the page does not
+  // jump while they fill the form.
+  const buyerTyped = React.useRef(false);
+  const scrolledToPayment = React.useRef(false);
+  const showPayment = React.useCallback(() => {
+    if (scrolledToPayment.current || buyerTyped.current) return;
+    scrolledToPayment.current = true;
+    // After the refresh that prices the saved address, so the layout has settled.
+    window.setTimeout(() => {
+      if (buyerTyped.current) return;
+      document
+        .getElementById("checkout-payment")
+        ?.scrollIntoView({ block: "center", behavior: "smooth" });
+    }, 400);
+  }, []);
+  React.useEffect(() => {
+    if (onePage && view.customer != null && !view.customer_prefill) showPayment();
+    // Once, for the details the page opened with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   React.useEffect(() => {
     // The view call binds this tab's token to its session (`?s=`, set by the page).
     void checkoutRecordViewAction(scope, onePage ? "one_page" : "steps", deviceClassOf(window));
     // Recorded once, for the layout of the first view.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  React.useEffect(() => {
+    // The first input in the details form (either layout), once per page load. Autofill counts.
+    let sent = false;
+    const onInput = (e: Event) => {
+      if (sent || !(e.target instanceof Element) || !e.target.closest("#checkout-details")) return;
+      sent = true;
+      void checkoutRecordStartedAction(scope);
+    };
+    document.addEventListener("input", onInput, true);
+    return () => document.removeEventListener("input", onInput, true);
+    // `scope` is the session the page was opened for.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   /**
@@ -1412,7 +1538,7 @@ export function CheckoutFlow({ view, countries }: { view: CheckoutView; countrie
    * only an explicit edit returns to its origin.
    */
   const [detailsReturnTo, setDetailsReturnTo] = React.useState<"confirm" | "card" | "pay" | null>(
-    null,
+    changeNeedsDetails ? "confirm" : null,
   );
   /**
    * Where the CARD step was entered from, so it has a way back.
@@ -1427,6 +1553,14 @@ export function CheckoutFlow({ view, countries }: { view: CheckoutView; countrie
     setDetailsReturnTo(from);
     setStep("details");
   }, []);
+  const openDetails = React.useCallback(
+    (reason: string, needs?: { phone?: boolean }) => {
+      setDetailsReason(reason);
+      setDetailsNeedPhone(needs?.phone === true);
+      editDetails(isChange ? "confirm" : isPurchase ? "pay" : "card");
+    },
+    [editDetails, isChange, isPurchase],
+  );
   // The id is not shown to the buyer; only whether a subscription came back matters.
   const [, setSubscriptionId] = React.useState<string | null>(null);
   /**
@@ -1826,6 +1960,8 @@ export function CheckoutFlow({ view, countries }: { view: CheckoutView; countrie
   /** One page: the details form is valid (or not shown). The commit waits while it is not. */
   const [detailsValid, setDetailsValid] = React.useState(true);
   const blockedByDetails = onePage && !detailsValid;
+  /** `payment_form_early`: the payment section shows before the details are saved. */
+  const earlyPayment = onePage ? (view.early_payment ?? null) : null;
   /**
    * The payment step keeps the buyer's details on screen as a summary, so details and
    * payment read as one page rather than two — the form folds up, it does not go away.
@@ -1849,6 +1985,7 @@ export function CheckoutFlow({ view, countries }: { view: CheckoutView; countrie
       ]
     : isChange
       ? [
+          ...(detailsReason ? [{ key: "details", label: "Your details" }] : []),
           { key: "confirm", label: "Review" },
           ...(changeHasCardStep ? [{ key: "card", label: "Payment" }] : []),
           { key: "done", label: "Confirmation" },
@@ -1905,6 +2042,15 @@ export function CheckoutFlow({ view, countries }: { view: CheckoutView; countrie
     </>
   ) : null;
 
+  /**
+   * The coupon card sits after the details, just above Payment. A wizard's details step has no
+   * payment under it, so the code shows from the next step (the order card lists it until then).
+   */
+  const couponSection =
+    view.allow_coupons && !sessionEnded && step !== "done" && (onePage || step !== "details") ? (
+      <CouponBox applied={view.coupons} refusals={view.coupon_refusals ?? {}} />
+    ) : null;
+
   /** A priced reactivation with no coupon box and no regular cost has no order card of its
    *  own: "Your new term" IS the order, so it takes the order's column (decided 2026-11-17). */
   const previewInRail =
@@ -1920,211 +2066,223 @@ export function CheckoutFlow({ view, countries }: { view: CheckoutView; countrie
       <CheckoutSessionContext.Provider value={scope}>
         <PoNumberContext.Provider value={po}>
           <ConsentContext.Provider value={consent}>
-            <div
-              className="flex w-full flex-col gap-4 pb-20 sm:gap-5 sm:pb-0"
-              data-checkout-step={step}
-            >
-              <StorefrontHeader
-                brand={view.business}
-                subtitle={
-                  isPurchase
-                    ? "Complete your purchase."
-                    : reactivate
-                      ? "Reactivate your subscription."
-                      : isChange
-                        ? changeBlocked
-                          ? "Review your plan change."
-                          : "Review and confirm your plan change."
-                        : trialInfo?.trialPeriod
-                          ? `Start your ${trialInfo.trialPeriod.count}-${trialInfo.trialPeriod.unit} free trial${name ? ` of ${name}` : ""}.`
-                          : name
-                            ? `Subscribe to ${name}.`
-                            : "Subscribe."
-                }
-                aside={
-                  // Embedded: the loader draws the close button, in every state.
-                  cancelUrl && step !== "done" && !sessionEnded && !embed.origin ? (
-                    <a
-                      data-document-link
-                      href={cancelUrl}
-                      className="text-sm text-muted-foreground hover:underline"
-                    >
-                      {/* On a change or reactivation, "Cancel" reads as "cancel my subscription". */}
-                      {isChange ? "Go back" : "Cancel"}
-                    </a>
-                  ) : undefined
-                }
-              />
+            <OpenDetailsContext.Provider value={openDetails}>
+              <div
+                className="flex w-full flex-col gap-4 pb-20 sm:gap-5 sm:pb-0"
+                data-checkout-step={step}
+              >
+                <StorefrontHeader
+                  brand={view.business}
+                  subtitle={
+                    // A purchase has none: "Your order" says what is bought, and the line
+                    // pushed the Pay button further down a pop-over.
+                    isPurchase
+                      ? undefined
+                      : reactivate
+                        ? "Reactivate your subscription."
+                        : isChange
+                          ? changeBlocked
+                            ? "Review your plan change."
+                            : "Review and confirm your plan change."
+                          : trialInfo?.trialPeriod
+                            ? `Start your ${trialInfo.trialPeriod.count}-${trialInfo.trialPeriod.unit} free trial${name ? ` of ${name}` : ""}.`
+                            : name
+                              ? `Subscribe to ${name}.`
+                              : "Subscribe."
+                  }
+                  aside={
+                    // Embedded: the loader draws the close button, in every state.
+                    cancelUrl && step !== "done" && !sessionEnded && !embed.origin ? (
+                      <a
+                        data-document-link
+                        href={cancelUrl}
+                        className="text-sm text-muted-foreground hover:underline"
+                      >
+                        {/* On a change or reactivation, "Cancel" reads as "cancel my subscription". */}
+                        {isChange ? "Go back" : "Cancel"}
+                      </a>
+                    ) : undefined
+                  }
+                />
 
-              {/* Only with two or more real steps: a review that is one press needs no map
+                {/* Only with two or more real steps: a review that is one press needs no map
                 (decided 2026-11-17). "Confirmation" is a result, not a step. */}
-              {onePage || steps.filter((st) => st.key !== "done").length < 2 ? null : (
-                <Steps steps={steps} current={stepperAt} />
-              )}
+                {onePage || steps.filter((st) => st.key !== "done").length < 2 ? null : (
+                  <Steps steps={steps} current={stepperAt} />
+                )}
 
-              {/*
+                {/*
           Two columns above 1000px: what the buyer ACTS on down the left, what they are
           buying down the right, sticky while they fill in a card. Below that the order
           comes first, then the step. Layout lives in `globals.css` under `.checkout-panes`.
         */}
-              <div className="checkout-panes sf-enter">
-                <div className="checkout-rail">
-                  {previewInRail ? (
-                    changePreview
-                  ) : (
-                    <OrderCard
-                      view={view}
-                      locked={step === "done" || sessionEnded}
-                      sessionEnded={sessionEnded}
-                      title={
-                        isPurchase
-                          ? "Your order"
-                          : reactivate
-                            ? "Your subscription"
-                            : isChange
-                              ? "Your plan change"
-                              : "Your order"
-                      }
-                    />
-                  )}
-                </div>
+                <div className="checkout-panes sf-enter">
+                  <div className="checkout-rail">
+                    {previewInRail ? (
+                      changePreview
+                    ) : (
+                      <OrderCard
+                        view={view}
+                        locked={step === "done" || sessionEnded}
+                        couponShown={couponSection != null}
+                        title={
+                          isPurchase
+                            ? "Your order"
+                            : reactivate
+                              ? "Your subscription"
+                              : isChange
+                                ? "Your plan change"
+                                : "Your order"
+                        }
+                      />
+                    )}
+                    {/* One page: the coupon goes with the order it discounts, which keeps the
+                        form column short enough for Pay to show on a laptop screen. */}
+                    {onePage ? couponSection : null}
+                    {onePage && live && dueNow ? (
+                      <div className="hidden min-[1000px]:block">
+                        <RailPayButton label={commit.label} />
+                      </div>
+                    ) : null}
+                  </div>
 
-                <div className="checkout-main">
-                  {/* TERMINAL, and checked first: once the session is gone nothing below can succeed, so
+                  <div className="checkout-main">
+                    {/* TERMINAL, and checked first: once the session is gone nothing below can succeed, so
             drawing the steps would just invite clicks that all fail the same way. Same wording
             as the entry path's expired card — the two must not drift. */}
-                  {sessionEnded ? (
-                    <NoticeCard
-                      icon={<Clock />}
-                      title="This checkout link is not valid or is expired"
-                    >
-                      Checkout links are valid for a limited time. Ask for a new link.
-                    </NoticeCard>
-                  ) : returnChallenge.panel ? (
-                    /* An authentication challenge raised by the RETURN leg — the vault approval came
+                    {sessionEnded ? (
+                      <NoticeCard
+                        icon={<Clock />}
+                        title="This checkout link is not valid or is expired"
+                      >
+                        Checkout links are valid for a limited time. Ask for a new link.
+                      </NoticeCard>
+                    ) : returnChallenge.panel ? (
+                      /* An authentication challenge raised by the RETURN leg — the vault approval came
              back and the first charge then asked for one. It replaces the step it
              interrupted, the way the e-mandate panel does, because the buyer has exactly
              one thing to do and it is not on this page. */
-                    <StorefrontSection title="Payment">{returnChallenge.panel}</StorefrontSection>
-                  ) : payReturnOrphan ? (
-                    /* They approved, but in a tab that is not the one holding the checkout — see the
+                      <StorefrontSection title="Payment">{returnChallenge.panel}</StorefrontSection>
+                    ) : payReturnOrphan ? (
+                      /* They approved, but in a tab that is not the one holding the checkout — see the
              charge-return effect. `info`, not an error: nothing is wrong, and the one tab
              that can finish this is still open. Deliberately offers no "start again": doing
              so from here is how the same payment gets approved twice. */
-                    <NoticeCard icon={<CheckCircle2 />} title="Payment approved">
-                      Return to the tab where you started this checkout. Select{" "}
-                      <span className="font-medium">Continue after approval</span> to finish. You
-                      can close this tab.
-                    </NoticeCard>
-                  ) : returnError ? (
-                    /* The buyer has ALREADY approved at the provider, so this offers a real retry of the
+                      <NoticeCard icon={<CheckCircle2 />} title="Payment approved">
+                        Return to the tab where you started this checkout. Select{" "}
+                        <span className="font-medium">Continue after approval</span> to finish. You
+                        can close this tab.
+                      </NoticeCard>
+                    ) : returnError ? (
+                      /* The buyer has ALREADY approved at the provider, so this offers a real retry of the
              same completion rather than sending them back to start — restarting risks a second
              payment method for a mandate they have already authorised, or a second charge for
              an authentication they have already passed. */
-                    <NoticeCard
-                      icon={<AlertCircle />}
-                      title={
-                        returnKind === "payment"
-                          ? "We could not finish your payment"
-                          : "We could not finish the setup"
-                      }
-                    >
-                      <p>{returnError}</p>
-                      <Button
-                        className="mt-3"
-                        onClick={() => retryReturn.current?.()}
-                        disabled={returning}
+                      <NoticeCard
+                        icon={<AlertCircle />}
+                        title={
+                          returnKind === "payment"
+                            ? "We could not finish your payment"
+                            : "We could not finish the setup"
+                        }
                       >
-                        {returning ? "Trying again…" : "Try again"}
-                      </Button>
-                    </NoticeCard>
-                  ) : returning || retryingReturn ? (
-                    <NoticeCard
-                      icon={<Loader2 className="animate-spin" />}
-                      title={
-                        returnKind === "payment" ? "Finishing your payment" : "Finishing setup"
-                      }
-                    >
-                      {returnKind === "payment"
-                        ? "We are confirming the payment that you approved. This takes a few seconds."
-                        : "We are confirming your payment method with the provider. This takes a few seconds."}
-                    </NoticeCard>
-                  ) : step === "done" && isPurchase ? (
-                    unpaid?.state === "processing" ? (
+                        <p>{returnError}</p>
+                        <Button
+                          className="mt-3"
+                          onClick={() => retryReturn.current?.()}
+                          disabled={returning}
+                        >
+                          {returning ? "Trying again…" : "Try again"}
+                        </Button>
+                      </NoticeCard>
+                    ) : returning || retryingReturn ? (
                       <NoticeCard
                         icon={<Loader2 className="animate-spin" />}
-                        title="Payment in progress"
+                        title={
+                          returnKind === "payment" ? "Finishing your payment" : "Finishing setup"
+                        }
                       >
-                        <p>
-                          We are waiting for confirmation of the{" "}
-                          <span className="font-medium tabular-nums">
-                            {money(unpaid.amount_due_minor, unpaid.currency)}
-                          </span>{" "}
-                          payment.{" "}
-                          {settleTimedOut
-                            ? "This takes longer than usual. You do not have to do anything. We will email your receipt when the payment completes."
-                            : "You do not have to do anything. This usually takes a few seconds."}
-                        </p>
+                        {returnKind === "payment"
+                          ? "We are confirming the payment that you approved. This takes a few seconds."
+                          : "We are confirming your payment method with the provider. This takes a few seconds."}
                       </NoticeCard>
-                    ) : unpaid ? (
-                      // The order went through but its invoice is still open: never "received".
-                      <NoticeCard icon={<AlertCircle />} title="Payment not received">
-                        <p>
-                          {unpaid.failure ? "We could not collect" : "Amount due:"}{" "}
-                          <span className="font-medium tabular-nums">
-                            {money(unpaid.amount_due_minor, unpaid.currency)}
-                          </span>
-                          {unpaid.failure ? `. Reason: ${unpaid.failure.message}` : "."}
-                        </p>
-                        {/* The completion carries the invoice id only, never its number: no raw id here. */}
-                        <p className="mt-2">
-                          The invoice stays open on your account. The billing email for this invoice
-                          has its number and a secure link. Use the link to pay the invoice.
-                        </p>
-                      </NoticeCard>
-                    ) : (
-                      <DoneCard
-                        title="Payment received"
-                        body="We will email your receipt."
-                        backUrl={successUrl}
-                        businessName={view.business.name}
-                      />
-                    )
-                  ) : step === "done" && unpaid?.state === "processing" ? (
-                    /* NOT a failure, and the distinction is the whole point: the gateway has the
+                    ) : step === "done" && isPurchase ? (
+                      unpaid?.state === "processing" ? (
+                        <NoticeCard
+                          icon={<Loader2 className="animate-spin" />}
+                          title="Payment in progress"
+                        >
+                          <p>
+                            We are waiting for confirmation of the{" "}
+                            <span className="font-medium tabular-nums">
+                              {money(unpaid.amount_due_minor, unpaid.currency)}
+                            </span>{" "}
+                            payment.{" "}
+                            {settleTimedOut
+                              ? "This takes longer than usual. You do not have to do anything. We will email your receipt when the payment completes."
+                              : "You do not have to do anything. This usually takes a few seconds."}
+                          </p>
+                        </NoticeCard>
+                      ) : unpaid ? (
+                        // The order went through but its invoice is still open: never "received".
+                        <NoticeCard icon={<AlertCircle />} title="Payment not received">
+                          <p>
+                            {unpaid.failure ? "We could not collect" : "Amount due:"}{" "}
+                            <span className="font-medium tabular-nums">
+                              {money(unpaid.amount_due_minor, unpaid.currency)}
+                            </span>
+                            {unpaid.failure ? `. Reason: ${unpaid.failure.message}` : "."}
+                          </p>
+                          {/* The completion carries the invoice id only, never its number: no raw id here. */}
+                          <p className="mt-2">
+                            The invoice stays open on your account. The billing email for this
+                            invoice has its number and a secure link. Use the link to pay the
+                            invoice.
+                          </p>
+                        </NoticeCard>
+                      ) : (
+                        <DoneCard
+                          title="Payment received"
+                          body="We will email your receipt."
+                          backUrl={successUrl}
+                          businessName={view.business.name}
+                        />
+                      )
+                    ) : step === "done" && unpaid?.state === "processing" ? (
+                      /* NOT a failure, and the distinction is the whole point: the gateway has the
              debit and has not answered yet. An Indian mandate presentation can take
              seconds (usual) or days (a bank holiday) — either way nobody was refused,
              the buyer has nothing to do, and the poll above is still watching. */
-                    <NoticeCard
-                      icon={<Loader2 className="animate-spin" />}
-                      title={
-                        reactivate
-                          ? "Your subscription is reactivated. Payment in progress"
-                          : isChange
-                            ? "Your plan changed. Payment in progress"
-                            : "You are subscribed. Payment in progress"
-                      }
-                    >
-                      <p>
-                        {reactivate
-                          ? "Your subscription is active again."
-                          : isChange
-                            ? "Your plan is changed."
-                            : "Your subscription is active."}{" "}
-                        We are confirming the{" "}
-                        <span className="font-medium tabular-nums">
-                          {money(unpaid.amount_due_minor, unpaid.currency)}
-                        </span>{" "}
-                        payment with the payment provider.
-                      </p>
-                      <p className="mt-2">
-                        {settleTimedOut
-                          ? "This takes longer than usual. Do not pay again. We will email you when we know the result. If the payment did not go through, the email tells you how to pay."
-                          : "Do not pay again. This usually takes a few seconds."}
-                      </p>
-                    </NoticeCard>
-                  ) : step === "done" && unpaid ? (
-                    /* Two true things at once, and both have to be said: the plan DID change (the
+                      <NoticeCard
+                        icon={<Loader2 className="animate-spin" />}
+                        title={
+                          reactivate
+                            ? "Your subscription is reactivated. Payment in progress"
+                            : isChange
+                              ? "Your plan changed. Payment in progress"
+                              : "You are subscribed. Payment in progress"
+                        }
+                      >
+                        <p>
+                          {reactivate
+                            ? "Your subscription is active again."
+                            : isChange
+                              ? "Your plan is changed."
+                              : "Your subscription is active."}{" "}
+                          We are confirming the{" "}
+                          <span className="font-medium tabular-nums">
+                            {money(unpaid.amount_due_minor, unpaid.currency)}
+                          </span>{" "}
+                          payment with the payment provider.
+                        </p>
+                        <p className="mt-2">
+                          {settleTimedOut
+                            ? "This takes longer than usual. Do not pay again. We will email you when we know the result. If the payment did not go through, the email tells you how to pay."
+                            : "Do not pay again. This usually takes a few seconds."}
+                        </p>
+                      </NoticeCard>
+                    ) : step === "done" && unpaid ? (
+                      /* Two true things at once, and both have to be said: the plan DID change (the
              items moved, the buyer is being served) and the payment for it did not go
              through. `warning`, not `error` — nothing here needs undoing, one thing needs
              paying — and not `success`, which is what this screen used to claim while the
@@ -2135,125 +2293,223 @@ export function CheckoutFlow({ view, countries }: { view: CheckoutView; countrie
              collection off, or no instrument on file) — "we could not collect" claims a
              refusal that never happened, and it is what a buyer saw for an amount their
              bank had not been asked for. */
-                    <NoticeCard
-                      icon={<AlertCircle />}
-                      title={`${reactivate ? "Your subscription is reactivated" : "Your plan changed"}. Payment ${unpaid.failure ? "not received" : "is due"}`}
-                    >
-                      <p>
-                        {reactivate
-                          ? "Your subscription is active again."
-                          : isChange
-                            ? "Your plan is changed."
-                            : "Your subscription is active."}{" "}
-                        {unpaid.failure ? "We could not collect" : "Amount due:"}{" "}
-                        <span className="font-medium tabular-nums">
-                          {money(unpaid.amount_due_minor, unpaid.currency)}
-                        </span>
-                        {unpaid.failure ? `. Reason: ${unpaid.failure.message}` : "."}
-                      </p>
-                      {/* ⚠️ This used to say the invoice "is waiting in your billing portal" and render
+                      <NoticeCard
+                        icon={<AlertCircle />}
+                        title={`${reactivate ? "Your subscription is reactivated" : "Your plan changed"}. Payment ${unpaid.failure ? "not received" : "is due"}`}
+                      >
+                        <p>
+                          {reactivate
+                            ? "Your subscription is active again."
+                            : isChange
+                              ? "Your plan is changed."
+                              : "Your subscription is active."}{" "}
+                          {unpaid.failure ? "We could not collect" : "Amount due:"}{" "}
+                          <span className="font-medium tabular-nums">
+                            {money(unpaid.amount_due_minor, unpaid.currency)}
+                          </span>
+                          {unpaid.failure ? `. Reason: ${unpaid.failure.message}` : "."}
+                        </p>
+                        {/* ⚠️ This used to say the invoice "is waiting in your billing portal" and render
                 NO link — and the buyer holds none: a checkout link is public and mints no
                 portal session, so they were pointed at a destination they could not reach.
                 The invoice email is the route they actually have (`invoice_generated` →
                 `invoice_issued`, whose CTA is a pre-authenticated portal entry), so that is
                 what this names. Give them a real link here only when the engine can mint
                 one on the completion. */}
-                      <p className="mt-2">
-                        The invoice stays open on your account. The billing email for this invoice
-                        has its number and a secure link. Use the link to pay the invoice or to
-                        change your payment method.
-                      </p>
-                    </NoticeCard>
-                  ) : step === "done" && paymentError ? (
-                    /* The subscription EXISTS and its first charge was refused — the engine's
+                        <p className="mt-2">
+                          The invoice stays open on your account. The billing email for this invoice
+                          has its number and a secure link. Use the link to pay the invoice or to
+                          change your payment method.
+                        </p>
+                      </NoticeCard>
+                    ) : step === "done" && paymentError ? (
+                      /* The subscription EXISTS and its first charge was refused — the engine's
              `payment_error`, which reaches the page only on the intent path (a completion
              that consumed an authorization whose capture the gateway then declined). It was
              returned by the action and read by nobody, so this screen said "You're all set"
              over a refusal. `warning`, not `error`: the signup stands, one thing needs
              paying. */
-                    <NoticeCard
-                      icon={<AlertCircle />}
-                      title={
-                        reactivate
-                          ? "Your subscription is reactivated. Your bank refused the payment"
-                          : isChange
-                            ? "Your plan changed. Your bank refused the payment"
-                            : "You are subscribed. Your bank refused the first payment"
-                      }
-                    >
-                      <p>
-                        {reactivate
-                          ? "Your subscription is active again."
-                          : isChange
-                            ? "Your plan is changed."
-                            : "Your subscription is active."}{" "}
-                        Your bank refused the payment. Reason: {paymentError.message}
-                      </p>
-                      <p className="mt-2">
-                        The invoice stays open on your account. The billing email for this invoice
-                        has a secure link. Use it to pay the invoice or to change your payment
-                        method.
-                      </p>
-                    </NoticeCard>
-                  ) : step === "done" ? (
-                    /* The result in plain words, with the next payment when the engine knows
+                      <NoticeCard
+                        icon={<AlertCircle />}
+                        title={
+                          reactivate
+                            ? "Your subscription is reactivated. Your bank refused the payment"
+                            : isChange
+                              ? "Your plan changed. Your bank refused the payment"
+                              : "You are subscribed. Your bank refused the first payment"
+                        }
+                      >
+                        <p>
+                          {reactivate
+                            ? "Your subscription is active again."
+                            : isChange
+                              ? "Your plan is changed."
+                              : "Your subscription is active."}{" "}
+                          Your bank refused the payment. Reason: {paymentError.message}
+                        </p>
+                        <p className="mt-2">
+                          The invoice stays open on your account. The billing email for this invoice
+                          has a secure link. Use it to pay the invoice or to change your payment
+                          method.
+                        </p>
+                      </NoticeCard>
+                    ) : step === "done" ? (
+                      /* The result in plain words, with the next payment when the engine knows
                      it, and a real way back to the business (decided 2026-11-17). No badge,
                      no "Thank you!": a statement, as a bank would write it. */
-                    <DoneCard
-                      title={
-                        reactivate
-                          ? "Subscription reactivated"
-                          : isChange
-                            ? view.change?.itemsUnchanged
-                              ? "Discount applied"
-                              : "Plan changed"
-                            : "Subscription started"
-                      }
-                      body={`${
-                        reactivate
-                          ? "Your subscription is active again."
-                          : isChange
-                            ? view.change?.itemsUnchanged
-                              ? "Your subscription is updated."
-                              : "Your new plan is active."
-                            : "Your subscription is active."
-                      }${doneNextPayment(view)}`}
-                      backUrl={successUrl}
-                      businessName={view.business.name}
-                    />
-                  ) : onePage && (step === "details" || step === "card" || step === "pay") ? (
-                    <div className="flex flex-col gap-4">
-                      <DetailsStep
-                        autoSave
-                        customer={details}
-                        onValidity={setDetailsValid}
-                        onDone={(prefill, saved) => {
-                          setBuyer(prefill);
-                          setDetails(saved);
-                          // The totals and tax are priced from this address, so read them again.
-                          router.refresh();
-                          setDetailsSaved(true);
+                      <DoneCard
+                        title={
+                          reactivate
+                            ? "Subscription reactivated"
+                            : isChange
+                              ? view.change?.itemsUnchanged
+                                ? "Discount applied"
+                                : "Plan changed"
+                              : "Subscription started"
+                        }
+                        body={`${
+                          reactivate
+                            ? "Your subscription is active again."
+                            : isChange
+                              ? view.change?.itemsUnchanged
+                                ? "Your subscription is updated."
+                                : "Your new plan is active."
+                              : "Your subscription is active."
+                        }${doneNextPayment(view)}`}
+                        backUrl={successUrl}
+                        businessName={view.business.name}
+                      />
+                    ) : onePage && (step === "details" || step === "card" || step === "pay") ? (
+                      <div
+                        className="flex flex-col gap-4"
+                        onInputCapture={() => {
+                          buyerTyped.current = true;
                         }}
+                      >
+                        <DetailsStep
+                          autoSave
+                          prefilled={view.customer_prefill === true && !detailsSavedHere}
+                          customer={details}
+                          onValidity={setDetailsValid}
+                          onDone={(prefill, saved) => {
+                            setBuyer(prefill);
+                            setDetails(saved);
+                            // The totals and tax are priced from this address, so read them again.
+                            router.refresh();
+                            setDetailsSaved(true);
+                            showPayment();
+                          }}
+                          lockEmail={view.customer_pinned ?? purchase?.customer_pinned ?? false}
+                          onSessionEnded={() => setSessionEnded(true)}
+                          countries={countries}
+                          fieldConfig={view.field_config ?? {}}
+                          postalFilled={view.postal_filled_fields}
+                          streetRequiredOutside={view.street_required_outside ?? null}
+                        />
+                        {/* One page: the coupon sits under the order (see the rail). */}
+                        {!detailsSaved &&
+                        !(earlyPayment && purchase && purchasePayStep === "pay") ? (
+                          <StorefrontSection title="Payment">
+                            <p className="text-sm text-muted-foreground">
+                              {asksAddress(view.field_config)
+                                ? "Enter your email and billing address to see the payment methods."
+                                : "Enter your email to see the payment methods."}
+                            </p>
+                          </StorefrontSection>
+                        ) : purchase && purchasePayStep === "pay" && step !== "card" ? (
+                          <PurchasePayStep
+                            scope={scope}
+                            purchase={purchase}
+                            commit={commit}
+                            blocked={blockedByDetails && detailsSaved}
+                            early={earlyPayment}
+                            waitingForDetails={!detailsSaved}
+                            savedDetails={details}
+                            businessName={view.business.name}
+                            brandColor={view.business.brand_color}
+                            {...(buyer ? { prefill: buyer } : {})}
+                            onDone={done}
+                            onSaveMethod={() => setStep("card")}
+                            onSessionEnded={() => setSessionEnded(true)}
+                          />
+                        ) : (
+                          <CardStep
+                            scope={scope}
+                            businessName={view.business.name}
+                            brandColor={view.business.brand_color}
+                            isChange={isChange}
+                            purchase={isPurchase}
+                            commit={commit}
+                            blocked={blockedByDetails}
+                            moneyDueToday={(dueNow?.minor ?? 0) > 0}
+                            currency={
+                              dueNow?.currency ??
+                              view.items[0]?.currency ??
+                              purchase?.currency ??
+                              null
+                            }
+                            {...(reactivate
+                              ? { reactivateLabel: reactivateLabel(view.change?.preview) }
+                              : {})}
+                            preferNew={mustReauthorize}
+                            {...(buyer ? { prefill: buyer } : {})}
+                            onDone={done}
+                            onSessionEnded={() => setSessionEnded(true)}
+                            {...(cardReturnTo
+                              ? {
+                                  onBack: () => {
+                                    setCardReturnTo(null);
+                                    setStep(cardReturnTo);
+                                  },
+                                }
+                              : {})}
+                          />
+                        )}
+                      </div>
+                    ) : step === "details" ? (
+                      <DetailsStep
+                        customer={details}
+                        onDone={(prefill, saved) => {
+                          // Held for the gateway's own sheet — see `buyer`.
+                          setBuyer(prefill);
+                          // …and for the next visit to this step, which must show what the buyer just
+                          // typed rather than what the server rendered on page load.
+                          setDetails(saved);
+                          // Totals, tax and the consent sentence are priced from this address.
+                          router.refresh();
+                          const back = detailsReturnTo;
+                          setDetailsReturnTo(null);
+                          setDetailsReason(null);
+                          setDetailsNeedPhone(false);
+                          setStep(back ?? (isPurchase ? purchasePayStep : "card"));
+                        }}
+                        onCancel={
+                          detailsReturnTo
+                            ? () => {
+                                const back = detailsReturnTo;
+                                setDetailsReturnTo(null);
+                                setStep(back);
+                              }
+                            : undefined
+                        }
+                        isChange={isChange}
                         lockEmail={view.customer_pinned ?? purchase?.customer_pinned ?? false}
                         onSessionEnded={() => setSessionEnded(true)}
                         countries={countries}
                         fieldConfig={view.field_config ?? {}}
+                        postalFilled={view.postal_filled_fields}
                         streetRequiredOutside={view.street_required_outside ?? null}
+                        {...(detailsReason ? { reason: detailsReason } : {})}
+                        requirePhone={detailsNeedPhone}
                       />
-                      {!detailsSaved ? (
-                        <StorefrontSection title="Payment">
-                          <p className="text-sm text-muted-foreground">
-                            {asksAddress(view.field_config)
-                              ? "Enter your email and billing address to see the payment methods."
-                              : "Enter your email to see the payment methods."}
-                          </p>
-                        </StorefrontSection>
-                      ) : purchase && purchasePayStep === "pay" && step !== "card" ? (
+                    ) : step === "pay" && purchase ? (
+                      <div key="step-pay" className="sf-step flex flex-col gap-4">
+                        {detailsSummary}
+                        {onePage ? null : couponSection}
                         <PurchasePayStep
                           scope={scope}
                           purchase={purchase}
                           commit={commit}
-                          blocked={blockedByDetails}
                           businessName={view.business.name}
                           brandColor={view.business.brand_color}
                           {...(buyer ? { prefill: buyer } : {})}
@@ -2261,7 +2517,37 @@ export function CheckoutFlow({ view, countries }: { view: CheckoutView; countrie
                           onSaveMethod={() => setStep("card")}
                           onSessionEnded={() => setSessionEnded(true)}
                         />
-                      ) : (
+                      </div>
+                    ) : step === "confirm" ? (
+                      <div key="step-confirm" className="sf-step flex flex-col gap-4">
+                        {previewInRail ? null : changePreview}
+                        {onePage ? null : couponSection}
+                        <ConfirmChangeStep
+                          scope={scope}
+                          commit={commit}
+                          itemsUnchanged={view.change?.itemsUnchanged === true}
+                          {...(reactivation ? { reactivation } : {})}
+                          preview={view.change?.preview}
+                          tz={view.business.timezone}
+                          businessName={view.business.name}
+                          brandColor={view.business.brand_color}
+                          hasPaymentMethod={view.change?.hasPaymentMethod ?? false}
+                          paymentMethod={view.change?.paymentMethod}
+                          mandate={mandate}
+                          blocked={changeBlocked != null}
+                          onDone={done}
+                          onNeedCard={() => {
+                            setCardReturnTo("confirm");
+                            setStep("card");
+                          }}
+                          onEditDetails={() => editDetails("confirm")}
+                          onSessionEnded={() => setSessionEnded(true)}
+                        />
+                      </div>
+                    ) : (
+                      <div key="step-card" className="sf-step flex flex-col gap-4">
+                        {isChange ? (previewInRail ? null : changePreview) : detailsSummary}
+                        {onePage ? null : couponSection}
                         <CardStep
                           scope={scope}
                           businessName={view.business.name}
@@ -2269,7 +2555,6 @@ export function CheckoutFlow({ view, countries }: { view: CheckoutView; countrie
                           isChange={isChange}
                           purchase={isPurchase}
                           commit={commit}
-                          blocked={blockedByDetails}
                           moneyDueToday={(dueNow?.minor ?? 0) > 0}
                           currency={
                             dueNow?.currency ??
@@ -2277,6 +2562,7 @@ export function CheckoutFlow({ view, countries }: { view: CheckoutView; countrie
                             purchase?.currency ??
                             null
                           }
+                          {...(isChange ? { onEditDetails: () => editDetails("card") } : {})}
                           {...(reactivate
                             ? { reactivateLabel: reactivateLabel(view.change?.preview) }
                             : {})}
@@ -2293,134 +2579,31 @@ export function CheckoutFlow({ view, countries }: { view: CheckoutView; countrie
                               }
                             : {})}
                         />
-                      )}
-                    </div>
-                  ) : step === "details" ? (
-                    <DetailsStep
-                      customer={details}
-                      onDone={(prefill, saved) => {
-                        // Held for the gateway's own sheet — see `buyer`.
-                        setBuyer(prefill);
-                        // …and for the next visit to this step, which must show what the buyer just
-                        // typed rather than what the server rendered on page load.
-                        setDetails(saved);
-                        // Totals, tax and the consent sentence are priced from this address.
-                        router.refresh();
-                        const back = detailsReturnTo;
-                        setDetailsReturnTo(null);
-                        setStep(back ?? (isPurchase ? purchasePayStep : "card"));
-                      }}
-                      onCancel={
-                        detailsReturnTo
-                          ? () => {
-                              const back = detailsReturnTo;
-                              setDetailsReturnTo(null);
-                              setStep(back);
-                            }
-                          : undefined
-                      }
-                      isChange={isChange}
-                      lockEmail={view.customer_pinned ?? purchase?.customer_pinned ?? false}
-                      onSessionEnded={() => setSessionEnded(true)}
-                      countries={countries}
-                      fieldConfig={view.field_config ?? {}}
-                      streetRequiredOutside={view.street_required_outside ?? null}
-                    />
-                  ) : step === "pay" && purchase ? (
-                    <div key="step-pay" className="sf-step flex flex-col gap-4">
-                      {detailsSummary}
-                      <PurchasePayStep
-                        scope={scope}
-                        purchase={purchase}
-                        commit={commit}
-                        businessName={view.business.name}
-                        brandColor={view.business.brand_color}
-                        {...(buyer ? { prefill: buyer } : {})}
-                        onDone={done}
-                        onSaveMethod={() => setStep("card")}
-                        onSessionEnded={() => setSessionEnded(true)}
-                      />
-                    </div>
-                  ) : step === "confirm" ? (
-                    <div key="step-confirm" className="sf-step flex flex-col gap-4">
-                      {previewInRail ? null : changePreview}
-                      <ConfirmChangeStep
-                        scope={scope}
-                        commit={commit}
-                        itemsUnchanged={view.change?.itemsUnchanged === true}
-                        {...(reactivation ? { reactivation } : {})}
-                        preview={view.change?.preview}
-                        tz={view.business.timezone}
-                        businessName={view.business.name}
-                        brandColor={view.business.brand_color}
-                        hasPaymentMethod={view.change?.hasPaymentMethod ?? false}
-                        paymentMethod={view.change?.paymentMethod}
-                        mandate={mandate}
-                        blocked={changeBlocked != null}
-                        onDone={done}
-                        onNeedCard={() => {
-                          setCardReturnTo("confirm");
-                          setStep("card");
-                        }}
-                        onEditDetails={() => editDetails("confirm")}
-                        onSessionEnded={() => setSessionEnded(true)}
-                      />
-                    </div>
-                  ) : (
-                    <div key="step-card" className="sf-step flex flex-col gap-4">
-                      {isChange ? (previewInRail ? null : changePreview) : detailsSummary}
-                      <CardStep
-                        scope={scope}
-                        businessName={view.business.name}
-                        brandColor={view.business.brand_color}
-                        isChange={isChange}
-                        purchase={isPurchase}
-                        commit={commit}
-                        moneyDueToday={(dueNow?.minor ?? 0) > 0}
-                        currency={
-                          dueNow?.currency ?? view.items[0]?.currency ?? purchase?.currency ?? null
-                        }
-                        {...(isChange ? { onEditDetails: () => editDetails("card") } : {})}
-                        {...(reactivate
-                          ? { reactivateLabel: reactivateLabel(view.change?.preview) }
-                          : {})}
-                        preferNew={mustReauthorize}
-                        {...(buyer ? { prefill: buyer } : {})}
-                        onDone={done}
-                        onSessionEnded={() => setSessionEnded(true)}
-                        {...(cardReturnTo
-                          ? {
-                              onBack: () => {
-                                setCardReturnTo(null);
-                                setStep(cardReturnTo);
-                              },
-                            }
-                          : {})}
-                      />
-                    </div>
-                  )}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
 
-              <BotCheck />
+                <BotCheck />
 
-              {/* Always mounted, opened only while the return leg is being challenged. */}
-              {returnChallenge.dialog}
+                {/* Always mounted, opened only while the return leg is being challenged. */}
+                {returnChallenge.dialog}
 
-              {live && dueNow ? (
-                <PhonePayBar
-                  name={name}
-                  isChange={isChange}
-                  amount={money(dueNow.minor, dueNow.currency)}
+                {live && dueNow ? (
+                  <PhonePayBar
+                    name={name}
+                    isChange={isChange}
+                    amount={money(dueNow.minor, dueNow.currency)}
+                  />
+                ) : null}
+
+                <StorefrontFooter
+                  business={view.business.name}
+                  supportEmail={view.business.support_email ?? null}
+                  website={view.business.website ?? null}
                 />
-              ) : null}
-
-              <StorefrontFooter
-                business={view.business.name}
-                supportEmail={view.business.support_email ?? null}
-                website={view.business.website ?? null}
-              />
-            </div>
+              </div>
+            </OpenDetailsContext.Provider>
           </ConsentContext.Provider>
         </PoNumberContext.Provider>
       </CheckoutSessionContext.Provider>
@@ -2596,12 +2779,13 @@ function OrderCard({
   view,
   title,
   locked,
-  sessionEnded,
+  couponShown,
 }: {
   view: CheckoutView;
   title: string;
   locked: boolean;
-  sessionEnded: boolean;
+  /** The coupon card renders elsewhere on this step, so the order card lists no codes. */
+  couponShown: boolean;
 }) {
   const [open, setOpen] = React.useState(false);
   const isChange = view.mode === "change";
@@ -2736,9 +2920,7 @@ function OrderCard({
             </li>
           ) : null}
         </ul>
-        {view.allow_coupons && !sessionEnded ? (
-          <CouponBox applied={view.coupons} refusals={view.coupon_refusals ?? {}} />
-        ) : view.coupons.length > 0 ? (
+        {!couponShown && view.coupons.length > 0 ? (
           <div className="space-y-2 border-t bg-muted/40 px-5 py-3">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-muted-foreground">
@@ -3093,26 +3275,15 @@ function CommitArea({ summary, children }: { summary?: string | null; children: 
   );
 }
 
-/**
- * Phones: the total and a way to the payment step stay at the bottom of the screen, because
- * the commit sits a long scroll below the order. Hidden while the commit itself is in view.
- */
-function PhonePayBar({
-  name,
-  isChange,
-  amount,
-}: {
-  name: string | null;
-  isChange: boolean;
-  amount: string;
-}) {
-  const [hidden, setHidden] = React.useState(false);
+/** Is the step's own commit button on screen? False until it mounts. */
+function useCommitInView(): boolean {
+  const [inView, setInView] = React.useState(false);
   React.useEffect(() => {
     let io: IntersectionObserver | null = null;
     const attach = () => {
       const target = document.getElementById("checkout-commit");
       if (!target) return false;
-      io = new IntersectionObserver(([e]) => setHidden(Boolean(e?.isIntersecting)));
+      io = new IntersectionObserver(([e]) => setInView(Boolean(e?.isIntersecting)));
       io.observe(target);
       return true;
     };
@@ -3127,6 +3298,77 @@ function PhonePayBar({
       io?.disconnect();
     };
   }, []);
+  return inView;
+}
+
+/**
+ * Wide screens: a second Pay in the order column, which stays on screen, for when the form
+ * pushes the real one below the edge (a pop-over on a laptop). It never covers a field. It
+ * presses the real button; until that one can run, it takes the buyer to the first field
+ * still missing, else to Payment. Hidden while the real button is in view: one Pay at a time.
+ */
+function RailPayButton({ label }: { label: string }) {
+  const commitInView = useCommitInView();
+  // The real button's words ("Pay ₹117.00", "Continue to card details") and its busy spinner.
+  const [shown, setShown] = React.useState({ label, busy: false });
+  React.useEffect(() => {
+    const read = () => {
+      const b = document.querySelector<HTMLButtonElement>("#checkout-commit button");
+      const text = b?.textContent?.trim();
+      const next = { label: text || label, busy: Boolean(b?.querySelector(".animate-spin")) };
+      setShown((cur) => (cur.label === next.label && cur.busy === next.busy ? cur : next));
+    };
+    read();
+    const mo = new MutationObserver(read);
+    mo.observe(document.body, { childList: true, subtree: true, characterData: true });
+    return () => mo.disconnect();
+  }, [label]);
+  if (commitInView) return null;
+  const go = () => {
+    const real = document.querySelector<HTMLButtonElement>("#checkout-commit button");
+    if (real && !real.disabled) {
+      real.click();
+      return;
+    }
+    const form = document.getElementById("checkout-details");
+    const missing = form?.querySelector<HTMLElement>(
+      "input:invalid:not([type=hidden]), select:invalid, textarea:invalid",
+    );
+    // A styled select's native element is hidden: go to its field and its visible control.
+    const box = missing?.closest<HTMLElement>("[data-slot=field]") ?? missing?.parentElement;
+    const control = box?.querySelector<HTMLElement>(
+      "input:not([type=hidden]):not([aria-hidden=true]), button[role=combobox], button",
+    );
+    const target = box ?? document.getElementById("checkout-payment") ?? form;
+    target?.scrollIntoView({ block: "center", behavior: "smooth" });
+    control?.focus({ preventScroll: true });
+  };
+  return (
+    <Button
+      onClick={go}
+      disabled={shown.busy}
+      className="h-auto min-h-10 w-full py-2 whitespace-normal"
+      size="lg"
+    >
+      {shown.label}
+    </Button>
+  );
+}
+
+/**
+ * Phones: the total and a way to the payment step stay at the bottom of the screen, because
+ * the commit sits a long scroll below the order. Hidden while the commit itself is in view.
+ */
+function PhonePayBar({
+  name,
+  isChange,
+  amount,
+}: {
+  name: string | null;
+  isChange: boolean;
+  amount: string;
+}) {
+  const hidden = useCommitInView();
   if (hidden) return null;
   const go = () => {
     const target =
@@ -3390,6 +3632,9 @@ function PurchasePayStep({
   purchase,
   commit,
   blocked = false,
+  early,
+  waitingForDetails = false,
+  savedDetails,
   businessName,
   brandColor,
   prefill,
@@ -3402,6 +3647,12 @@ function PurchasePayStep({
   commit: CommitCopy;
   /** One page: the details above are not valid, so nothing can be paid yet. */
   blocked?: boolean;
+  /** `payment_form_early`: the gateway, known before the details are saved. */
+  early?: CheckoutView["early_payment"];
+  /** Shown before the details are saved: Pay waits for them. */
+  waitingForDetails?: boolean;
+  /** The saved details (also after a reload, when `prefill` is empty), for Stripe's confirm. */
+  savedDetails?: CheckoutCustomerDetails | null;
   businessName: string;
   brandColor: string | null;
   prefill?: BuyerPrefill;
@@ -3413,6 +3664,21 @@ function PurchasePayStep({
   const [save, setSave] = React.useState(false);
   /** Nothing to pay: no provider opens and no method is kept. */
   const free = purchase.amount_due_minor <= 0;
+  /** Stripe's card form on the page from the start; the intent is made at Pay. */
+  const stripeEarly = early?.publishable_key && !free && !save ? early : null;
+  useReportProvider(early?.gateway);
+  const stripeApi = React.useRef<DeferredStripeApi | null>(null);
+  const [stripeReady, setStripeReady] = React.useState(false);
+  const onStripeApi = React.useCallback((api: DeferredStripeApi | null) => {
+    stripeApi.current = api;
+    setStripeReady(api != null);
+  }, []);
+  const [checking, setChecking] = React.useState(false);
+  // The details as last saved: the confirm sends their country and postal code to Stripe.
+  const latestBilling = React.useRef(stripeBilling(prefill, savedDetails));
+  React.useLayoutEffect(() => {
+    latestBilling.current = stripeBilling(prefill, savedDetails);
+  });
   const challenge = usePaymentChallenge({
     ...(prefill ? { prefill } : {}),
     scope,
@@ -3423,16 +3689,68 @@ function PurchasePayStep({
     showsRefusal: true,
     onSessionEnded,
     onCompleted: onDone,
+    ...(stripeEarly
+      ? {
+          confirmInline: async (clientSecret: string, returnUrl: string) => {
+            const api = stripeApi.current;
+            if (!api)
+              return {
+                ok: false as const,
+                error: "We could not take your payment. Reload the page. Then try again.",
+              };
+            const outcome = await api.confirm(
+              "payment",
+              clientSecret,
+              returnUrl,
+              undefined,
+              latestBilling.current,
+            );
+            return outcome.ok ? { ok: true as const } : outcome;
+          },
+        }
+      : {}),
   });
+  const busy = challenge.busy || checking;
+  const pay = async () => {
+    if (stripeEarly) {
+      const api = stripeApi.current;
+      if (!api) return;
+      // Stripe checks the card fields first, inside the click, before the intent is made.
+      setChecking(true);
+      try {
+        const fault = await api.submit();
+        if (fault) return void challenge.showRefusal(fault);
+      } finally {
+        setChecking(false);
+      }
+    }
+    void challenge.run({});
+  };
   return (
-    <StorefrontSection title="Payment">
+    <StorefrontSection
+      title="Payment"
+      description={free ? undefined : <SecurePaymentNote business={businessName} />}
+    >
       {challenge.panel ?? (
         <div id="checkout-payment" className="flex flex-col gap-4">
-          <p className="text-sm text-muted-foreground">
-            {free
-              ? "You pay nothing for this purchase."
-              : "Your payment provider opens over this page. You select how you pay there."}
-          </p>
+          {stripeEarly ? (
+            <DeferredStripeForm
+              publishableKey={stripeEarly.publishable_key!}
+              brandColor={brandColor}
+              mode="payment"
+              amountMinor={purchase.amount_due_minor}
+              currency={purchase.currency}
+              {...(stripeEarly.capture_method ? { captureMethod: stripeEarly.capture_method } : {})}
+              billingFromPage
+              onApi={onStripeApi}
+            />
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              {free
+                ? "You pay nothing for this purchase."
+                : "Your payment provider opens over this page. You select how you pay there."}
+            </p>
+          )}
           {/* A choice about the payment method, kept apart from the consent boxes. */}
           {purchase.save_payment_method === "ask" && !free ? (
             <CheckboxField
@@ -3443,22 +3761,33 @@ function PurchasePayStep({
             />
           ) : null}
           <ConsentBoxes />
-          {blocked ? <DetailsBlockedNote /> : null}
+          {blocked ? (
+            <DetailsBlockedNote />
+          ) : waitingForDetails ? (
+            <p className="text-sm text-muted-foreground">
+              Enter your details above. Then you can pay.
+            </p>
+          ) : null}
           <CommitArea summary={commit.summary}>
             {save && !free ? (
-              <Button onClick={onSaveMethod} disabled={blocked} className="w-full" size="lg">
+              <Button
+                onClick={onSaveMethod}
+                disabled={blocked || waitingForDetails}
+                className="w-full"
+                size="lg"
+              >
                 Continue to card details
               </Button>
             ) : (
               <Button
-                onClick={() => void challenge.run({})}
-                disabled={blocked || challenge.busy}
+                onClick={() => void pay()}
+                disabled={
+                  blocked || waitingForDetails || busy || (stripeEarly != null && !stripeReady)
+                }
                 className="h-auto min-h-10 w-full py-2 whitespace-normal"
                 size="lg"
               >
-                <BusyLabel busy={challenge.busy}>
-                  {challenge.busy ? commit.busy : commit.label}
-                </BusyLabel>
+                <BusyLabel busy={busy}>{busy ? commit.busy : commit.label}</BusyLabel>
               </Button>
             )}
           </CommitArea>
@@ -3468,6 +3797,30 @@ function PurchasePayStep({
       {challenge.dialog}
     </StorefrontSection>
   );
+}
+
+/** The saved details, as Stripe's billing details (the Payment Element does not ask for them). */
+function stripeBilling(
+  p: BuyerPrefill | undefined,
+  saved: CheckoutCustomerDetails | null | undefined,
+): BillingDetailsLike {
+  const a = p?.address ?? saved?.address;
+  const opt = (v: string | null | undefined) => (v ? v : undefined);
+  const name =
+    p?.name ??
+    ([saved?.address?.first_name, saved?.address?.last_name].filter(Boolean).join(" ") || null);
+  const email = p?.email ?? saved?.email;
+  return {
+    ...(name ? { name } : {}),
+    ...(email ? { email } : {}),
+    address: {
+      country: a?.country ?? "",
+      postal_code: a?.postal_code ?? "",
+      ...(opt(a?.city) ? { city: a!.city! } : {}),
+      ...(opt(a?.state) ? { state: a!.state! } : {}),
+      ...(opt(a?.line1) ? { line1: a!.line1! } : {}),
+    },
+  };
 }
 
 /** One page: the commit waits for valid details, and says so beside the button. */
@@ -4024,14 +4377,24 @@ function DetailsStep({
   onCancel,
   onValidity,
   autoSave = false,
+  prefilled = false,
   isChange,
   lockEmail,
   onSessionEnded,
   countries,
   customer,
   fieldConfig,
+  postalFilled,
   streetRequiredOutside,
+  reason,
+  requirePhone = false,
 }: {
+  /** Required keys the save fills from the postal code (`postal_filled_fields`). */
+  postalFilled?: string[];
+  /** The gateway needs a phone number for this payment: ask for it even when the matrix hides it. */
+  requirePhone?: boolean;
+  /** Why the step was opened, in place of the usual description (see `OpenDetailsContext`). */
+  reason?: string;
   /**
    * Reports what the buyer typed, so the gateway's own sheet can be prefilled with it
    * rather than asking for the same three fields again — see `buyer`.
@@ -4050,6 +4413,8 @@ function DetailsStep({
    * payment section below can open without a Continue click. Identical data is not re-sent.
    */
   autoSave?: boolean;
+  /** `customer` is the session's prefill, not a saved customer: save it once it is complete. */
+  prefilled?: boolean;
   /** Change mode: the customer — and their email — is pinned, so identity is not editable here. */
   isChange?: boolean;
   /** A purchase for a known customer: their email is fixed, the rest is editable. */
@@ -4084,7 +4449,9 @@ function DetailsStep({
     streetRequiredOutside && country && country.toUpperCase() !== streetRequiredOutside,
   );
   const state = (k: string) =>
-    k === "billing.line1" && streetNeeded ? ("mandatory" as const) : fieldConfig[k];
+    (k === "billing.line1" && streetNeeded) || (k === "customer.phone" && requirePhone)
+      ? ("mandatory" as const)
+      : fieldConfig[k];
   // First name: asked and required unless hidden (an email-only checkout). There is no
   // optional name here, so only Hidden reaches `AddressFields`.
   const nameHidden = state("customer.first_name") === "hide";
@@ -4126,7 +4493,7 @@ function DetailsStep({
   const lastSent = React.useRef<string | null>(null);
   const autoTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const [savedHere, setSavedOnce] = React.useState(false);
-  const savedOnce = customer != null || savedHere;
+  const savedOnce = (customer != null && !prefilled) || savedHere;
   /** The fields to correct, named; null until a save is tried on an invalid form. */
   const [problems, setProblems] = React.useState<string[] | null>(null);
   const readCountry = () => {
@@ -4217,6 +4584,12 @@ function DetailsStep({
     }, 900);
   };
   /** Leaving the email field checks it, so a typo shows before the buyer reaches Pay. */
+  // A complete prefill saves itself, so the buyer only enters the payment.
+  React.useEffect(() => {
+    if (prefilled && autoSave) scheduleAutoSave();
+    // Once, for the values the form opened with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const onBlurField = (e: React.FocusEvent<HTMLFormElement>) => {
     const t = e.target as unknown as HTMLInputElement;
     if (t.name === "email" && !emailLocked) {
@@ -4367,16 +4740,7 @@ function DetailsStep({
     );
   };
   return (
-    <StorefrontSection
-      title="Your details"
-      description={
-        !asksAddress(fieldConfig)
-          ? undefined
-          : nameHidden
-            ? "Card networks require a billing address."
-            : "Card networks require a billing name and address."
-      }
-    >
+    <StorefrontSection title="Your details" description={reason}>
       <form
         ref={formRef}
         id="checkout-details"
@@ -4405,13 +4769,16 @@ function DetailsStep({
         )}
         {/* Same shared field set + validation as the operator/portal pages, with the
             portal's buyer-only additions: the contact block IS the name field here, so
-            first name is required and the heading says where it ends up. */}
+            first name is required. No section headings: the labels say it all, and the
+            form stays short enough to show Pay on a laptop screen. */}
         <AddressFields
           countries={countries}
           value={customer?.address ?? null}
           requireContactName={!nameHidden}
-          contactHeading="Your name (printed on your invoices)"
+          headings={false}
+          collapseLine2
           fieldStates={billingStates}
+          postalFilled={postalFilledAddressKeys(postalFilled)}
         />
         {/*
           The buyer's OWN registration number. Shown, hidden or required by the field
@@ -4713,6 +5080,7 @@ function CardStep({
   }, []);
 
   const activeGateway = gateways?.find((g) => g.id === selectedGateway);
+  useReportProvider(activeGateway?.gateway_key);
   const isRazorpay = activeGateway?.gateway_key === "razorpay";
   // Gateways whose setup registers a mandate with a per-charge ceiling.
   const registersMandate = isRazorpay || activeGateway?.gateway_key === "payu";
@@ -4925,6 +5293,7 @@ function CardStep({
   };
 
   const consentState = React.useContext(ConsentContext);
+  const openDetails = React.useContext(OpenDetailsContext);
   /** A missing required box stops the payment before any gateway step opens. */
   const consentBlocked = () => {
     const refusal = consentRefusal(consentState, consentState.current());
@@ -4960,7 +5329,9 @@ function CardStep({
     setStarting(false);
     if (!res.ok) {
       authTab?.close();
-      // Often the gateway's own refusal (a phone number it will not take): kept beside Pay.
+      // The gateway needs the buyer's phone number: ask for it, not for an operator's action.
+      if (res.phoneRequired && openDetails)
+        return void openDetails(PHONE_FOR_PAYMENT, { phone: true });
       return void challenge.showRefusal(res.error);
     }
     setActiveIntent(res.setup.payment_intent);
@@ -5308,7 +5679,7 @@ function CardStep({
   );
 
   return (
-    <StorefrontSection title="Payment">
+    <StorefrontSection title="Payment" description={<SecurePaymentNote business={businessName} />}>
       {/* The summary above stays on screen: a buyer typing a card number is entitled
           to see what they are about to be charged for, and this is the same overlay
           RazorPay puts up for a mandate. */}
@@ -5521,6 +5892,7 @@ function CardStep({
       >
         {stripeSetup ? (
           <StripeIntentForm
+            key={stripeSetup.client_secret}
             purpose="setup"
             clientSecret={stripeSetup.client_secret!}
             publishableKey={stripeSetup.publishable_key!}
@@ -5657,10 +6029,11 @@ function TokenSetup({
   );
 }
 
-/** Coarse device class for the conversion report: touch plus width, no user-agent parsing. */
+/** Coarse device class for the conversion report: touch plus screen width, no user-agent parsing. */
 function deviceClassOf(w: Window): "mobile" | "tablet" | "desktop" {
   const touch = w.matchMedia("(pointer: coarse)").matches;
-  const width = w.innerWidth;
+  // The screen, not the frame: an embedded pop-over is narrow on a desktop.
+  const width = w.screen?.width || w.innerWidth;
   if (touch && width < 768) return "mobile";
   if (touch && width < 1200) return "tablet";
   return width < 768 ? "mobile" : "desktop";

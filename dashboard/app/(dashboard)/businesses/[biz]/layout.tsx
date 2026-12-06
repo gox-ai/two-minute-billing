@@ -1,5 +1,6 @@
 import { listBusinesses } from "@/lib/api";
 import { BusinessTzProvider } from "@/components/business-tz";
+import { BusinessNameProvider } from "@/components/business-name";
 import { LinkDaysProvider } from "@/components/link-days-context";
 import { emailLinkDays } from "@/components/form/link-days-field";
 
@@ -23,11 +24,13 @@ export default async function BusinessLayout({
 }) {
   const { biz } = await params;
   let tz: string | null = null;
+  let name: string | null = null;
   let linkDays = 5;
   try {
     const businesses = await listBusinesses();
     const business = businesses.data.find((b) => b.id === biz);
     tz = business?.timezone ?? null;
+    name = business?.name ?? null;
     linkDays = emailLinkDays(business);
   } catch {
     // If the lookup fails the page itself will surface the error.
@@ -35,7 +38,9 @@ export default async function BusinessLayout({
 
   return (
     <BusinessTzProvider tz={tz}>
-      <LinkDaysProvider days={linkDays}>{children}</LinkDaysProvider>
+      <LinkDaysProvider days={linkDays}>
+        <BusinessNameProvider name={name}>{children}</BusinessNameProvider>
+      </LinkDaysProvider>
     </BusinessTzProvider>
   );
 }

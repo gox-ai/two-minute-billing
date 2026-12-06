@@ -1796,6 +1796,12 @@ export interface PaymentProvider {
   readonly key: ProviderKey;
   readonly capabilities: ProviderCapabilities;
 
+  /**
+   * The browser key of a gateway whose card form can mount before any intent exists (Stripe's
+   * Payment Element in deferred mode). Optional; absent = the form needs an intent first.
+   */
+  browserPublishableKey?(): string | undefined;
+
   /** Create/fetch the provider-side customer mirror, if the provider needs one. */
   ensureCustomer(input: EnsureCustomerInput): Promise<ProviderCustomerRef>;
 

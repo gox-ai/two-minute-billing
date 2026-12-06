@@ -19,6 +19,7 @@ import { createCheckoutSession } from "@/modules/checkout/service";
 import { createCustomer } from "@/modules/customers/service";
 import { createPortalSession } from "@/modules/customer-portal/service";
 import { createFlatTaxRate, configureIndiaGst } from "@/modules/tax/service";
+import { lookupPostal } from "@/platform/postal-lookup";
 import { clearPublicRateLimits } from "./lib/rate-limit-reset";
 import { businesses, customers } from "@db/schema";
 
@@ -530,25 +531,44 @@ await configureIndiaGst({
   ok(
     "PATCH: portal state_code → show refused under GST",
     p.statusCode === 400 &&
-      json(p).error?.message === "State must stay required while GST is set up.",
+      String(json(p).error?.message).startsWith("State must stay required while GST is set up."),
     show(p),
   );
   await setStored(gst.biz.id, {
     checkoutFieldConfig: { "billing.state_code": "hide" },
     portalFieldConfig: { "billing.state_code": "show" },
   });
+  // A stored hide under GST, with the postal code required, is filled from the postal code;
+  // a code with no postal data still needs the state.
   const tok = await checkoutToken(gst.biz.id, gst.price.publicId);
   const noState = await postCheckoutCustomer(tok, {
     line1: "1 MG Road",
     city: "Chennai",
-    postal_code: "600001",
+    postal_code: "999999",
     country: "IN",
   });
   ok(
-    "runtime: GST forces state on checkout despite a stored hide",
+    "runtime: GST still needs the state when the postal code is not in our data",
     noState.statusCode === 400,
     show(noState),
   );
+  const known = await lookupPostal("IN", "600001");
+  if (known?.stateCode) {
+    const filled = await postCheckoutCustomer(await checkoutToken(gst.biz.id, gst.price.publicId), {
+      line1: "1 MG Road",
+      postal_code: "600001",
+      country: "IN",
+    });
+    const id = json(filled).id as string | undefined;
+    const [row] = id
+      ? await systemDb.select().from(customers).where(eq(customers.publicId, id)).limit(1)
+      : [];
+    ok(
+      "runtime: a stored hide under GST is filled from the postal code (postalFilledKeys)",
+      filled.statusCode === 200 && row?.stateCode === known.stateCode,
+      `${show(filled)} state_code=${row?.stateCode}`,
+    );
+  }
   const g2 = json(await getBiz(gst.biz.publicId));
   ok(
     "GET business: portal_field_config shows the forced state_code",
@@ -591,6 +611,101 @@ await configureIndiaGst({
     JSON.stringify(cfg),
   );
   ok("0334: other keys untouched", cfg?.["customer.phone"] === "hide", JSON.stringify(cfg));
+}
+
+// ── H. Per-session field config laid over the business matrix ───────────────
+{
+  const mint = (bizPid: string, pricePid: string, extra: Record<string, unknown>) =>
+    req("POST", `/v1/businesses/${bizPid}/checkout_sessions`, secret, {
+      items: [{ price: pricePid }],
+      ...extra,
+    });
+  const view = (tok: string) => req("GET", "/checkout/v1/session", tok);
+  const lineOnly = { ...US, line1: "" };
+
+  await setStored(plain.biz.id, { checkoutFieldConfig: { "billing.line1": "hide" } });
+  const m = await mint(plain.biz.publicId, plain.price.publicId, {
+    field_config: { "billing.line1": "mandatory" },
+  });
+  const tok = String(json(m).token ?? "");
+  ok(
+    "session field_config: mint returns it",
+    m.statusCode === 201 && json(m).field_config?.["billing.line1"] === "mandatory",
+    show(m),
+  );
+  const v = json(await view(tok));
+  ok(
+    "session field_config: the view shows line1 mandatory over the business hide",
+    v.field_config?.["billing.line1"] === "mandatory",
+    JSON.stringify(v.field_config),
+  );
+  const refused = await postCheckoutCustomer(tok, lineOnly);
+  ok(
+    "session field_config: a details save without line1 is refused",
+    refused.statusCode === 400,
+    show(refused),
+  );
+  const accepted = await postCheckoutCustomer(tok, US);
+  ok("session field_config: line1 is accepted", accepted.statusCode === 200, show(accepted));
+  const got = await req(
+    "GET",
+    `/v1/businesses/${plain.biz.publicId}/checkout_sessions/${json(m).id}`,
+    secret,
+  );
+  ok(
+    "session field_config: retrieve returns it",
+    json(got).field_config?.["billing.line1"] === "mandatory",
+    show(got),
+  );
+
+  // Without the override the business setting still rules.
+  const plainTok = (await mint(plain.biz.publicId, plain.price.publicId, {})) as Res;
+  const pv = json(await view(String(json(plainTok).token)));
+  ok(
+    "session field_config: absent → business setting, response null",
+    pv.field_config?.["billing.line1"] === "hide" && json(plainTok).field_config === null,
+    show(plainTok),
+  );
+  const pNoLine = await postCheckoutCustomer(String(json(plainTok).token), lineOnly);
+  ok(
+    "session field_config: absent → line1 stays optional",
+    pNoLine.statusCode === 200,
+    show(pNoLine),
+  );
+  await setStored(plain.biz.id, { checkoutFieldConfig: null });
+
+  // Locks apply to the merged matrix.
+  const lock = await mint(gst.biz.publicId, gst.price.publicId, {
+    field_config: { "billing.state_code": "hide", "billing.postal_code": "show" },
+  });
+  ok(
+    "session field_config: a GST lock break is refused at mint",
+    lock.statusCode === 400 &&
+      String(json(lock).error?.message).startsWith("State must stay required while GST is set up."),
+    show(lock),
+  );
+  const unk = await mint(plain.biz.publicId, plain.price.publicId, {
+    field_config: { "billing.nope": "show" },
+  });
+  ok("session field_config: an unknown key is refused", unk.statusCode === 400, show(unk));
+  const badState = await mint(plain.biz.publicId, plain.price.publicId, {
+    field_config: { "billing.line1": "read_only" },
+  });
+  ok(
+    "session field_config: an unknown state is refused",
+    badState.statusCode === 400,
+    show(badState),
+  );
+  const chg = await mint(plain.biz.publicId, plain.price.publicId, {
+    mode: "change",
+    subscription: "sub_XXXXXXXXXXXX01",
+    field_config: { "billing.line1": "mandatory" },
+  });
+  ok(
+    "session field_config: change mode is refused",
+    chg.statusCode === 400 && /field_config/.test(show(chg)),
+    show(chg),
+  );
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

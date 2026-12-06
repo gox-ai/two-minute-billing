@@ -367,6 +367,7 @@ export interface BusinessSettingsPatch {
     portal_show_usage_projection?: boolean;
     /** Hosted checkout layout. Default `steps`; new businesses `one_page`. */
     checkout_layout?: "steps" | "one_page";
+    payment_form_early?: boolean;
     /** Apple Pay / Google Pay above the form. Default FALSE. */
     wallets_first?: boolean;
     /** Buyer agrees to the recurring charge. Default FALSE. */

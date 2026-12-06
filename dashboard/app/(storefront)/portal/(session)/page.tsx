@@ -1162,6 +1162,8 @@ async function PortalContent({
                     routes={gws.data?.method_routes ?? null}
                     expectedDebitMinor={gws.data?.expected_debit_minor ?? 0}
                     unattendedLimitMinor={gws.data?.unattended_debit_limit_minor ?? null}
+                    early={gws.data?.payment_form_early === true}
+                    setupCurrency={gws.data?.currency ?? null}
                   />
                 </AddMethodDisclosure>
               </StorefrontSection>

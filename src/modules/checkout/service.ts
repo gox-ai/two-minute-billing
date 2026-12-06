@@ -12,11 +12,12 @@ import { customerCouponCapMessage } from "@/modules/coupons/customer-cap";
 import { systemDb, withTenant, type Tx } from "@/platform/db";
 import { notDeleted } from "@/modules/subscriptions/deleted-sql";
 import { meterBillingConflict } from "@/modules/subscriptions/meter-billing";
+import { reactivationCurrency } from "@/modules/subscriptions/currency-switch";
 import { publicId } from "@/platform/ids";
 import { config } from "@/platform/config";
-import { checkEmbedOrigin } from "@/modules/embedding/service";
+import { checkEmbedOrigin, embedSizeQuery } from "@/modules/embedding/service";
 import { formatMoney } from "@/platform/currency";
-import { PAYMENT_ALREADY_IN_PROGRESS } from "@/providers/payer-wording";
+import { ACTION_REQUIRED_TEXT, PAYMENT_ALREADY_IN_PROGRESS } from "@/providers/payer-wording";
 import { payerFailureText, payerRefusal, PAYER_REASON_WITHHELD } from "@/providers/decline-codes";
 import { gatewayDefinition } from "@/providers/gateway-catalog";
 import {
@@ -113,15 +114,20 @@ import {
 } from "@/modules/customer-portal/retention-coupon";
 import { resolveStorefrontConfig } from "@/modules/checkout/storefront-config";
 import { resolveAdapter } from "@/providers/registry";
+import { selectGatewayAccount } from "@/modules/gateway/router";
 import type { PaymentProvider } from "@/providers/types";
 import { claimFirstCharge, releaseFirstCharge } from "@/modules/payment-intents/first-charge-claim";
 import { nudgeSetupAuthRefund } from "@/modules/payment-methods/setup-auth-refund";
 import { storedPayerDeclineMessage } from "@/modules/subscriptions/decline-overrides";
+import { sessionFieldConfig, type CheckoutFieldConfig } from "@/modules/checkout/field-config";
 import {
-  resolveCheckoutFieldConfig,
-  type CheckoutFieldConfig,
-} from "@/modules/checkout/field-config";
-import { addressFieldLocksFor, buyerFieldConfig } from "@/modules/checkout/address-field-rules";
+  addressFieldLocksFor,
+  buyerFieldConfig,
+  gatewayDetailsMissing,
+  postalFilledKeys,
+} from "@/modules/checkout/address-field-rules";
+import type { AddressMatrixField } from "@/modules/checkout/field-config";
+import { hasBillingName } from "@/modules/customers/names";
 import { liveTaxRegimesTx } from "@/modules/tax/service";
 import {
   billSubscriptionPeriod,
@@ -145,6 +151,8 @@ import {
   consumePaymentIntent,
   createPaymentIntent,
   getPaymentIntent,
+  resumeVerdictFromGateway,
+  getCurrentAttempt,
   serializePaymentIntent,
   voidPaymentIntent,
   PaymentIntentError,
@@ -397,6 +405,37 @@ export class CheckoutError extends Error {
   }
 }
 
+/**
+ * The gateway will refuse this buyer until they give the details it needs (`missing`), so
+ * nothing was charged. The page opens the details step.
+ */
+export class CheckoutDetailsRequiredError extends CheckoutError {
+  constructor(readonly missing: AddressMatrixField[]) {
+    super("Add your billing name and address. Then try again.");
+    this.name = "CheckoutDetailsRequiredError";
+  }
+}
+
+/** What the gateway still needs from this customer before it will charge them. */
+async function customerGatewayDetailsMissing(
+  organizationId: string,
+  businessId: string,
+  customer: typeof customers.$inferSelect,
+): Promise<AddressMatrixField[]> {
+  const rules = await gatewayAddressRules(organizationId, businessId);
+  if (!rules.streetRequiredOutside) return [];
+  return gatewayDetailsMissing(
+    hasBillingName(customer),
+    {
+      line1: customer.addressLine1,
+      city: customer.city,
+      postal_code: customer.postalCode,
+      country: customer.country,
+    },
+    rules,
+  );
+}
+
 /** The gateway refused the money. Still a `CheckoutError` (a 400); counted as a failed attempt. */
 export class CheckoutPaymentRefusedError extends CheckoutError {
   constructor(message: string) {
@@ -522,6 +561,8 @@ export async function createCheckoutSession(input: {
   passThruContent?: string;
   /** Create mode: details-step defaults (see `CheckoutPrefill`). */
   prefill?: CheckoutPrefill;
+  /** Per-session field overrides (validated by the route); not for mode='change'. */
+  fieldConfig?: Record<string, string>;
   /**
    * A KNOWN customer (cus_… public id), pinned at mint like a change session's customer.
    * mode='purchase': an existing subscriber buying more. mode='create': a new subscription
@@ -558,6 +599,9 @@ export async function createCheckoutSession(input: {
   }
   if (input.customerId && mode === "change") {
     throw new CheckoutError('Omit customer when mode is "change". It is the subscription\'s');
+  }
+  if (input.fieldConfig && mode === "change") {
+    throw new CheckoutError('field_config is not valid when mode is "change"');
   }
   if (input.customerId && input.prefill) {
     throw new CheckoutError("customer names an existing customer, so omit prefill");
@@ -733,14 +777,25 @@ export async function createCheckoutSession(input: {
       });
       if (!verdict.allowed) throw new CheckoutError(verdict.message);
     }
+    // A reactivation is a fresh term, so it may move to another currency, as the engine's
+    // own reactivation does. Only with an exhaustive list: a merged one would mix currencies.
+    let switchTo: string | null = null;
     if (itemCurrency && target.currency !== itemCurrency) {
-      throw new CheckoutError(
-        `You cannot change subscription ${input.subscriptionId} (${target.currency}) to a ${itemCurrency} price`,
+      if (!input.reactivate || !input.replaceItemsList) {
+        throw new CheckoutError(
+          `You cannot change subscription ${input.subscriptionId} (${target.currency}) to a ${itemCurrency} price` +
+            (input.reactivate
+              ? ". To change the currency on reactivation, list every item and pass replace_items_list: true."
+              : ""),
+        );
+      }
+      switchTo = await withTenant(input.organizationId, (tx) =>
+        reactivationCurrency(tx, target, [itemCurrency], (m) => new CheckoutError(m)),
       );
     }
     targetSubId = target.id;
     pinnedCustomerId = target.customerId;
-    targetCurrency = target.currency;
+    targetCurrency = switchTo ?? target.currency;
     targetMetadata = (target.metadata as Record<string, unknown> | null) ?? null;
   }
 
@@ -797,6 +852,7 @@ export async function createCheckoutSession(input: {
   const token = `cstk_${randomBytes(32).toString("base64url")}`;
   const cosessId = publicId("cosess");
   let embedOrigin: string | null = null;
+  let sizeQuery = "";
   const expiresAt = new Date(Date.now() + (input.ttlMs ?? CHECKOUT_SESSION_TTL_MS));
   await withTenant(input.organizationId, async (tx) => {
     // Checked when the operator mints the link, since the buyer cannot fix it at completion.
@@ -812,6 +868,7 @@ export async function createCheckoutSession(input: {
       const e = await checkEmbedOrigin(tx, input.businessId, input.embedOrigin);
       if ("error" in e) throw new CheckoutError(`embed_origin: ${e.error}`);
       embedOrigin = e.origin;
+      sizeQuery = await embedSizeQuery(tx, input.businessId, "checkout");
     }
     const [session] = await tx
       .insert(checkoutSessions)
@@ -830,6 +887,7 @@ export async function createCheckoutSession(input: {
         cancelUrl: input.cancelUrl ?? null,
         passThruContent: input.passThruContent ?? null,
         prefill: input.prefill ?? null,
+        fieldConfig: input.fieldConfig ?? null,
         // `?? null` rather than a spread-if-present: absent must persist as SQL NULL
         // ("no opinion"), which is what the completion path checks to decide whether to
         // touch the subscription's metadata at all.
@@ -864,7 +922,8 @@ export async function createCheckoutSession(input: {
     token,
     // The EXCHANGE route (W1), not the checkout page — see the note on the portal's
     // equivalent in customer-portal/service.ts.
-    ...(base ? { url: `${base}/checkout/s/${token}` } : {}),
+    // `sizeQuery` tells the embed loader the pop-over size; the storefront ignores it.
+    ...(base ? { url: `${base}/checkout/s/${token}${sizeQuery}` } : {}),
     embedOrigin,
     expiresAt,
   };
@@ -894,6 +953,7 @@ export interface CheckoutSessionRecord {
   passThruContent: string | null;
   metadata: Record<string, unknown> | null;
   prefill: CheckoutPrefill | null;
+  fieldConfig: Record<string, string> | null;
   createdAt: Date;
   expiresAt: Date;
   completedAt: Date | null;
@@ -972,10 +1032,85 @@ export async function getCheckoutSession(input: {
       passThruContent: s.passThruContent,
       metadata: (s.metadata as Record<string, unknown> | null) ?? null,
       prefill: (s.prefill as CheckoutPrefill | null) ?? null,
+      fieldConfig: (s.fieldConfig as Record<string, string> | null) ?? null,
       createdAt: s.createdAt,
       expiresAt: s.expiresAt,
       completedAt: s.completedAt,
       revokedAt: s.revokedAt,
+    };
+  });
+}
+
+/** One open checkout link on a subscription, as an operator needs it to decide on a revoke. */
+export interface OpenCheckoutSession {
+  id: string;
+  mode: CheckoutMode;
+  reactivate: boolean;
+  /** The lines, with each price's currency: an old link can bill another currency. */
+  items: Array<{ price: string; quantity: number; currency: string }>;
+  coupons: string[];
+  createdAt: Date;
+  expiresAt: Date;
+}
+
+/**
+ * A subscription's checkout links the buyer can still pay on: open, not expired, not
+ * revoked. Bounded (`limit`, newest first) — a subscription has a handful.
+ */
+export async function listOpenCheckoutSessions(input: {
+  organizationId: string;
+  businessId: string;
+  subscriptionId: string;
+  limit?: number;
+}): Promise<{ data: OpenCheckoutSession[]; hasMore: boolean }> {
+  const limit = input.limit ?? 50;
+  return withTenant(input.organizationId, async (tx) => {
+    const rows = await tx
+      .select()
+      .from(checkoutSessions)
+      .where(
+        and(
+          eq(checkoutSessions.businessId, input.businessId),
+          eq(checkoutSessions.subscriptionId, input.subscriptionId),
+          eq(checkoutSessions.status, "open"),
+          isNull(checkoutSessions.revokedAt),
+          gt(checkoutSessions.expiresAt, new Date()),
+        ),
+      )
+      .orderBy(desc(checkoutSessions.createdAt))
+      .limit(limit + 1);
+    const page = rows.slice(0, limit);
+    const items = page.length
+      ? await tx
+          .select({
+            sessionId: checkoutSessionItems.checkoutSessionId,
+            price: prices.publicId,
+            currency: prices.currency,
+            quantity: checkoutSessionItems.quantity,
+          })
+          .from(checkoutSessionItems)
+          .innerJoin(prices, eq(prices.id, checkoutSessionItems.priceId))
+          .where(
+            inArray(
+              checkoutSessionItems.checkoutSessionId,
+              page.map((r) => r.id),
+            ),
+          )
+          .orderBy(checkoutSessionItems.position)
+      : [];
+    return {
+      hasMore: rows.length > limit,
+      data: page.map((s) => ({
+        id: s.publicId,
+        mode: (s.mode === "change" || s.mode === "purchase" ? s.mode : "create") as CheckoutMode,
+        reactivate: s.reactivate,
+        items: items
+          .filter((i) => i.sessionId === s.id)
+          .map((i) => ({ price: i.price, quantity: i.quantity ?? 1, currency: i.currency })),
+        coupons: s.couponCodes ?? [],
+        createdAt: s.createdAt,
+        expiresAt: s.expiresAt,
+      })),
     };
   });
 }
@@ -1175,6 +1310,8 @@ export interface CheckoutContext {
   metadata: Record<string, unknown> | null;
   /** Create mode: details-step defaults set at mint, or null. */
   prefill?: CheckoutPrefill | null;
+  /** Per-session field overrides set at mint, or null (`sessionFieldConfig`). */
+  fieldConfig: Record<string, string> | null;
   status: string;
   resultingCustomerId: string | null;
   resultingSubscriptionId: string | null;
@@ -1271,6 +1408,7 @@ function contextFromSessionRow(
     embedOrigin: s.embedOrigin,
     metadata: (s.metadata as Record<string, unknown> | null) ?? null,
     prefill: (s.prefill as CheckoutPrefill | null) ?? null,
+    fieldConfig: (s.fieldConfig as Record<string, string> | null) ?? null,
     couponCodes: s.couponCodes ?? [],
     customerCouponCodes: s.customerCouponCodes ?? [],
     subscriptionId: s.subscriptionId,
@@ -1435,6 +1573,19 @@ export async function markCheckoutViewed(
   );
 }
 
+/** The buyer first typed in the details form. Set once. */
+export async function markCheckoutDetailsStarted(ctx: CheckoutContext): Promise<void> {
+  const now = new Date();
+  await withTenant(ctx.organizationId, (tx) =>
+    tx
+      .update(checkoutSessions)
+      .set({ detailsStartedAt: now, updatedAt: now })
+      .where(
+        and(eq(checkoutSessions.id, ctx.sessionId), isNull(checkoutSessions.detailsStartedAt)),
+      ),
+  );
+}
+
 /** The buyer sent their details for the first time. */
 export async function markCheckoutDetailsSubmitted(ctx: CheckoutContext): Promise<void> {
   const now = new Date();
@@ -1544,6 +1695,79 @@ export async function recordCheckoutChargeIntent(
       .set({ chargePaymentIntent: intentPublicId, chargeCompletion: completion })
       .where(eq(checkoutSessions.id, ctx.sessionId)),
   );
+}
+
+/**
+ * The charge this session's first post already started and still waits on, when a repeat
+ * first post (Pay pressed again) names the same instrument. Reusing it is what stops one
+ * checkout holding two charges: the buyer pays one, the page asks about the other, and the
+ * paid one sits unbooked until its hold expires.
+ *
+ * `settle`: the gateway already holds the money, so complete through it. `open`: give the
+ * buyer the same challenge again (the caller checks the amount still matches). Null: mint.
+ */
+async function resumableChargeIntent(
+  ctx: CheckoutContext,
+  customerId: string,
+  input: CheckoutCompleteInput,
+): Promise<{ intent: PaymentIntent; verdict: "settle" | "open" } | null> {
+  const [s] = await withTenant(ctx.organizationId, (tx) =>
+    tx
+      .select({
+        intent: checkoutSessions.chargePaymentIntent,
+        completion: checkoutSessions.chargeCompletion,
+      })
+      .from(checkoutSessions)
+      .where(eq(checkoutSessions.id, ctx.sessionId))
+      .limit(1),
+  );
+  if (!s?.intent || !s.completion) return null;
+  const c = s.completion;
+  if (
+    (c.paymentMethodToken ?? null) !== (input.paymentMethodToken ?? null) ||
+    (c.paymentMethodId ?? null) !== (input.paymentMethodId ?? null) ||
+    (c.gatewayAccountId ?? null) !== (input.gatewayAccountId ?? null)
+  )
+    return null;
+  const intent = await getPaymentIntent(ctx.organizationId, ctx.businessId, s.intent);
+  if (
+    !intent ||
+    intent.purpose !== "payment" ||
+    intent.customerId !== customerId ||
+    intent.voidedAt ||
+    (intent.expiresAt && intent.expiresAt <= new Date())
+  )
+    return null;
+  if (intent.status === "authorized") return { intent, verdict: "settle" };
+  if (
+    (intent.status !== "inited" && intent.status !== "in_progress") ||
+    !intent.nextAction ||
+    intent.lastAttemptStatus === "failed"
+  )
+    return null;
+  // Paid at the gateway, webhook not here yet: the same read leg 2 makes.
+  const ready = await authorizeFromGateway(ctx.organizationId, ctx.businessId, intent);
+  if (ready) return { intent: ready, verdict: "settle" };
+  // Declined in the gateway's form: the reason is on the attempt, which stays open. Pay starts
+  // a fresh charge rather than resending the declined one; nothing is held on the old intent.
+  const attempt = await getCurrentAttempt(ctx.organizationId, intent.id);
+  if (attempt?.errorCode) return null;
+  const verdict = await resumeVerdictFromGateway(ctx.organizationId, ctx.businessId, intent);
+  return verdict === "closed" ? null : { intent, verdict };
+}
+
+/** The open charge, when it asks for exactly what is due now; else null and the caller mints. */
+function sameCharge(
+  resume: PaymentIntent | undefined,
+  amountMinor: bigint,
+  currency: string,
+): PaymentIntent | null {
+  return resume &&
+    resume.amountMinor != null &&
+    BigInt(resume.amountMinor) === amountMinor &&
+    resume.currency === currency
+    ? resume
+    : null;
 }
 
 /**
@@ -1937,6 +2161,11 @@ export interface CheckoutView {
    * rule, `gatewayAddressRules`: Stripe India refuses a foreign card without it). Null = none.
    */
   street_required_outside: string | null;
+  /**
+   * Change mode: what the gateway still needs from this customer before it will charge them
+   * (`gatewayDetailsMissing`). Non-empty → the page opens on the details step. Else empty.
+   */
+  gateway_details_missing: AddressMatrixField[];
   /** `storefront_config.collect_po_number` (0243): render the PO number field. */
   collect_po_number: boolean;
   status: string;
@@ -2009,6 +2238,8 @@ export interface CheckoutView {
     /** Create mode, session-created customer only: the default ship-to, snake_case. */
     shipping_address?: Record<string, string | null> | null;
   };
+  /** True when `customer` holds the mint-time prefill, not a saved customer: nothing is saved yet. */
+  customer_prefill?: boolean;
 }
 
 export interface CheckoutConsentView {
@@ -3824,6 +4055,11 @@ export async function getCheckoutView(sessionCtx: CheckoutContext): Promise<Chec
         image_url: r.imageUrl,
       });
     }
+    const storedFieldConfig = sessionFieldConfig(biz, ctx.fieldConfig);
+    const fieldLocks = addressFieldLocksFor(
+      (await liveTaxRegimesTx(tx, [biz.id])).get(biz.id) ?? [],
+      addressRules,
+    );
     return {
       business: {
         name: biz.name,
@@ -3844,21 +4080,27 @@ export async function getCheckoutView(sessionCtx: CheckoutContext): Promise<Chec
       // Effective: tax-locked keys already `mandatory` (0334). A customer the session did
       // not create keeps their own address book: no shipping section (see the customer route).
       field_config: {
-        ...buyerFieldConfig(
-          resolveCheckoutFieldConfig(biz),
-          addressFieldLocksFor(
-            (await liveTaxRegimesTx(tx, [biz.id])).get(biz.id) ?? [],
-            addressRules,
-          ),
-        ),
+        ...buyerFieldConfig(storedFieldConfig, fieldLocks),
         ...(ctx.customerPinned ? { "shipping.address": "hide" as const } : {}),
       },
+      // Required keys the page hides: the save fills them from the postal code, and the page
+      // shows one only when the postal code lookup has no answer (`postalFilledKeys`).
+      postal_filled_fields: postalFilledKeys(storedFieldConfig, fieldLocks),
       // Filled from the city and state when the business opts in: then the street is not asked.
       street_required_outside: addressRules.streetFill
         ? null
         : (addressRules.streetRequiredOutside ?? null),
+      gateway_details_missing: [] as AddressMatrixField[],
       collect_po_number: storefrontConfig.collectPoNumber,
       layout: storefrontConfig.checkoutLayout,
+      // The payment form shows before the details are saved (`payment_form_early`): one-page
+      // purchases only. Null = the payment section waits for the details, as before.
+      early_payment:
+        storefrontConfig.paymentFormEarly &&
+        storefrontConfig.checkoutLayout === "one_page" &&
+        ctx.mode === "purchase"
+          ? await earlyPaymentForm(tx, biz.id, rows[0]?.price.currency)
+          : null,
       wallets_first: storefrontConfig.walletsFirst,
       consentBase: {
         period:
@@ -3935,6 +4177,15 @@ export async function getCheckoutView(sessionCtx: CheckoutContext): Promise<Chec
   const view = pinnedCustomer
     ? {
         ...withPayment,
+        ...(ctx.mode === "change"
+          ? {
+              gateway_details_missing: await customerGatewayDetailsMissing(
+                ctx.organizationId,
+                ctx.businessId,
+                pinnedCustomer,
+              ),
+            }
+          : {}),
         customer: {
           ...(ctx.customerPinned ? {} : { email: pinnedCustomer.email }),
           address: billingAddress(pinnedCustomer),
@@ -3956,6 +4207,7 @@ export async function getCheckoutView(sessionCtx: CheckoutContext): Promise<Chec
             address: ctx.prefill.address ?? null,
             tax_registration_number: ctx.prefill.tax_registration_number ?? null,
           },
+          customer_prefill: true,
         }
       : withPayment;
   if (ctx.mode === "purchase") {
@@ -4608,7 +4860,7 @@ export class CheckoutActionRequiredError extends Error {
   constructor(
     readonly intent: PaymentIntent,
     readonly attempt: PaymentAttempt | null,
-    message = "This payment needs your authentication before we can create the subscription",
+    message: string = ACTION_REQUIRED_TEXT.subscription,
   ) {
     super(message);
     this.name = "CheckoutActionRequiredError";
@@ -5511,7 +5763,7 @@ async function markTypedRedemptions(tx: Tx, invoiceId: string, typed: string[]):
     );
 }
 
-const PURCHASE_ACTION_MESSAGE = "This payment needs your authentication before we can complete it";
+const PURCHASE_ACTION_MESSAGE = ACTION_REQUIRED_TEXT.payment;
 
 /**
  * Complete a one-time purchase.
@@ -5576,6 +5828,8 @@ async function completePurchase(
     returnUrl?: string;
     cancelUrl?: string;
     poNumber?: string;
+    /** The open charge a repeat first post started: reused when the amount still matches. */
+    resumeIntent?: PaymentIntent;
   },
 ): Promise<CheckoutResult> {
   const built = await purchaseLines(ctx);
@@ -5766,6 +6020,9 @@ async function completePurchase(
           .limit(1),
       ).then((r) => r[0]?.publicId)
     : undefined;
+  const open = sameCharge(input.resumeIntent, dueMinor, built.currency);
+  if (open) throw new CheckoutActionRequiredError(open, null, PURCHASE_ACTION_MESSAGE);
+
   // The card limit is the buyer's answer; any other refusal is ours and stays a 500.
   const minted = await createPaymentIntent({
     organizationId: ctx.organizationId,
@@ -5846,11 +6103,20 @@ async function completeCheckoutInner(
   const customer = await getCustomerById(ctx.organizationId, ctx.resultingCustomerId);
   if (!customer) throw new CheckoutError("The customer of this checkout session no longer exists");
 
+  // Refused here, before any charge: the gateway would refuse it (Stripe India, a buyer abroad
+  // with no street) and the buyer would retry the same card. The details save clears it.
+  const gatewayMissing = await customerGatewayDetailsMissing(
+    ctx.organizationId,
+    ctx.businessId,
+    customer,
+  );
+  if (gatewayMissing.length > 0) throw new CheckoutDetailsRequiredError(gatewayMissing);
+
   // A required ship-to holds at completion too: an API client can post the email alone.
   // A customer the session did not create is exempt (no shipping section for them).
   if (!ctx.customerPinned) {
     const biz = await getBusinessById(ctx.organizationId, ctx.businessId);
-    if (resolveCheckoutFieldConfig(biz)["shipping.address"] === "mandatory") {
+    if (sessionFieldConfig(biz, ctx.fieldConfig)["shipping.address"] === "mandatory") {
       const book = await listShippingAddresses(ctx.organizationId, customer.id);
       if (!book.some((a) => a.isDefault)) {
         throw new CheckoutError(
@@ -5900,8 +6166,17 @@ async function completeCheckoutInner(
   let consumedIntentId: string | undefined;
   /** Set when that consume reached the gateway and the capture was refused. */
   let consumedPaymentError: { code: string; message: string } | undefined;
+  /** A repeat first post: the charge it started and still waits on (see `resumableChargeIntent`). */
+  let resumeIntent: PaymentIntent | undefined;
 
   try {
+    if (!input.paymentIntentId) {
+      const resumed = await resumableChargeIntent(ctx, customer.id, input);
+      if (resumed?.verdict === "settle")
+        input = { ...input, paymentIntentId: resumed.intent.publicId };
+      else if (resumed) resumeIntent = resumed.intent;
+    }
+
     // A plan change the business's rules refuse is refused before ANY write: no card is
     // vaulted or made primary for a change that will not happen.
     if (ctx.mode === "change" && !ctx.reactivate) await assertPlanChangeAllowed(ctx);
@@ -5966,6 +6241,7 @@ async function completeCheckoutInner(
       return await completePurchase(ctx, customer, {
         pmId,
         ...(input.paymentIntentId ? { paymentIntentId: input.paymentIntentId } : {}),
+        ...(resumeIntent ? { resumeIntent } : {}),
         ...(input.clientResult ? { clientResult: input.clientResult } : {}),
         ...(input.returnUrl ? { returnUrl: input.returnUrl } : {}),
         ...(input.cancelUrl ? { cancelUrl: input.cancelUrl } : {}),
@@ -6208,6 +6484,12 @@ async function completeCheckoutInner(
           // The mandate registration already collected the first invoice: book it, charge
           // nothing. Its delayed setup refund then finds it booked and stands down.
         } else if (plannedDue > 0n) {
+          const open = sameCharge(resumeIntent, plannedDue, subscription.currency);
+          if (open) {
+            await discardProvisional();
+            deferred.length = 0;
+            throw new CheckoutActionRequiredError(open, null);
+          }
           const outcome = await chargeBeforeSubscriptionInvoice({
             organizationId: ctx.organizationId,
             businessId: ctx.businessId,
@@ -6403,5 +6685,37 @@ async function completeCheckoutInner(
     );
     ctx.status = "open";
     throw e;
+  }
+}
+
+/**
+ * The gateway a purchase will be charged through, for a payment form shown before the details
+ * are saved: the same route `completePurchase` takes (no instrument, `purpose: payment`). A
+ * Stripe account adds its browser key, so the Payment Element mounts in deferred mode with the
+ * options the intent will have (`createIntent`: manual capture, the methods Stripe offers).
+ */
+async function earlyPaymentForm(
+  tx: Tx,
+  businessId: string,
+  currency: string | undefined,
+): Promise<{
+  gateway: string;
+  publishable_key?: string;
+  capture_method?: "manual";
+} | null> {
+  if (!currency) return null;
+  try {
+    const account = await selectGatewayAccount(tx, { businessId, currency, purpose: "payment" });
+    const key =
+      account.gatewayKey === "stripe"
+        ? resolveAdapter(account).browserPublishableKey?.()
+        : undefined;
+    return {
+      gateway: account.gatewayKey,
+      ...(key ? { publishable_key: key, capture_method: "manual" as const } : {}),
+    };
+  } catch {
+    // No account for this currency: the page keeps today's flow, which says so at Pay.
+    return null;
   }
 }

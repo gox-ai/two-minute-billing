@@ -11,7 +11,9 @@ import {
   gatewayAllowsPurpose,
   gatewayDefinition,
   methodLabel,
+  methodReachesPayer,
 } from "@/providers/gateway-catalog";
+import { notForPayerCountryText } from "@/providers/payer-wording";
 import { liveProofPending, methodOffered, type PendingMethods } from "@/providers/conformance";
 import { insertAchAuthorization, type AchAuthorizationEvidence } from "./ach-authorization";
 import {
@@ -1366,6 +1368,12 @@ export class PaymentMethodConfigError extends Error {}
 export class AchAuthorizationRequiredError extends PaymentMethodConfigError {}
 
 /**
+ * The gateway sets up recurring payments only with the customer's phone number. The message
+ * is the operator's; a buyer surface asks the payer for the number instead (`phone_required`).
+ */
+export class PhoneRequiredError extends PaymentMethodConfigError {}
+
+/**
  * The gateway refused to vault the token the buyer came back with (unapproved,
  * expired, or already exchanged). Mapped to 400 — the caller can retry the setup;
  * the provider's own text is kept on `.detail` for operators/logs.
@@ -1599,6 +1607,9 @@ async function assertSettlementReachable(
  */
 const CARD_PRESENTATION_METHODS = new Set(["wallet", "apple_pay", "google_pay", "link"]);
 
+const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
+const countryName = (code: string) => regionNames.of(code) ?? code;
+
 /**
  * Every precondition an add-card must satisfy before we send a buyer to a gateway.
  *
@@ -1636,7 +1647,7 @@ export async function assertVaultPreconditions(input: {
   // auth order 500s: "The contact field is required for recurring links").
   const def = gatewayDefinition(acc.gatewayKey);
   if (def?.recurringNeedsPhone && !(input.customer.phone ?? input.customer.billingPhone)) {
-    throw new PaymentMethodConfigError(
+    throw new PhoneRequiredError(
       `${def.displayName} requires a phone number for recurring payments. Add a phone number to the customer. Then try to add a card again.`,
     );
   }
@@ -1667,11 +1678,26 @@ export async function assertVaultPreconditions(input: {
       `We could not set up ${refused.map((m) => methodLabel(acc.gatewayKey, m)).join(", ")}. ` +
         "It is not available yet. Select a different payment method.",
     );
+  // A rail only payers in some countries can complete (a UPI id, an Indian bank mandate).
+  const reaches = (m: string) => methodReachesPayer(acc.gatewayKey, m, input.customer.country);
+  const away = (input.methodTypes ?? []).filter((m) => !reaches(m));
+  if (away.length > 0) {
+    const countries = [...new Set(away.flatMap((m) => def?.countryBoundMethods?.[m] ?? []))].map(
+      countryName,
+    );
+    throw new PaymentMethodConfigError(
+      notForPayerCountryText(
+        away.map((m) => methodLabel(acc.gatewayKey, m)).join(", "),
+        countries.join(", "),
+      ),
+    );
+  }
   const advertised = def?.advertisedMethods ?? [];
   const configured = acc.methodTypes && acc.methodTypes.length > 0 ? acc.methodTypes : undefined;
+  const usable = (m: string) => offered(m) && reaches(m);
   // With no list the adapter offers all it can, so name the rest when one is withheld.
-  const fallback = configured ?? (advertised.some((m) => !offered(m)) ? advertised : undefined);
-  const effective = input.methodTypes ?? fallback?.filter(offered);
+  const fallback = configured ?? (advertised.some((m) => !usable(m)) ? advertised : undefined);
+  const effective = input.methodTypes ?? fallback?.filter(usable);
   if (!input.methodTypes && effective?.length === 0)
     throw new PaymentMethodConfigError(
       `We could not set up a payment method on ${acc.label}. ` +

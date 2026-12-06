@@ -23,6 +23,7 @@ import {
   users,
 } from "@db/schema";
 import { closeDb, systemDb, withTenant } from "@/platform/db";
+import { runWithClockScope } from "@/platform/clock";
 import { publicId } from "@/platform/ids";
 import { encryptSecret } from "@/platform/secrets";
 import { emitEvent } from "@/modules/events/emit";
@@ -193,7 +194,12 @@ async function emit(
   );
 }
 
-const fanout = () => fanOutPending(new Date(Date.now() + 1000));
+// Scoped to one business where given: rows other suites left in a shared database
+// otherwise fill the scan before this suite's rows are reached.
+const fanout = (onlyBusinessId?: string) => {
+  const run = () => fanOutPending(new Date(Date.now() + 1000));
+  return onlyBusinessId ? runWithClockScope({ onlyBusinessId }, run) : run();
+};
 const bell = (orgId: string, userId: string) =>
   withTenant(orgId, (tx) =>
     tx.select().from(notifications).where(eq(notifications.userId, userId)),
@@ -234,7 +240,7 @@ const ownerDevice = await addDevice(owner.userId);
   });
   await emit(A.orgId, A.biz.id, "payment_failed", { type: "payment", id: fraud.publicId });
   await emit(A.orgId, A.biz.id, "subscription_canceled", cus, { source: "portal" });
-  const r = await fanout();
+  const r = await fanout(A.biz.id);
   ok("the fan-out settles every queued event", r.failed === 0 && r.retried === 0, r);
 
   const rows = await bell(A.orgId, owner.userId);

@@ -35,17 +35,43 @@ export interface StripeConfirmClient<E> {
   confirmSetup(opts: {
     elements: E;
     redirect: "if_required";
-    confirmParams?: { return_url: string };
+    confirmParams?: ConfirmParams;
+  }): Promise<{ setupIntent?: SetupIntentLike | null; error?: StripeError }>;
+  confirmSetup(opts: {
+    elements: E;
+    clientSecret: string;
+    redirect: "if_required";
+    confirmParams?: ConfirmParams;
   }): Promise<{ setupIntent?: SetupIntentLike | null; error?: StripeError }>;
   retrieveSetupIntent(clientSecret: string): Promise<{ setupIntent?: SetupIntentLike | null }>;
   confirmPayment(opts: {
     elements: E;
     redirect: "if_required";
-    confirmParams?: { return_url: string };
+    confirmParams?: ConfirmParams;
+  }): Promise<{ paymentIntent?: PaymentIntentLike | null; error?: StripeError }>;
+  confirmPayment(opts: {
+    elements: E;
+    clientSecret: string;
+    redirect: "if_required";
+    confirmParams?: ConfirmParams;
   }): Promise<{ paymentIntent?: PaymentIntentLike | null; error?: StripeError }>;
   retrievePaymentIntent(
     clientSecret: string,
   ): Promise<{ paymentIntent?: PaymentIntentLike | null }>;
+}
+
+/**
+ * The billing details the page already took, sent with the confirm when the Payment Element
+ * does not ask for them (`fields.billingDetails: never`).
+ */
+export interface BillingDetailsLike {
+  name?: string;
+  email?: string;
+  address: { country: string; postal_code: string; city?: string; state?: string; line1?: string };
+}
+interface ConfirmParams {
+  return_url?: string;
+  payment_method_data?: { billing_details: BillingDetailsLike };
 }
 
 /** `pending`: a bank debit Stripe accepted and has not settled (`processing`). */
@@ -61,16 +87,29 @@ export async function confirmStripeIntent<E>(
   returnUrl?: string,
   /** The setup failure's first sentence; a setup that also pays says the payment failed. */
   setupLead = "We could not save your payment method.",
+  /**
+   * Elements mounted in deferred mode (no intent yet): the intent made at Pay is named here.
+   * The caller has already run `elements.submit()`.
+   */
+  deferred = false,
+  billing?: BillingDetailsLike,
 ): Promise<ConfirmOutcome> {
   // With a return URL, a method that must redirect (a bank page) can leave and come back.
   // Without one, Stripe refuses those methods at confirm.
-  const confirmParams = returnUrl ? { confirmParams: { return_url: returnUrl } } : {};
+  const params: ConfirmParams = {
+    ...(returnUrl ? { return_url: returnUrl } : {}),
+    ...(billing ? { payment_method_data: { billing_details: billing } } : {}),
+  };
+  const confirmParams = Object.keys(params).length > 0 ? { confirmParams: params } : {};
   if (purpose === "setup") {
-    const first = await stripe.confirmSetup({
-      elements,
-      redirect: "if_required",
-      ...confirmParams,
-    });
+    const first = deferred
+      ? await stripe.confirmSetup({
+          elements,
+          clientSecret,
+          redirect: "if_required",
+          ...confirmParams,
+        })
+      : await stripe.confirmSetup({ elements, redirect: "if_required", ...confirmParams });
     let intent = first.setupIntent;
     let err = first.error;
     if (first.error?.code === "setup_intent_unexpected_state") {
@@ -91,11 +130,14 @@ export async function confirmStripeIntent<E>(
           : intent.payment_method.id,
     };
   }
-  const first = await stripe.confirmPayment({
-    elements,
-    redirect: "if_required",
-    ...confirmParams,
-  });
+  const first = deferred
+    ? await stripe.confirmPayment({
+        elements,
+        clientSecret,
+        redirect: "if_required",
+        ...confirmParams,
+      })
+    : await stripe.confirmPayment({ elements, redirect: "if_required", ...confirmParams });
   let intent = first.paymentIntent;
   let err = first.error;
   if (first.error?.code === "payment_intent_unexpected_state") {

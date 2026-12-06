@@ -330,6 +330,27 @@
       "when": 1796201000000,
       "tag": "0552_bulk_exports",
       "breakpoints": true
+    },
+    {
+      "idx": 553,
+      "version": "7",
+      "when": 1796202000000,
+      "tag": "0553_embed_panel_size",
+      "breakpoints": true
+    },
+    {
+      "idx": 554,
+      "version": "7",
+      "when": 1796205600000,
+      "tag": "0554_checkout_details_started",
+      "breakpoints": true
+    },
+    {
+      "idx": 555,
+      "version": "7",
+      "when": 1796209200000,
+      "tag": "0555_checkout_session_field_config",
+      "breakpoints": true
     }
   ],
   "floor": {

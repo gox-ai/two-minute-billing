@@ -1130,6 +1130,8 @@ const BINARY_SAMPLE: Record<string, string> = {
   "application/pdf": "Content-Type: application/pdf\n\n%PDF-1.7 (binary document)",
   "text/csv": "Content-Type: text/csv\n\n(CSV rows, one per record, with a header row)",
   "text/html": "Content-Type: text/html\n\n<!doctype html>\n<html>(the rendered document)</html>",
+  "application/zip":
+    "Content-Type: application/zip\n\n(zip archive: one CSV per record type and README.txt)",
 };
 
 type ResponseBlock = { status: string; lang: string; code: string };

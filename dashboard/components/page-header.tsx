@@ -16,6 +16,7 @@ export function PageHeader({
   breadcrumbs,
   actions,
   count,
+  entrance = true,
   className,
 }: {
   title: React.ReactNode;
@@ -24,12 +25,14 @@ export function PageHeader({
   description?: React.ReactNode;
   breadcrumbs?: Crumb[];
   actions?: React.ReactNode;
+  /** Off where the header replaces its own streamed copy (`ListStream`): it must not blink. */
+  entrance?: boolean;
   className?: string;
 }) {
   return (
     // More room under the opener, and the crumb trail drops to 12px: it is
     // chrome, so it should not compete with the title at the same size.
-    <div className={cn("anim-fade mb-8 space-y-2.5", className)}>
+    <div className={cn(entrance && "anim-fade", "mb-8 space-y-2.5", className)}>
       {breadcrumbs && breadcrumbs.length > 0 ? (
         <nav
           aria-label="Breadcrumb"

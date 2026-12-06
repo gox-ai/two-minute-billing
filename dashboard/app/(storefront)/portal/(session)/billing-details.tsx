@@ -9,6 +9,7 @@ import { Field } from "@/components/form/field";
 import { ActionForm } from "@/components/form/action-form";
 import {
   AddressFields,
+  postalFilledAddressKeys,
   type AddressFieldKey,
   type AddressFieldState,
 } from "@/components/customers/address-fields";
@@ -110,8 +111,10 @@ export function BillingDetails({ me, countries }: { me: PortalMe; countries: Cou
             countries={countries}
             value={prefilled(me)}
             requireContactName
-            contactHeading="Your name (printed on your invoices)"
+            headings={false}
+            collapseLine2
             fieldStates={fieldStates}
+            postalFilled={postalFilledAddressKeys(me.postal_filled_fields)}
           />
           {/*
             The buyer's OWN registration number (F-23) — same field, same copy, same

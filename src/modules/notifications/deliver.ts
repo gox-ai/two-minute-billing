@@ -12,7 +12,7 @@ import { scanBusinessFilterNullable } from "@/platform/clock";
 import { runBounded } from "@/platform/concurrency";
 import { createLogger } from "@/platform/logger";
 import { decryptSecret } from "@/platform/secrets";
-import { escapeHtml } from "@/modules/emails/sanitize";
+import { greet, renderOperatorEmail } from "@/modules/emails/templates";
 import { pushConfigured, sendChat, sendMail, sendPush, type SendOutcome } from "./channels";
 import { backoffMs, MAX_ATTEMPTS } from "./fanout";
 import type { DeliveryPayload } from "./groups";
@@ -289,21 +289,14 @@ async function tellNotWorking(dest: Dest, now: Date): Promise<void> {
   const intro = `We could not send to the Google Chat space ${dest.name}. Change its webhook URL in Team notifications.`;
   const base = baseUrl();
   const link = base ? `${base}/settings/notifications` : null;
-  const html = [
-    '<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:640px;margin:0 auto;color:#222">',
-    `<h2 style="font-size:18px;margin:0 0 16px">${escapeHtml(subject)}</h2>`,
-    `<p style="font-size:14px;line-height:1.6;margin:0 0 12px">${escapeHtml(intro)}</p>`,
-    dest.lastError
-      ? `<p style="font-size:13px;color:#666;margin:0 0 12px">Last error: ${escapeHtml(dest.lastError)}</p>`
-      : "",
-    link
-      ? `<p style="margin:24px 0"><a href="${escapeHtml(link)}" style="background:#111;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;display:inline-block">View team notifications</a></p>`
-      : "",
-    "</div>",
-  ].join("");
-  const text = [intro, link ? `View team notifications: ${link}` : null]
-    .filter(Boolean)
-    .join("\n\n");
+  const { html, text } = renderOperatorEmail({
+    preheader: intro,
+    title: subject,
+    greeting: greet(null),
+    paragraphs: dest.lastError ? [intro, `Last error: ${dest.lastError}`] : [intro],
+    action: link ? { label: "View team notifications", url: link } : null,
+    reason: "You get this email because you are an owner or admin of this organization.",
+  });
   for (const email of to) {
     const r = await sendMail({
       to: email,

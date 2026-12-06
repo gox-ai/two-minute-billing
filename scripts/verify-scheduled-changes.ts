@@ -102,9 +102,11 @@ const addonA = await createPrice({
   amountMinor: 500,
   interval: "month",
 });
+// Its own product: a subscription takes one line per add-on product.
+const addonProductB = await createProduct({ ...ctx, name: "Storage", kind: "addon" });
 const addonB = await createPrice({
   ...ctx,
-  productId: addonProduct.id,
+  productId: addonProductB.id,
   type: "recurring",
   model: "flat",
   currency: "USD",

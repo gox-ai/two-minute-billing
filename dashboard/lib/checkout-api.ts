@@ -258,8 +258,15 @@ export interface CheckoutView {
    * Hidden fields are not rendered; required ones are required on the page too.
    */
   field_config?: Partial<Record<string, "show" | "hide" | "mandatory">>;
+  /**
+   * Required keys (`billing.city`, `billing.state_code`) the page hides: the save fills them from
+   * the postal code. `AddressFields` shows one only when the lookup has no answer.
+   */
+  postal_filled_fields?: string[];
   /** A buyer outside this country must give address line 1 (the payment gateway's rule). */
   street_required_outside?: string | null;
+  /** Change mode: the details the payment gateway still needs from this customer. */
+  gateway_details_missing?: string[];
   /** Render a PO number field (Hosted pages → collect PO number). */
   collect_po_number?: boolean;
   /** Per-period cost incl. tax — see `CheckoutNextPayment`. */
@@ -327,8 +334,21 @@ export interface CheckoutView {
    * `CheckoutView.customer` note for the full reasoning and the security scoping.
    */
   customer?: CheckoutCustomerDetails;
+  /** True when `customer` is the mint-time prefill: shown in the form, not saved yet. */
+  customer_prefill?: boolean;
   /** Hosted checkout layout. Absent on an older engine = steps. */
   layout?: "steps" | "one_page";
+  /**
+   * `payment_form_early` (one-page purchases): the gateway the payment will go through, known
+   * before the details are saved. With `publishable_key` (Stripe) the Payment Element mounts in
+   * deferred mode; without it the page shows the gateway's Pay button, disabled until the details
+   * are saved. Null or absent: the payment section waits for the details.
+   */
+  early_payment?: {
+    gateway: string;
+    publishable_key?: string;
+    capture_method?: "manual";
+  } | null;
   wallets_first?: boolean;
   /** What the buyer must agree to before paying (storefront settings). */
   consent?: {
@@ -759,6 +779,9 @@ export type CheckoutConsentPost = {
   recurring_text?: string;
 };
 
+/** The engine's code for a gateway that needs the payer's phone number before it vaults. */
+export const PHONE_REQUIRED = "phone_required";
+
 /** `methodType` is the RAIL — card / UPI Autopay / netbanking e-mandate. Omitted, the
  *  API defaults to `card`, which is why the checkout could only ever add a card. */
 export const checkoutBeginSetup = (
@@ -822,7 +845,17 @@ export interface CheckoutCompletion {
 export type CheckoutCompleteResult =
   | { ok: true; status: number; data: CheckoutComplete }
   | { ok: false; status: number; error: string; actionRequired: CheckoutActionRequired }
-  | { ok: false; status: number; error: string; actionRequired?: undefined };
+  | {
+      ok: false;
+      status: number;
+      error: string;
+      actionRequired?: undefined;
+      botCheck?: boolean;
+      /** Nothing was charged: the gateway needs the buyer's billing details first. */
+      detailsRequired?: boolean;
+      /** Nothing was charged: the gateway needs the buyer's phone number first. */
+      phoneRequired?: boolean;
+    };
 
 /**
  * Complete the checkout.
@@ -902,6 +935,8 @@ export const checkoutComplete = async (
     status: res.status,
     error,
     ...(code === "bot_check_required" || code === "bot_check_failed" ? { botCheck: true } : {}),
+    ...(code === "billing_details_required" ? { detailsRequired: true } : {}),
+    ...(code === PHONE_REQUIRED ? { phoneRequired: true } : {}),
   };
 };
 
@@ -999,6 +1034,13 @@ export const checkoutSetItem = (token: CheckoutAuth, price: string, quantity: nu
   checkoutFetch<{ object: "checkout_items"; updated: boolean }>(token, "/checkout/v1/items", {
     method: "POST",
     body: { price, quantity },
+  });
+
+/** Record that the buyer first typed in the details form. */
+export const checkoutRecordStarted = (token: CheckoutAuth) =>
+  checkoutFetch<{ object: "checkout_started"; recorded: boolean }>(token, "/checkout/v1/started", {
+    method: "POST",
+    body: {},
   });
 
 /** Record that the page was shown, with its layout and the buyer's device class. */

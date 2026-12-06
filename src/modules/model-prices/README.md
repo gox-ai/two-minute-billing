@@ -78,6 +78,7 @@ model in the last 35 days or a rate card names it. `changes[]` carry `bill_moves
 - `db:reset` keeps `model_prices` and `model_price_models` (reference data); the source row resets.
 
 ## Changelog
+- **2026-12-02** — The price-change notice uses the branded operator layout: one section per model with its old price, new price, start and effect.
 - **2026-11-01** — Created (Tier 3 PR 1b): sync with hold and staff release, your cost, resolvers, price-change events and mail. Back-office alerts `model_prices_stale`, `model_prices_held`. Cover: `verify:model-prices`, `test/unit/model-prices.test.ts`, `verify:ops-alerts`.
 - **2026-11-01** — Log fields `err` → `error` in the notice sender and the source fetch (`verify:logging`).
 - **2026-11-03** — Sync hourly (`10 * * * *`). A held batch settles on its own: it applies once the source has listed the same suspect prices for `SETTLE_MS` (6 h; `suspectFingerprint`), `released_by = settled`; a corrected slip never applies. A failed check no longer moves `checked_at`. A held row records `oldDivisor`. Cover: `verify:model-prices` T7, unit `model-prices.test.ts`, `verify:ops-alerts`.

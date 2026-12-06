@@ -129,6 +129,18 @@ carries the same argument from the browser side.
   attached to a DIFFERENT provider customer.
 
 ## Changelog
+- **2026-12-03** — Billing-details forms drop the name/address headings and put an empty
+  Address line 2 behind "+ Add apartment, suite or unit"; the shipping form gets the same link.
+- **2026-12-03** — A refused card setup in the portal (`refuseVaultToBuyer`): a missing phone is
+  `phone_required` with the payer sentence; an operator sentence (`buyerTextLeaks`) is logged and
+  replaced with the generic refusal; a payer sentence (a rail not for the buyer's country) passes.
+- **2026-12-02** — `portal_me.postal_filled_fields` and the postal fill on `PATCH /portal/v1/me` (same
+  rule as checkout: a lock-required city or state stored `hide` is filled from the postal code
+  before the requirement check). `GET /portal/v1/payment_methods/gateways` adds
+  `payment_form_early`, `currency` and, for Stripe under that setting, `publishable_key`: Add a
+  payment method then shows the missing details with the gateway form (Stripe in deferred setup
+  mode; Save card saves the details, then makes and confirms the SetupIntent).
+- **2026-12-02** — An embedded portal link (`embed_origin` set) carries `?embed_w=&embed_h=` from the business's portal pop-over size (`PortalSessionRef.sizeQuery`); only `embed.js` reads it.
 - **2026-11-27** — A hidden `billing.line1` also hides `billing.line2`/`line3` on the buyer's page
   (`buyerFieldConfig` = locks + this rule); stored values are kept.
 - **2026-11-27** — With `fill_export_street` on, the gateway lock lets `billing.line1` hide and keeps

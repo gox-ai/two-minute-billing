@@ -434,7 +434,7 @@
     "dotenv": "^16.4.7",
     "drizzle-orm": "^0.45.2",
     "fastify": "^5.12.7",
-    "graphile-worker": "^0.18.0",
+    "graphile-worker": "^0.18.1",
     "jose": "^6.2.12",
     "nanoid": "^5.1.16",
     "nodemailer": "^10.2.1",

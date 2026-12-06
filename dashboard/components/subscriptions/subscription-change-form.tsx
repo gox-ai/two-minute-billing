@@ -73,6 +73,7 @@ import { creditLegSentences, creditNarrativeFromEstimate } from "@/lib/credit-le
 import {
   applySubscriptionChangeAction,
   applySubscriptionReactivationAction,
+  saveCancelledSubscriptionAction,
   estimateSubscriptionChangeAction,
   type ChangePayload,
   estimateSubscriptionReactivationAction,
@@ -109,6 +110,7 @@ import {
 import { makeEstimateLineFormatter } from "@/lib/estimate-lines";
 import { SelectField } from "@/components/ui/select-field";
 import { changeEditKey, policyReady, prorateToSend } from "@/lib/change-policy-view";
+import { RestartLinkFromSelection } from "@/components/subscriptions/restart-link-dialog";
 import { useDefaultState } from "@/lib/use-default-state";
 import { INCLUDED_TAX_LABEL, splitTax } from "@/lib/tax-rows";
 import { CheckboxField } from "@/components/ui/checkbox";
@@ -211,8 +213,11 @@ export function SubscriptionChangeForm({
   remainingBillingCycles,
   error,
   tz,
+  canSendRestartLink = false,
 }: {
   biz: string;
+  /** May create a checkout link: offers a restart link beside Reactivate. */
+  canSendRestartLink?: boolean;
   /** The business's `default_invoice_immediately`, which the engine applies when a request omits it. */
   defaultInvoiceImmediately: boolean;
   /** `billing_rules_config.reactivation_charges`: what a reactivation without a choice does. */
@@ -1008,6 +1013,27 @@ export function SubscriptionChangeForm({
   };
   const hasPlanLine = Boolean(planLine);
 
+  // The same choice as a restart link: the customer pays first, on a checkout. A checkout
+  // carries lines (price, quantity) and coupon codes only, so anything else on the screen
+  // is named and the link refused rather than silently dropped.
+  const restartSelection = {
+    items: reactItems.map((i) => ({ price: i.price, quantity: i.quantity })),
+    coupons: couponCode ? [couponCode] : [],
+    replace_coupons: removeApplied,
+  };
+  const restartLines = reactItems.map((i) => {
+    const p = priceById.get(i.price);
+    const name = (p && productById.get(p.product)?.name) || i.price;
+    return `${name} × ${i.quantity}`;
+  });
+  const restartCannotCarry = [
+    ...(reactItems.some((i) => "unit_price_minor" in i) ? ["a custom price"] : []),
+    ...(billingCyclesMode === "limited" && billingCyclesN ? ["a number of billing cycles"] : []),
+    ...(reactTrialEnd ? ["a trial"] : []),
+    ...(manualDiscount ? ["a manual discount"] : []),
+    ...(reactPayload.settings ? ["changes to billing settings"] : []),
+  ];
+
   const [estimate, setEstimate] = React.useState<ChangeEstimate | null>(null);
 
   // ── Change options: business rules this change may override ────────────────
@@ -1696,6 +1722,44 @@ export function SubscriptionChangeForm({
   const applyErrorTitle = reactivating
     ? "We could not reactivate the subscription"
     : "We could not apply the change";
+
+  // Save on a cancelled subscription: the lines (and currency) and billing info, kept
+  // cancelled and unbilled. Choices that act only on a restart are named, never dropped.
+  const [saving, startSave] = React.useTransition();
+  const [saveError, setSaveError] = React.useState<string | null>(null);
+  const saveCannotCarry = [
+    ...(couponCode ? ["a coupon"] : []),
+    ...(manualDiscount ? ["a manual discount"] : []),
+    ...(removeApplied ? ["the removal of the discount"] : []),
+    ...(billingCyclesMode === "limited" && billingCyclesN ? ["a number of billing cycles"] : []),
+    ...(reactTrialEnd ? ["a trial"] : []),
+  ];
+  const onSaveCancelled = () => {
+    setApplyError(null);
+    if (saveCannotCarry.length > 0) {
+      setSaveError(
+        `Save keeps the line items and billing info. It cannot keep ${saveCannotCarry.join(", ")}: ${
+          saveCannotCarry.length > 1 ? "these apply" : "this applies"
+        } only when the subscription starts again. Remove ${
+          saveCannotCarry.length > 1 ? "them" : "it"
+        }, or use Reactivate or Send restart link.`,
+      );
+      return;
+    }
+    startSave(async () => {
+      const r = await saveCancelledSubscriptionAction(biz, sub, {
+        items: reactItems,
+        ...(reactPayload.settings ? { settings: reactPayload.settings } : {}),
+      });
+      if (!r.ok) {
+        setSaveError(r.message ?? "We could not save the subscription.");
+        return;
+      }
+      setSaveError(null);
+      if (r.message) toast.success(r.message);
+      if (r.redirectTo) router.push(r.redirectTo);
+    });
+  };
   // onSubmit, not `action`: React resets a form after an action, and a refused edit must
   // leave every field of this page exactly as the operator left it.
   const onSubmit = (e: React.FormEvent<HTMLFormElement>) => {
@@ -2675,17 +2739,46 @@ export function SubscriptionChangeForm({
         status={
           applyError ? (
             <ErrorState title={applyErrorTitle} description={applyError} />
+          ) : saveError ? (
+            <ErrorState title="We could not save the subscription" description={saveError} />
           ) : error ? (
             <ErrorState description={error} />
           ) : null
         }
         cancelHref={`/businesses/${biz}/subscriptions/${sub}`}
-        footerNote={`${reactivating ? "Reactivate" : "Save"} asks you to confirm before we change anything.`}
+        footerNote={
+          reactivating
+            ? "Save keeps the subscription cancelled and bills nothing. Reactivate asks you to confirm first."
+            : "Save asks you to confirm before we change anything."
+        }
         footerFigure={footerFigure}
         primary={
-          <Button type="button" disabled={submitDisabled} onClick={() => setConfirmOpen(true)}>
-            {reactivating ? "Reactivate" : <ShortLabel full="Save changes" short="Save" />}
-          </Button>
+          <>
+            {reactivating ? (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!hasPlanLine || saving || submitting}
+                onClick={onSaveCancelled}
+              >
+                {saving ? "Saving…" : "Save"}
+              </Button>
+            ) : null}
+            {reactivating && canSendRestartLink ? (
+              <RestartLinkFromSelection
+                biz={biz}
+                sub={sub}
+                selection={restartSelection}
+                currency={currency}
+                subscriptionCurrency={subscriptionCurrency}
+                lines={restartLines}
+                cannotCarry={restartCannotCarry}
+              />
+            ) : null}
+            <Button type="button" disabled={submitDisabled} onClick={() => setConfirmOpen(true)}>
+              {reactivating ? "Reactivate" : <ShortLabel full="Save changes" short="Save" />}
+            </Button>
+          </>
         }
         aside={
           <>

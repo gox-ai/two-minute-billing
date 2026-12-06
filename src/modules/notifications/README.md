@@ -264,6 +264,10 @@ with no threshold now means every amount (team alerts sent nothing for it).
 - Webhook URLs are secrets: stored encrypted, shown as `…` + last 6 characters.
 
 ## Changelog
+- **2026-12-02** — Every email this module sends uses the branded operator layout: team alerts, lists, daily and weekly summaries (one section per business, red Failed figure), the team-alerts notice, the not-working notice, the destination confirm and test emails. `Member.name` and `RenderOptions.recipientName` feed the "Hi <name>," greeting (a destination has none). Subjects, recipients and idempotency keys did not change.
+- **2026-12-01** — Alerts name the plan by its display name (external name, else name), and a
+  `billing_details_required` failure reads "The gateway needs the customer's billing name and
+  street address", not the sentence written for the payer.
 - **2026-11-16 (0533)** — Module created. Replaces team alerts. Catalogue, resolve, text,
   facts and the settings/bell/destinations service.
 - **2026-11-16** — Delivery pipeline: sink, fan-out, grouping, quiet hours, push/email/Google

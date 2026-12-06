@@ -81,6 +81,12 @@ export interface GatewayDefinition {
   /** Methods that settle in exactly one currency on this gateway. */
   currencyBoundMethods?: Readonly<Record<string, string>>;
   /**
+   * Methods only payers in these countries can complete (ISO 3166-1 alpha-2): a UPI id or a
+   * bank mandate needs a bank account there. A payer whose billing country is elsewhere is
+   * not offered them, and a setup that names one is refused.
+   */
+  countryBoundMethods?: Readonly<Record<string, readonly string[]>>;
+  /**
    * The currencies the gateway takes for each intent purpose, where it limits them. The router
    * and the storefront offers skip the gateway for any other currency. Absent = no limit.
    */
@@ -317,6 +323,8 @@ const BRAINTREE_WEBHOOK_EVENTS = [
 
 /** A currency list written as space-separated codes. */
 const codes = (list: string): readonly string[] => list.trim().split(/\s+/);
+/** UPI ids, Indian bank mandates and Indian wallets need an account in India. */
+const INDIA: readonly string[] = ["IN"];
 
 export const GATEWAYS: Record<ProviderKey, GatewayDefinition> = {
   tmtest: {
@@ -553,6 +561,7 @@ export const GATEWAYS: Record<ProviderKey, GatewayDefinition> = {
     // Domestic rails: Razorpay refuses them on any other currency ("The currency should be
     // INR when method is upi"). International payments are cards.
     currencyBoundMethods: { upi: "INR", wallet: "INR", bank_transfer: "INR" },
+    countryBoundMethods: { upi: INDIA, wallet: INDIA, bank_transfer: INDIA },
     internationalSwitch: { domesticCurrency: "INR" },
     webhook: {
       secret: "shared",
@@ -847,6 +856,7 @@ export const GATEWAYS: Record<ProviderKey, GatewayDefinition> = {
       },
     ],
     currencyBoundMethods: { upi: "INR", bank_transfer: "INR" },
+    countryBoundMethods: { upi: INDIA, bank_transfer: INDIA },
     // Pinned to `CASHFREE_ORDER_CURRENCIES` and `CASHFREE_MANDATE_CURRENCIES` by verify:cashfree.
     // USD and EUR mandates are card only (`currencyBoundMethods` keeps UPI and eNACH on INR).
     intentCurrencies: {
@@ -1306,6 +1316,7 @@ export const GATEWAYS: Record<ProviderKey, GatewayDefinition> = {
       },
     ],
     currencyBoundMethods: { card: "INR", upi: "INR", bank_transfer: "INR" },
+    countryBoundMethods: { upi: INDIA, bank_transfer: INDIA },
     // INR only until PayU enables multi-currency on our account.
     currencies: codes(`
       INR
@@ -1513,6 +1524,22 @@ export function achAuthorizationIsOurs(key: string | null | undefined): boolean 
 /** The definition for a stored gateway key, or undefined for a key no build knows. */
 export function gatewayDefinition(key: string | null | undefined): GatewayDefinition | undefined {
   return isGatewayKey(key) ? GATEWAYS[key] : undefined;
+}
+
+/**
+ * Whether a payer billed in `country` can complete `method` on this gateway
+ * (`countryBoundMethods`). An unknown country allows everything: hiding a rail the payer
+ * could use is worse than the gateway refusing one they cannot.
+ */
+export function methodReachesPayer(
+  gatewayKey: string | null | undefined,
+  method: string,
+  country: string | null | undefined,
+): boolean {
+  const c = country?.trim().toUpperCase();
+  if (!c) return true;
+  const only = gatewayDefinition(gatewayKey)?.countryBoundMethods?.[method];
+  return !only || only.includes(c);
 }
 
 /** True when the gateway debits a saved `method` only in the mandate currency we stored for it. */

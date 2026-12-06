@@ -5,6 +5,7 @@
  */
 import { currencyExponent, formatMoney } from "../../platform/currency";
 import { escapeHtml } from "../emails/sanitize";
+import { greet, renderOperatorEmail } from "../emails/templates";
 import { kindDef, type NotificationKind } from "./catalogue";
 
 /** What the fan-out knows about one event. Dates are ISO strings (stored as jsonb). */
@@ -62,6 +63,8 @@ export interface RenderOptions {
   audience?: "member" | "destination";
   /** The setting that sent it is this business's exception. */
   exceptionBusinessName?: string | null;
+  /** The member's name, for the greeting. A destination has none. */
+  recipientName?: string | null;
   now?: Date;
 }
 
@@ -588,6 +591,7 @@ export function renderNotification(
     rows,
     link,
     ...emailFooter(kind, opts),
+    recipientName: opts.recipientName ?? null,
   });
 
   const when = facts.occurredAt ?? now.toISOString();
@@ -696,9 +700,10 @@ export function renderList(
     intro: null,
     rows: [],
     items: shown,
-    more: rest,
+    more: left,
     link,
     ...emailFooter(kind, opts),
+    recipientName: opts.recipientName ?? null,
   });
 
   const widgets: unknown[] = shown.map((r) => ({
@@ -746,78 +751,31 @@ export function renderItems(
 
 // ── email and chat layouts ──
 
-const cell = 'style="padding:4px 12px 4px 0;vertical-align:top"';
-
-/** The deployment-mail layout of team alerts: a key and value table or a list, and a footer. */
+/** Team alerts in the branded operator layout: facts, or a short list, and one button. */
 function emailLayout(m: {
   heading: string;
   preheader: string | null;
   intro: string | null;
   rows: Array<[string, string]>;
   items?: Array<{ text: string; href: string | null }>;
-  more?: string | null;
+  more?: number;
   link: { label: string; href: string } | null;
   footer: string;
   settings: { label: string; href: string } | null;
+  recipientName?: string | null;
 }): { html: string; text: string } {
   const items = m.items ?? [];
-  const html = [
-    '<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:640px;margin:0 auto;color:#222">',
-    m.preheader
-      ? `<p style="font-size:12px;color:#666;margin:0 0 8px">${escapeHtml(m.preheader)}</p>`
-      : "",
-    `<h2 style="font-size:18px;margin:0 0 16px">${escapeHtml(m.heading)}</h2>`,
-    m.intro
-      ? `<p style="font-size:14px;line-height:1.6;margin:0 0 12px">${escapeHtml(m.intro)}</p>`
-      : "",
-    m.rows.length
-      ? [
-          '<table style="font-size:13px;line-height:1.5;border-collapse:collapse;margin:0 0 16px">',
-          ...m.rows.map(
-            ([k, v]) =>
-              `<tr><th ${cell} align="left">${escapeHtml(k)}</th><td ${cell}>${escapeHtml(v)}</td></tr>`,
-          ),
-          "</table>",
-        ].join("")
-      : "",
-    items.length
-      ? [
-          '<ul style="font-size:14px;line-height:1.6;margin:0 0 12px;padding-left:20px">',
-          ...items.map(
-            (i) =>
-              `<li>${
-                i.href
-                  ? `<a href="${escapeHtml(i.href)}" style="color:#222">${escapeHtml(i.text)}</a>`
-                  : escapeHtml(i.text)
-              }</li>`,
-          ),
-          "</ul>",
-        ].join("")
-      : "",
-    m.more
-      ? `<p style="font-size:14px;line-height:1.6;margin:0 0 12px">${escapeHtml(m.more)}</p>`
-      : "",
-    m.link
-      ? `<p style="margin:24px 0"><a href="${escapeHtml(m.link.href)}" style="background:#111;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;display:inline-block">${escapeHtml(m.link.label)}</a></p>`
-      : "",
-    `<p style="font-size:12px;color:#666;margin:24px 0 0">${escapeHtml(m.footer)}${
-      m.settings
-        ? ` <a href="${escapeHtml(m.settings.href)}" style="color:#666">${escapeHtml(m.settings.label)}</a>`
-        : ""
-    }</p>`,
-    "</div>",
-  ].join("");
-  const text = [
-    m.heading,
-    m.intro,
-    m.rows.map(([k, v]) => `${k}: ${v}`).join("\n"),
-    [...items.map((i) => `- ${i.text}`), m.more].filter(Boolean).join("\n"),
-    m.link ? `${m.link.label}: ${m.link.href}` : null,
-    m.settings ? `${m.footer} ${m.settings.label}: ${m.settings.href}` : m.footer,
-  ]
-    .filter(Boolean)
-    .join("\n\n");
-  return { html, text };
+  return renderOperatorEmail({
+    preheader: m.preheader ?? m.intro ?? m.heading,
+    title: m.heading,
+    greeting: greet(m.recipientName),
+    paragraphs: m.intro ? [m.intro] : [],
+    facts: m.rows,
+    sections: items.length ? [{ lists: [{ items, more: m.more ?? 0 }] }] : [],
+    action: m.link ? { label: m.link.label, url: m.link.href } : null,
+    reason: m.footer,
+    reasonLink: m.settings ? { label: m.settings.label, url: m.settings.href } : null,
+  });
 }
 
 /**

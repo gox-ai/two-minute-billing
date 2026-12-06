@@ -19,7 +19,10 @@ import { createTestMeter } from "./lib/meter-fixtures";
 import { createProduct, createPrice, updateProduct } from "@/modules/catalog/service";
 import { createFlatTaxRate } from "@/modules/tax/service";
 import { createCustomer } from "@/modules/customers/service";
-import { authorizePaymentIntent } from "@/modules/payment-intents/service";
+import {
+  authorizePaymentIntent,
+  recordGatewayFailureOnOpenIntent,
+} from "@/modules/payment-intents/service";
 import { listCustomerPurchases } from "@/modules/checkout/service";
 import { createManualInvoice } from "@/modules/invoicing/ops";
 import { createCoupon, createCouponSet } from "@/modules/coupons/service";
@@ -214,6 +217,41 @@ ok("mint: a one-time price in purchase mode answers 201", okMint.statusCode === 
   const aInv = approved.statusCode === 201 ? await invoiceRow(body(approved).invoice_id) : null;
   ok("dialog: the buyer retries and Approve pays", aInv?.status === "paid");
 }
+// ── Declined in the gateway's form, then Pay again: a fresh charge, not the declined one ──
+{
+  await setSave("ask");
+  const t = await purchaseLink();
+  await call("/checkout/v1/customer", t.token, "POST", { email: "redo@example.com", address });
+  const first = body(await call("/checkout/v1/complete", t.token, "POST", {}));
+  const firstPi = String(first.payment_intent?.id);
+  const [row] = await withTenant(orgId, (tx) =>
+    tx.select().from(paymentIntents).where(eq(paymentIntents.publicId, firstPi)),
+  );
+  // The gateway's decline webhook: the reason lands on the attempt, which stays open.
+  const recorded = await recordGatewayFailureOnOpenIntent({
+    intentAtGateway: row!.intentAtGateway,
+    businessId: biz.id,
+    failureCode: "do_not_honor",
+    failureMessage: "The bank declined the card.",
+  });
+  const again = await call("/checkout/v1/complete", t.token, "POST", {});
+  const a = body(again);
+  ok(
+    "decline in form: Pay again answers 402 with a new intent and its own challenge",
+    recorded &&
+      again.statusCode === 402 &&
+      !!a.payment_intent?.id &&
+      a.payment_intent.id !== firstPi &&
+      !!a.next_action?.mode,
+  );
+  const paid = await call("/checkout/v1/complete", t.token, "POST", {
+    payment_intent: a.payment_intent?.id,
+    client_result: { nonce: "tmtest_ok" },
+  });
+  const inv = paid.statusCode === 201 ? await invoiceRow(body(paid).invoice_id) : null;
+  ok("decline in form: …and the buyer pays on it", inv?.status === "paid");
+}
+
 // The rest tests past the dialog: Pay authorizes at once.
 await tmtestPayAtOnce(orgId, biz.id);
 

@@ -1940,8 +1940,9 @@ export async function estimateChange(input: {
           productId: p.productId,
           kind: kindById.get(p.productId),
           pricePublicId: p.publicId,
+          metered: isMeteredPrice(p),
         })),
-        rows.map((r) => ({ productId: r.price.productId })),
+        rows.map((r) => ({ productId: r.price.productId, metered: isMeteredPrice(r.price) })),
       );
       if (repeat) throw new ProrationError(repeatedProductMessage(repeat));
     }
@@ -4395,6 +4396,7 @@ export async function estimateNewSubscription(input: {
         productId: i.price.productId,
         kind: kindOf.get(i.price.productId),
         pricePublicId: i.price.publicId,
+        metered: isMeteredPrice(i.price),
       })),
     );
     if (repeat) throw new ProrationError(repeatedProductMessage(repeat));

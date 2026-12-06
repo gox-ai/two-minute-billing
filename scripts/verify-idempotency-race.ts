@@ -661,9 +661,17 @@ console.log("");
   // A SECOND addon price so C1b's deferred add is independent of C1's invoiced one —
   // re-adding the same price to one subscription is a different scenario (duplicate
   // item) and would confound both cases.
+  // Its own product: a subscription takes one line per add-on product.
+  const deferredProduct = (
+    await post(`/v1/businesses/${biz.id}/products`, allKey, "fx-8p", {
+      name: "Storage Addon",
+      kind: "addon",
+      addon_applies_to_all: true,
+    })
+  ).body as { id: string };
   const addonPriceDeferred = (
     await post(`/v1/businesses/${biz.id}/prices`, allKey, "fx-8", {
-      product: addonProduct.id,
+      product: deferredProduct.id,
       model: "flat",
       currency: "USD",
       amount_minor: 1700,
@@ -1640,6 +1648,8 @@ console.log("");
     "POST /v1/businesses/:biz/emails/templates/:type/preview",
     "POST /v1/businesses/:biz/emails/smtp/test-connection",
     "POST /v1/businesses/:biz/transfer_configurations/preview",
+    // Counts rows per export file and shows the first ones; writes nothing.
+    "POST /v1/businesses/:biz/exports/preview",
     // Re-rates a draft rate card over closed periods; a READ ONLY transaction.
     "POST /v1/businesses/:biz/prices/:price/rate_change_preview",
     "POST /v1/analytics/query",

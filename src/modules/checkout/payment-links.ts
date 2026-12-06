@@ -15,6 +15,7 @@ import {
   products,
 } from "@db/schema";
 import { getPriceByPublicId } from "@/modules/catalog/service";
+import { isMeteredPrice } from "@/modules/catalog/pricing";
 import { formatMoney } from "@/platform/currency";
 import { zonedDayString } from "@/platform/timezones";
 import { centsToCredits } from "@/modules/assistant/allowance";
@@ -164,6 +165,7 @@ export async function createPaymentLink(input: {
       productId: r.price.productId,
       kind: r.kind,
       pricePublicId: r.price.publicId,
+      metered: isMeteredPrice(r.price),
     })),
   );
   if (repeat) throw new CheckoutError(repeatedProductMessage(repeat));

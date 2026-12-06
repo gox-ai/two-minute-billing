@@ -88,6 +88,7 @@ import {
   listVaultGatewaysForBusiness,
   PaymentMethodConfigError,
   PaymentMethodVaultError,
+  PhoneRequiredError,
   VaultSetupUnsupportedError,
   INR_AFA_FREE_CEILING_MINOR,
 } from "@/modules/payment-methods/service";
@@ -170,10 +171,12 @@ import {
   mergePortalAddress,
   resolvePortalFieldConfig,
   buyerFieldConfig,
+  postalFilledKeys,
   type GatewayAddressRules,
   type AddressFieldLocks,
 } from "@/modules/checkout/address-field-rules";
 import { gatewayAddressRules } from "@/modules/gateway/address-rules";
+import { fillBodyAddressFromPostal } from "@/modules/customers/postal-fill";
 import type { AddressMatrixField } from "@/modules/checkout/field-config";
 import { liveTaxRegimes } from "@/modules/tax/service";
 import { hasBillingName, holderName } from "@/modules/customers/names";
@@ -209,6 +212,8 @@ import {
   serializeUsageHistory,
 } from "@/modules/metering/usage-history";
 import { createLogger } from "@/platform/logger";
+import { BUYER_GENERIC_REFUSAL, PHONE_REQUIRED_TEXT } from "@/providers/payer-wording";
+import { buyerTextLeaks } from "@/modules/ops/buyer-error-leak";
 import { parseRequest } from "./strict-params";
 import {
   listUpcomingRenewals,
@@ -747,7 +752,9 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
          */
         token: session.accessToken,
         ...(config.PORTAL_BASE_URL
-          ? { url: `${config.PORTAL_BASE_URL.replace(/\/$/, "")}/portal/s/${session.accessToken}` }
+          ? {
+              url: `${config.PORTAL_BASE_URL.replace(/\/$/, "")}/portal/s/${session.accessToken}${session.sizeQuery}`,
+            }
           : {}),
         /** When the LINK stops working — an hour out, or five days for `link_kind: 'email'`. */
         access_expires_at: session.accessExpiresAt.toISOString(),
@@ -1172,6 +1179,8 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
     object: "portal_me" as const,
     /** Effective portal field matrix (0334): stored, with tax-locked keys `mandatory`. */
     field_config: fieldConfig,
+    /** Required keys the page hides and the save fills from the postal code (`postalFilledKeys`). */
+    postal_filled_fields: postalFilledKeys(resolvePortalFieldConfig(business), locks),
     /** A buyer outside this country must give address line 1 (`gatewayAddressRules`). */
     street_required_outside: rules.streetFill ? null : (rules.streetRequiredOutside ?? null),
     address_field_locks: locks,
@@ -1327,11 +1336,15 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
         // A hidden city or region belongs to the old postal code: clear it so the save fills it
         // from the new one (`fillAddressFromPostal`).
         const norm = (v: string | null | undefined) => (v ?? "").replace(/\s+/g, "").toUpperCase();
+        const postalFilled = postalFilledKeys(resolvePortalFieldConfig(business), locks);
         if (norm(address.postal_code) !== norm(stored.postal_code)) {
           for (const k of ["city", "state", "state_code"] as const) {
             if (fieldConfig[`billing.${k}`] === "hide") address[k] = null;
           }
         }
+        // Before the check: a city or state the business fills from the postal code is never
+        // refused while the code has an answer (`postalFilledKeys`).
+        address = await fillBodyAddressFromPostal(address, postalFilled);
         const keptAny = merged.keptAny;
         const missing = addressRequirementIssues(fieldConfig, address, rules);
         if (missing.length > 0) return badRequest(reply, requirementIssuesError(missing));
@@ -1611,15 +1624,27 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
         }
       };
       const railsFor = async (g: (typeof gws)[number]) => {
-        const eff = effectiveMethodTypes(g, currency, purpose);
+        const eff = effectiveMethodTypes(g, currency, purpose, undefined, customer?.country);
         const active = eff ? await activeOn(g.id) : null;
         return eff && active ? eff.filter((m) => active.includes(m)) : eff;
+      };
+      const cfg = resolveStorefrontConfig(biz);
+      /** `payment_form_early`: a Stripe card form mounts before the setup exists. */
+      const browserKey = (gwa: string) => {
+        const acc = accByPublic.get(gwa);
+        if (!cfg.paymentFormEarly || !acc || acc.gatewayKey !== "stripe") return undefined;
+        try {
+          return resolveAdapter(acc).browserPublishableKey?.();
+        } catch {
+          return undefined;
+        }
       };
       const data = await Promise.all(
         gws.map(async (g) => ({
           id: g.id,
           gateway_key: g.gatewayKey,
           label: g.label,
+          ...(browserKey(g.id) ? { publishable_key: browserKey(g.id) } : {}),
           /**
            * The rails this gateway account actually has enabled — the same field the
            * checkout's equivalent route returns (F-16). It was dropped here, so the
@@ -1650,7 +1675,6 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
        * account that takes it — the customer's override, then the business routing for this
        * currency, then the list order (the business default first).
        */
-      const cfg = resolveStorefrontConfig(biz);
       const route = currency ? cfg.paymentRouting[currency] : undefined;
       const railsOf = (g: (typeof data)[number]) =>
         g.gateway_key === "paypal" ? ["paypal"] : (g.method_types ?? ["card"]);
@@ -1674,6 +1698,9 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
         object: "list",
         data,
         method_routes,
+        // Add a payment method shows the gateway's form with the missing details.
+        payment_form_early: cfg.paymentFormEarly,
+        currency: currency ?? null,
         expected_debit_minor: Number(expectedDebitMinor),
         unattended_debit_limit_minor:
           currency && currency.toUpperCase() === "INR" ? Number(INR_AFA_FREE_CEILING_MINOR) : null,
@@ -1716,9 +1743,7 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
           e instanceof VaultSetupUnsupportedError ||
           e instanceof ProviderRefusalError
         ) {
-          return reply
-            .code(400)
-            .send({ error: { type: "invalid_request_error", message: e.message } });
+          return refuseVaultToBuyer(reply, e);
         }
         throw e;
       }
@@ -1835,11 +1860,7 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
             .code(400)
             .send({ error: { type: "invalid_request_error", message: e.message } });
         }
-        if (e instanceof PaymentMethodConfigError) {
-          return reply
-            .code(400)
-            .send({ error: { type: "invalid_request_error", message: e.message } });
-        }
+        if (e instanceof PaymentMethodConfigError) return refuseVaultToBuyer(reply, e);
         throw e;
       }
     },
@@ -3541,6 +3562,26 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
    * a buyer reaches, not at the error's source. The true detail is not discarded — it
    * is logged, structured, right where the substitution happens.
    */
+  /**
+   * A refused card setup, in the payer's words. These errors are shared with operator routes,
+   * so a message written for an operator ("Add a phone number to the customer") is replaced
+   * here; one already in payer wording (a rail not for their country) passes through.
+   */
+  const refuseVaultToBuyer = (reply: FastifyReply, e: Error) => {
+    if (e instanceof PhoneRequiredError)
+      return reply.code(400).send({
+        error: {
+          type: "invalid_request_error",
+          code: "phone_required",
+          message: PHONE_REQUIRED_TEXT,
+          missing: ["phone"],
+        },
+      });
+    if (!buyerTextLeaks(e.message))
+      return reply.code(400).send({ error: { type: "invalid_request_error", message: e.message } });
+    log.error(e, { event: "portal_vault_config_error", errorType: e.constructor.name });
+    return badRequest(reply, BUYER_GENERIC_REFUSAL);
+  };
   const reportGatewayConfigErrorToBuyer = (
     reply: FastifyReply,
     e: GatewayRouterError | ProviderRefusalError | PaymentMethodConfigError,

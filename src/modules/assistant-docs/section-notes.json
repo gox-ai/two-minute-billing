@@ -3967,20 +3967,19 @@
     "hash": "b0715557207f"
   },
   "developers/recipes/checkout-and-portal#handle-the-link-correctly": {
-    "context": "On the checkout and portal recipe: how the one-hour single-use link works and how to avoid it expiring before your customer opens it.",
+    "context": "On the checkout and portal recipe: how long an API portal link works (1 hour, settable 1 to 24), what opening it does, and why it must not be stored or scanned.",
     "asks": [
       "link expired customer sees error",
       "how long does portal link last",
+      "change the API portal link lifetime",
       "mail scanner opened the link",
       "can I email the portal link twice",
       "store the portal URL",
-      "link works only once",
-      "how long can customer stay logged in",
-      "Where can I read how the portal link works?",
-      "expired portal link",
-      "one hour link"
+      "customer reopens a spent link in the same browser",
+      "Email me a new link on the expired page",
+      "expired portal link"
     ],
-    "hash": "1ff00de876fc"
+    "hash": "c1a55f1dc140"
   },
   "developers/recipes/checkout-and-portal#related": {
     "context": "On the checkout and portal recipe: links to the product feature page and the dashboard setup guide.",
@@ -4033,6 +4032,19 @@
       "hosted surfaces"
     ],
     "hash": "8870f166c629"
+  },
+  "developers/recipes/checkout-and-portal#set-the-checkout-fields-for-one-order": {
+    "context": "On the checkout and portal recipe: how to change which fields one checkout session asks for with field_config, over the business's checkout field settings.",
+    "asks": [
+      "require street address for one order",
+      "ask address only for physical products",
+      "different checkout fields per order",
+      "make a field mandatory for one checkout",
+      "hide a field on a single checkout session",
+      "field_config checkout session",
+      "address required for print orders but optional for digital"
+    ],
+    "hash": "1113da8a8523"
   },
   "developers/recipes/checkout-and-portal#subscribe-a-customer-you-already-created": {
     "context": "Shows how to send a customer your app already created to checkout so the subscription attaches to them and no duplicate customer is made.",
@@ -4683,9 +4695,14 @@
       "script integrity hash for embed",
       "where do I get the embed script URL",
       "How do I open the checkout from a button on my page?",
-      "Where is the code to paste into my page?"
+      "Where is the code to paste into my page?",
+      "my integrity check fails after an update",
+      "embed script hash changed and the page blocks it",
+      "how do I know when a checkout is done in my page",
+      "listen for success event from the embedded checkout",
+      "how do I refresh the plan after the customer changes it in the portal"
     ],
-    "hash": "0cfe50b66576"
+    "hash": "1cd89a2c2b61"
   },
   "developers/recipes/embed-checkout-and-portal#events": {
     "context": "The events an embedded checkout or portal sends to your page: loaded, step, success, subscription and payment method changes, invoice paid, close.",
@@ -4700,6 +4717,21 @@
       "Which events does the embedded portal send?"
     ],
     "hash": "2ad03e7020d9"
+  },
+  "developers/recipes/embed-checkout-and-portal#pop-over-size": {
+    "context": "In the embed recipe: set the largest width and height of the checkout and portal pop-over in Settings, by API or per page, and how phones are handled.",
+    "asks": [
+      "change the size of the checkout pop-over",
+      "checkout popup is too small",
+      "make the portal window bigger",
+      "what is the default size of the embedded checkout",
+      "can I set the pop-over size for just one page",
+      "does the checkout fill the screen on a phone",
+      "checkout_max_width",
+      "popup width and height",
+      "does inline checkout use the size setting"
+    ],
+    "hash": "0e706fef6a45"
   },
   "developers/recipes/embed-checkout-and-portal#what-the-buyer-sees": {
     "context": "What a buyer sees in an embedded checkout: payments the provider holds, provider pages that open in a new tab, and sign-in in the embedded portal.",
@@ -12189,33 +12221,31 @@
     "hash": "c7fcb65a7412"
   },
   "guides/customers-and-subscriptions#let-customers-reactivate-an-ended-subscription": {
-    "context": "On the customers and subscriptions page, let people restart a cancelled plan themselves or send them a link to begin a new term.",
+    "context": "On the customers and subscriptions page: let customers restart an ended subscription themselves from the portal, and the settings for price, time limit and unpaid invoices.",
     "asks": [
       "How can someone start their cancelled plan again?",
       "Can a buyer restart service from their account page?",
       "What happens if the payment fails when someone tries to come back?",
       "Can I limit how long someone has to restart after cancellation?",
       "How do I make a returning customer pay overdue bills first?",
-      "How can I email someone a link to start a new term?",
-      "Can a customer undo a cancellation before their current term ends?"
+      "reactivate subscription from the portal",
+      "which price does a reactivated subscription use"
     ],
-    "hash": "3c7bd3ee4fa5"
+    "hash": "32217f5b23de"
   },
   "guides/customers-and-subscriptions#let-customers-reactivate-an-ended-subscription~2": {
-    "context": "Start the same restart from the API: send the restart email or create a checkout session that reactivates an ended subscription.",
+    "context": "On the customers and subscriptions page: send a restart link yourself from the subscription or the Reactivate screen, restart in another currency, and see or revoke open checkout links.",
     "asks": [
-      "API to restart a cancelled subscription",
-      "Send a come-back email through the API",
-      "Create a checkout link that reactivates a plan",
-      "subscription_restart email type",
-      "Reactivate checkout session with the API",
-      "How do developers trigger a resubscribe?",
-      "where is the API call to restart a subscription",
-      "how do I send a come-back email to a lapsed customer",
-      "subscription_restart",
-      "reactivate API"
+      "How can I email someone a link to start a new term?",
+      "send restart link",
+      "restart a subscription in another currency",
+      "copy a restart link instead of emailing it",
+      "where do I see open checkout links for a subscription",
+      "revoke a checkout link",
+      "why is a checkout link marked in another currency",
+      "change the restart link email wording"
     ],
-    "hash": "9370bb8182c8"
+    "hash": "58cc2391b827"
   },
   "guides/customers-and-subscriptions#pause-cancel-and-reactivate": {
     "context": "On the customers and subscriptions page: pausing, cancelling at once or at period end, resuming, and recording reasons.",
@@ -12349,20 +12379,18 @@
     "hash": "f412749f7ceb"
   },
   "guides/emails-and-branding#edit-the-wording": {
-    "context": "On the emails and branding page: editing an email's text with the editor, variables and live preview.",
+    "context": "On the emails and branding page: editing an email's text with the editor, the Variable button on each field, and the live preview.",
     "asks": [
       "change text of invoice email",
       "personalize email with customer name",
       "insert invoice number in email",
+      "insert a variable in the subject line",
       "preview email on mobile",
-      "rewrite the dunning email",
       "where is the email editor",
-      "how do I edit the email text",
-      "can I preview the email on mobile",
       "email variables",
-      "email editor"
+      "Variable button"
     ],
-    "hash": "d674eacd96f6"
+    "hash": "7d9d59619310"
   },
   "guides/emails-and-branding#edit-the-wording~2": {
     "context": "On the emails and branding page: what Reset to default does to an edited email.",
@@ -12658,9 +12686,10 @@
     "hash": "434358f0469f"
   },
   "guides/hosted-checkout-and-portal#choose-what-checkout-asks-for": {
-    "context": "On the hosted checkout and portal guide: set which fields checkout and the portal ask for (required, optional, hidden, read-only), and which fields tax setup or an Indian Stripe account keep required.",
+    "context": "On the checkout and portal guide: set which fields checkout and the portal ask for, the defaults (country, postal code and state code required), and which fields tax or Stripe India keep required.",
     "asks": [
       "ask only for the email at checkout",
+      "which checkout fields are required by default",
       "make the address optional",
       "hide the phone field at checkout",
       "why can I not hide the country",
@@ -12669,7 +12698,7 @@
       "fewer fields at checkout",
       "Can I hide address line 2?"
     ],
-    "hash": "03b0f97809b0"
+    "hash": "17b94827bd79"
   },
   "guides/hosted-checkout-and-portal#customers-outside-india-on-an-indian-stripe-account": {
     "context": "On the hosted checkout and portal guide: Stripe in India needs a name and street from customers outside India; the Fill the street setting sends their city and state as the street so they give only a postal code.",
@@ -12683,28 +12712,52 @@
     ],
     "hash": "be5336253513"
   },
+  "guides/hosted-checkout-and-portal#fill-city-and-state-from-the-postal-code": {
+    "context": "On the checkout and portal guide: fill state and city from the postal code so checkout skips those fields, and why hiding address line 1 hides lines 2 and 3.",
+    "asks": [
+      "stop asking customers for their state",
+      "fill city and state automatically from the zip code",
+      "can I hide the state field when I use GST",
+      "how does the state get set for tax",
+      "why are address line 2 and 3 gone from checkout",
+      "autofill address from postal code",
+      "state from postal code",
+      "hide city at checkout"
+    ],
+    "hash": "c8c803f78625"
+  },
+  "guides/hosted-checkout-and-portal#prefill-a-checkout": {
+    "context": "On the checkout guide: prefill a checkout session with the customer's details so the page saves them and goes straight to the card.",
+    "asks": [
+      "prefill customer email at checkout",
+      "fill in the buyer's address for them",
+      "skip the details step when I know the customer",
+      "why does checkout scroll to the payment form",
+      "partial prefill still asks for details",
+      "checkout opens with details already filled"
+    ],
+    "hash": "69bd6b8e90e1"
+  },
   "guides/hosted-checkout-and-portal#related": {
     "context": "On the hosted checkout and portal page: links to features, API recipes (including embedding checkout and the portal in your app) and emails and branding.",
     "asks": [],
     "hash": "e4d095dba949"
   },
   "guides/hosted-checkout-and-portal#send-a-customer-a-link": {
-    "context": "On the hosted checkout and portal page: generating and sending one-use links, and avoiding expired-link problems.",
+    "context": "On the hosted checkout and portal page: send a customer a checkout or portal link, how long email and API links work, and avoiding expired links.",
     "asks": [
       "customer says the link expired",
-      "portal link already used",
+      "how many days does an emailed link work",
+      "change how long a portal link works",
+      "Days the link works",
+      "how long does a checkout reminder link last",
+      "how long does a restart link work",
+      "API portal link lifetime",
       "email scanner opened the link",
-      "send a customer a portal link",
-      "can I resend the same link",
-      "generate a new checkout link",
-      "where do I generate a checkout link",
-      "how do I make a new link",
       "can I send the same link twice",
-      "link already used",
-      "one-time link",
-      "expired link"
+      "generate a new checkout link"
     ],
-    "hash": "c239b4caa903"
+    "hash": "477fb233cb03"
   },
   "guides/hosted-checkout-and-portal#set-what-customers-can-do": {
     "context": "On the hosted checkout and portal page, decide which account actions customers can handle and which ones your team should manage.",
@@ -12716,6 +12769,19 @@
       "Where do I choose which self-service options are available?"
     ],
     "hash": "54c8fced2c32"
+  },
+  "guides/hosted-checkout-and-portal#show-the-payment-form-at-once": {
+    "context": "On the checkout guide: show the payment form from the start of one-page checkout and when adding a card in the portal, how Stripe card fields and Pay buttons behave, and why subscriptions keep details first.",
+    "asks": [
+      "how do I show the card fields right away at checkout",
+      "customers have to save details before they can enter a card",
+      "can I let customers type the card while filling in their details",
+      "why is the Pay button greyed out at checkout",
+      "does the payment form show for subscriptions",
+      "show card form at once in the portal",
+      "speed up one-page checkout"
+    ],
+    "hash": "79d224a2e356"
   },
   "guides/hosted-checkout-and-portal#show-them-inside-your-app": {
     "context": "On the hosted checkout and portal guide: open checkout as a popup or inline, and the portal as a popup, inside your own website by allowing the website and giving your developer the code.",
@@ -13323,6 +13389,18 @@
     ],
     "hash": "c460ea7838e0"
   },
+  "guides/payment-methods#bank-debits~2": {
+    "context": "On the payment methods page: UPI, wallets and bank transfer through Razorpay, Cashfree and PayU show only to payers billed in India.",
+    "asks": [
+      "why can a US customer not pay with UPI",
+      "UPI not showing at checkout",
+      "which methods are India only",
+      "customer abroad cannot see bank transfer",
+      "billing country decides payment methods",
+      "wrong country hides payment methods"
+    ],
+    "hash": "bc1a38388a82"
+  },
   "guides/payment-methods#cancel-a-pending-debit": {
     "context": "On the payment methods guide: cancel a pending debit before the bank collects the money.",
     "asks": [
@@ -13506,20 +13584,27 @@
     "hash": "bc0d8e93ff69"
   },
   "guides/read-your-numbers#reports-follow-your-billing-models": {
-    "context": "Explains that reports show only for the ways a business bills, which reports each billing model gets, and how Stats, Explore, Checkout and Portal reports adapt.",
+    "context": "Explains that reports show only for the ways a business bills (subscriptions, one-time sales, usage, credits) and which reports each model gets.",
     "asks": [
       "why is a report missing from my menu",
       "why can I not see the Sales report",
       "where is the usage report",
       "why does it say no data in the last 90 days",
       "how does the app know what I sell",
-      "why are cancellations hidden",
-      "what does Not used by this business mean",
-      "does the checkout report cover one-time products",
-      "why is there no plan change block in the portal report",
-      "segments revenue billed 12 months"
+      "why are cancellations hidden"
     ],
-    "hash": "ba3519423ce2"
+    "hash": "8d701572a6d2"
+  },
+  "guides/read-your-numbers#reports-follow-your-billing-models~2": {
+    "context": "On the read-your-numbers page: Stats and Explore group measures by billing model, and fold unused models into Not used by this business.",
+    "asks": [
+      "what does Not used by this business mean",
+      "measures grouped by model in Stats",
+      "Explore measures for one-time sales",
+      "why are usage measures folded away",
+      "find credit measures in Explore"
+    ],
+    "hash": "dd2614d667ac"
   },
   "guides/read-your-numbers#the-business-home": {
     "context": "Explains when the setup steps on a business Home finish, how to close them, and the second row of cards for orders, usage revenue and credit balance.",
@@ -16702,7 +16787,7 @@
     "hash": "a93a1e104d7f"
   },
   "screen:/audit": {
-    "context": "Review organization activity by action, person or system, resource, and time, and inspect the before-and-after record details.",
+    "context": "On the Audit log screen: review organization activity by type, actor and resource, and open an entry to see the full record and its before and after diff.",
     "asks": [
       "Where can I see who changed something in the account?",
       "How do I check whether an action came from an API key?",
@@ -16713,11 +16798,14 @@
       "Take me to the activity history for a particular resource.",
       "I need to know when an action happened and who performed it.",
       "Someone changed a setting and I do not know who",
-      "audit trail",
       "change history",
-      "Can I see only changes made by an operator?"
+      "Can I see only changes made by an operator?",
+      "filter the audit log by resource id",
+      "show only billing clock changes",
+      "find an entry by resource type",
+      "see the diff of a change"
     ],
-    "hash": "a27efc731bd4"
+    "hash": "1c5a3ead4dea"
   },
   "screen:/businesses/{business}": {
     "context": "Review a business’s performance and revenue over selected dates, and switch between its main reporting views.",
@@ -16781,7 +16869,7 @@
     "hash": "ad5ba986a793"
   },
   "screen:/businesses/{business}/catalog/addons": {
-    "context": "Browse and filter add-ons, review their details and modification dates, and open an item to edit or inspect associated subscriptions.",
+    "context": "On the Add-ons catalog list: filter add-ons by active, archived or metered status, review their details and dates, and open one to edit or view its subscriptions.",
     "asks": [
       "Where can I find the list of extras customers can add to a plan?",
       "Show me add-ons that are archived or currently available.",
@@ -16789,9 +16877,15 @@
       "Can I see which subscriptions use a particular extra?",
       "Where can I check an add-on’s unit, tax code, or last update?",
       "I need to change an existing add-on; take me to the catalog list.",
-      "Find an add-on by its customer-facing name or description."
+      "Find an add-on by its customer-facing name or description.",
+      "import add-ons",
+      "clear the add-on filters",
+      "find add-ons that apply to every plan",
+      "where is the after-payment page of an add-on",
+      "add-ons",
+      "extras list"
     ],
-    "hash": "fadb5b67f962"
+    "hash": "37bf3c00060c"
   },
   "screen:/businesses/{business}/catalog/addons/new": {
     "context": "Enter an add-on’s identity, description, image, product grouping, and customer-facing details such as where customers go after payment.",
@@ -16839,7 +16933,7 @@
     "hash": "6bc329cb6209"
   },
   "screen:/businesses/{business}/catalog/charges": {
-    "context": "Browse and filter one-time products, review their catalog details and modification dates, and open products to edit or inspect associated subscriptions.",
+    "context": "On the One-time products catalog list: filter by active, archived or metered, review details and dates, import products, and open one to edit or view its subscriptions.",
     "asks": [
       "Where can I find the list of items customers pay for once?",
       "Show me one-time products that are active or archived.",
@@ -16847,9 +16941,15 @@
       "Can I see which subscriptions are associated with a product?",
       "Where can I check a product’s description, unit, or tax code?",
       "I need to update an existing one-time item; take me to the catalog list.",
-      "Find a product by its name or customer-facing description."
+      "Find a product by its name or customer-facing description.",
+      "import one-time products",
+      "clear the filters on one-time products",
+      "which one-time products apply to all plans",
+      "where is the after-payment page set for a product",
+      "one-time charges",
+      "charges list"
     ],
-    "hash": "248798ba798c"
+    "hash": "b6298684e316"
   },
   "screen:/businesses/{business}/catalog/charges/new": {
     "context": "Enter a one-time product’s identity, description, image, grouping, and customer-facing details such as where customers go after payment.",
@@ -16896,7 +16996,7 @@
     "hash": "980f66e42d3b"
   },
   "screen:/businesses/{business}/catalog/coupon_sets": {
-    "context": "Generate and review groups of coupon codes, including how many have been redeemed or remain available.",
+    "context": "On the Coupon sets screen: list code batches by codes remaining, and generate a new set from a coupon with a name, a count and an optional prefix.",
     "asks": [
       "Where can I make a batch of discount codes?",
       "How do I create several codes from an existing coupon?",
@@ -16907,9 +17007,16 @@
       "Where can I check when a code group was created?",
       "I need hundreds of unique promo codes for a campaign",
       "bulk coupon codes",
-      "promo code batch"
+      "promo code batch",
+      "how many codes should I generate at once",
+      "I cannot generate codes because there is no coupon",
+      "why is the coupon select empty",
+      "name my code batch",
+      "archived codes in a set",
+      "coupon set",
+      "generate codes"
     ],
-    "hash": "3649eb355e04"
+    "hash": "9a6add37099d"
   },
   "screen:/businesses/{business}/catalog/coupon_sets/{set}": {
     "context": "View a coupon code group, add or rename codes, and review its code totals and details.",
@@ -16945,7 +17052,7 @@
     "hash": "c4b888d469d2"
   },
   "screen:/businesses/{business}/catalog/coupons": {
-    "context": "Browse offers by status or discount type, review their terms and usage, and open an offer to edit or copy it.",
+    "context": "On the Coupons screen: list coupons by status or discount type, read code, limits and redemptions, and open, edit or clone one.",
     "asks": [
       "Where can I see all the offers customers can use?",
       "Show me offers that are no longer available",
@@ -16957,9 +17064,17 @@
       "How do I change or make a copy of an offer?",
       "I need to find an old discount that should have stopped",
       "discount list",
-      "promo codes"
+      "promo codes",
+      "clone a coupon",
+      "copy an existing coupon",
+      "find fixed amount coupons",
+      "show percentage coupons only",
+      "which coupon is exhausted",
+      "coupon not started yet",
+      "coupon redemption limit",
+      "why does the list show no coupons"
     ],
-    "hash": "ffa15db7cc70"
+    "hash": "b358dbd9a6e9"
   },
   "screen:/businesses/{business}/catalog/coupons/{cpn}": {
     "context": "Review a coupon’s discount and redemption information, see subscriptions using it, and open its editing or cloning controls.",
@@ -17112,7 +17227,7 @@
     "hash": "3c247a12e843"
   },
   "screen:/businesses/{business}/catalog/meters": {
-    "context": "Browse active or archived usage meters and see each meter’s name, identifier, event name, and creation date.",
+    "context": "On the Meters screen: list usage meters in the catalog by active or archived status, with name, ID, event name and creation date.",
     "asks": [
       "Where can I see the usage meters in my catalog?",
       "Show me the meters that are currently active.",
@@ -17123,9 +17238,12 @@
       "I can’t find any meters—where would the empty list appear?",
       "Usage is not being tracked and I cannot find the meter",
       "usage meters",
-      "metering events"
+      "metering events",
+      "find the meter id",
+      "which event name does this meter use",
+      "meter list is empty"
     ],
-    "hash": "289e4c27a3d3"
+    "hash": "79c99c092f61"
   },
   "screen:/businesses/{business}/catalog/meters/{meter}": {
     "context": "Review a usage meter’s recent activity and linked plans, send a test event, or edit and archive the meter.",
@@ -17322,7 +17440,7 @@
     "hash": "bed651f07817"
   },
   "screen:/businesses/{business}/catalog/plans": {
-    "context": "Filter and review plans, see plan details and activity dates, open related subscriptions, edit plans, or import catalog items.",
+    "context": "On the Plans catalog list: filter by active, archived or metered, review details and dates, import plans, and open a plan to edit it or view its subscriptions.",
     "asks": [
       "Where can I find the list of plans and filter to active or archived ones?",
       "How do I find plans that charge based on usage?",
@@ -17331,9 +17449,14 @@
       "Can I open the subscriptions associated with a plan?",
       "Take me to edit a plan in the catalog.",
       "Where do I bring plans into the catalog from an import?",
-      "How can I find a plan by its customer-facing name or tax code?"
+      "How can I find a plan by its customer-facing name or tax code?",
+      "clear plan filters",
+      "find plans that apply to all plans",
+      "plan list",
+      "import plans",
+      "where is the plan's after-payment page"
     ],
-    "hash": "4d04d95c497d"
+    "hash": "6a3fb8a34c99"
   },
   "screen:/businesses/{business}/catalog/plans/new": {
     "context": "Set up a plan’s customer-facing details, internal identifiers, product information, image, and post-payment destination.",
@@ -17381,7 +17504,7 @@
     "hash": "1ea352ddd8a2"
   },
   "screen:/businesses/{business}/catalog/product_groups": {
-    "context": "Import, browse, and manage product groups, see their plans and other products, and create products within a group.",
+    "context": "On the Product groups screen: import, browse and filter groups, then view or create the plans, add-ons and charges in a group, edit a group or delete it.",
     "asks": [
       "Where can I see all my product groups?",
       "How do I import product groups?",
@@ -17393,9 +17516,15 @@
       "I need to clear the group status filters—where is that option?",
       "My products are all mixed together and I want to organize them",
       "product categories",
-      "group products"
+      "group products",
+      "bulk import product groups",
+      "delete a product group",
+      "view the plans in a group",
+      "product group id",
+      "add-ons in a group",
+      "new plan inside a group"
     ],
-    "hash": "168c99b38505"
+    "hash": "6148c25f62f3"
   },
   "screen:/businesses/{business}/catalog/product_groups/{grp}": {
     "context": "Review a product group's details, subscription and revenue figures, associated products, and activity, or create another product in the group.",
@@ -17754,7 +17883,7 @@
     "hash": "622d06a9d03a"
   },
   "screen:/businesses/{business}/catalog/tax": {
-    "context": "View and manage taxable regions, tax regimes, rates, registration details, and tax collection settings for catalog prices.",
+    "context": "On the Taxes screen: create taxable regions for GST or sales tax, set whether catalog prices include tax, and review each region's rate, registration and reverse charge settings.",
     "asks": [
       "Where can I add a region where we collect tax?",
       "Show me which tax areas are enabled or archived.",
@@ -17767,9 +17896,17 @@
       "tax region setup",
       "Customers are charged the wrong tax for their country",
       "sales tax",
-      "gst setup"
+      "gst setup",
+      "how do I set a home state for GST",
+      "can I charge IGST to exports or SEZ",
+      "how do I make prices tax inclusive",
+      "where is reverse charge",
+      "tax regions are not loading",
+      "region has no rate so no tax is charged",
+      "tax inclusive prices",
+      "registration number on invoices"
     ],
-    "hash": "f80674835b8c"
+    "hash": "c17d02a9c3d8"
   },
   "screen:/businesses/{business}/catalog/tax/{txg}": {
     "context": "Review or update regional tax rates, registration details, and tax settings, or see whether the region is archived.",
@@ -18564,7 +18701,7 @@
     "hash": "52e01967c51a"
   },
   "screen:/businesses/{business}/emails": {
-    "context": "Browse every billing email we queued for customers, read one in full, see why it failed or bounced, and open the email report.",
+    "context": "On the Emails screen: browse queued billing emails by status, read one in full, see delivery attempts and last error, and open the email report or settings.",
     "asks": [
       "Where can I see the emails we sent to customers?",
       "Why did a customer not get their invoice email?",
@@ -18575,12 +18712,20 @@
       "Why was an email skipped?",
       "Where is the email delivery report?",
       "email log",
-      "resend an email"
+      "resend an email",
+      "where are the email settings",
+      "where do I add a cc to billing emails",
+      "what was the last error on an email",
+      "how many times did we try to send it",
+      "which email provider sent this",
+      "bounced emails",
+      "failed emails",
+      "find emails by customer id"
     ],
-    "hash": "dc2ab08908b6"
+    "hash": "58072bc6fc2a"
   },
   "screen:/businesses/{business}/events": {
-    "context": "Browse the log of events in your business and filter by where they came from, such as API, dashboard, portal, checkout or gateway, then open an event or its customer.",
+    "context": "On the Events screen: browse your business event log, filter by source such as API, portal or gateway, and open an event or its customer.",
     "asks": [
       "see what happened in my account",
       "audit log of changes",
@@ -18591,9 +18736,15 @@
       "filter events by source",
       "events from the customer portal",
       "trace an error to a request",
-      "show recent activity in my business"
+      "show recent activity in my business",
+      "events from the AI agent",
+      "what did the billing clock do",
+      "events from a migration or HubSpot",
+      "look up events by trace id",
+      "find events for one customer",
+      "where is the event type column"
     ],
-    "hash": "60b159bcc66a"
+    "hash": "4aa47201c9b9"
   },
   "screen:/businesses/{business}/events/{evt}": {
     "context": "Review an event's webhook attempts and request and response details, and resend the event to an enabled endpoint.",
@@ -19169,7 +19320,7 @@
     "hash": "a16375772f7b"
   },
   "screen:/businesses/{business}/payment_requests": {
-    "context": "Browse payment requests by status and open the list of all requests.",
+    "context": "On the Payment requests screen: list payment requests by status (open or processing, paid, canceled, expired) and open the full list.",
     "asks": [
       "Where can I find requests that are still waiting to be paid?",
       "Show me the requests that are being handled right now.",
@@ -19179,9 +19330,13 @@
       "Can I see every payment request in one place?",
       "Customers have not paid the payment link I sent",
       "pending payments",
-      "payment link status"
+      "payment link status",
+      "which payment requests expired",
+      "find canceled payment requests",
+      "open payment requests",
+      "payment request list"
     ],
-    "hash": "946b812f3121"
+    "hash": "306a97fdbcd7"
   },
   "screen:/businesses/{business}/payment_requests/{preq}": {
     "context": "Act on a payment request: charge it, send it again with a link validity, record a cash, check or bank transfer payment, and see why the last charge failed.",
@@ -19233,7 +19388,7 @@
     "hash": "6f6b16f3e845"
   },
   "screen:/businesses/{business}/receipts": {
-    "context": "Review receipt creation dates and amounts, or open the full receipt list.",
+    "context": "On the Receipts screen: see when each receipt was created and for what amount, or open the full receipt list.",
     "asks": [
       "Where can I see the receipts issued for customer payments?",
       "How much was recorded on each receipt?",
@@ -19242,9 +19397,12 @@
       "How do I open the complete receipt list?",
       "A customer needs proof of payment",
       "payment receipts",
-      "receipt list"
+      "receipt list",
+      "where do I see receipt amounts",
+      "find a customer's receipt",
+      "show all receipts"
     ],
-    "hash": "3b13f2d65511"
+    "hash": "f344ca10ea9c"
   },
   "screen:/businesses/{business}/reports/cancellations": {
     "context": "Review subscription cancellations over a chosen time period, filter by plan or billing schedule, and see lost recurring revenue and cancellation causes.",
@@ -20199,7 +20357,7 @@
     "hash": "196eaecd8dde"
   },
   "screen:/businesses/{business}/settings/checkout": {
-    "context": "Choose the checkout page layout, set when checkout checks for automated activity after payment failures, and list the websites that may embed the checkout and portal.",
+    "context": "On the Checkout settings screen: choose one page or steps, show the payment form at once, set bot checks, pop-over sizes, allowed websites, consent, coupon codes and redirects.",
     "asks": [
       "How do I make checkout a single page instead of several steps?",
       "Where can I change how the payment page is arranged?",
@@ -20208,12 +20366,22 @@
       "How many failed attempts should happen before the bot check appears?",
       "Where do I turn off the automated traffic check?",
       "Where do I add my website so the checkout can open inside it?",
-      "Where do I find the code to embed the checkout?"
+      "Where do I find the code to embed the checkout?",
+      "show the card form from the start",
+      "how big is the checkout pop-over",
+      "change portal pop-over size",
+      "can customers enter coupon codes at checkout",
+      "where is the consent setting",
+      "where do I set the redirect after payment",
+      "can I let customers buy one-time items at checkout",
+      "line items on checkout",
+      "add website to embed checkout",
+      "one-page checkout"
     ],
-    "hash": "cb3c55832e96"
+    "hash": "61e7754e3854"
   },
   "screen:/businesses/{business}/settings/checkout-fields": {
-    "context": "Choose which customer details are required, shown, or read-only at checkout and in the customer portal.",
+    "context": "On the Checkout and portal fields screen: set, for each customer detail, whether checkout and the portal ask for it, hide it, or show it read-only, then save.",
     "asks": [
       "How do I make customers provide a PO number when they pay?",
       "Where can I require a shipping address during checkout?",
@@ -20223,9 +20391,17 @@
       "How do I stop customers from changing their tax registration number in the portal?",
       "Can I make the postal code optional at checkout?",
       "Take me to the settings for the billing address fields.",
-      "Where do I choose whether customers can see their email in the portal?"
+      "Where do I choose whether customers can see their email in the portal?",
+      "fill state and city from the postal code",
+      "make first name and last name optional",
+      "hide address line 2 and 3",
+      "ask for the tax registration number",
+      "require the company name at checkout",
+      "why is a field stuck as required",
+      "checkout fields",
+      "portal fields"
     ],
-    "hash": "719aa012c673"
+    "hash": "b8eb948fb91d"
   },
   "screen:/businesses/{business}/settings/checkout~2": {
     "context": "Set checkout consent requirements, customer-entered discount codes, marketing opt-in, and whether payment details are retained.",
@@ -20895,7 +21071,7 @@
     "hash": "c08c9cd70522"
   },
   "screen:/businesses/{business}/settings/emails/templates/{type}": {
-    "context": "Edit, reset, and preview a notification template in different display formats.",
+    "context": "On the email template editor: edit, reset to default and preview a notification, switching between desktop, mobile and plain text and previewing as a customer.",
     "asks": [
       "How do I change the wording of a billing notification?",
       "Can I restore the original message after editing it?",
@@ -20908,12 +21084,18 @@
       "Email looks broken on a phone",
       "email template editor",
       "reset template",
-      "email preview"
+      "email preview",
+      "insert a variable into an email",
+      "use a fallback if a value is empty",
+      "show text only when a field is set",
+      "what does Unknown email type mean",
+      "preview as a customer",
+      "email editor mode"
     ],
-    "hash": "d64d6bfcefdc"
+    "hash": "6dd3a24d1ab5"
   },
   "screen:/businesses/{business}/settings/emails/templates/{type}~2": {
-    "context": "Customize a notification’s content, links, recipient, conditional sections, and invoice attachment behavior.",
+    "context": "On the email template editor: set subject, heading, links, body and footer, who gets the email, a test send, and how zero-value invoices are handled.",
     "asks": [
       "Where do I change the email subject and main heading?",
       "How can I add a link to the customer’s account page?",
@@ -20927,9 +21109,17 @@
       "Customer email has the wrong subject or button",
       "email subject",
       "email variables",
-      "email body"
+      "email body",
+      "send a test email",
+      "change the footer of the email",
+      "use my business footer or a custom one",
+      "add a link to the billing portal",
+      "do not send emails for free invoices",
+      "skip the PDF when the invoice total is zero",
+      "fallback text for an empty variable",
+      "email button text"
     ],
-    "hash": "4a5faafa62dc"
+    "hash": "1c1eea5b733d"
   },
   "screen:/businesses/{business}/settings/emails~2": {
     "context": "Adjust billing email timing and templates, customer email delivery, links, receipt attachments, and receipt numbering, and open and click tracking.",
@@ -20955,7 +21145,7 @@
     "hash": "818d0bad8f42"
   },
   "screen:/businesses/{business}/settings/gateways": {
-    "context": "The business's payment gateway accounts, and where new payment methods go for each currency: which gateway takes each method and the order customers see them in.",
+    "context": "On the Payment gateways screen: list gateway accounts by live, test or active status with webhook secret state, add a gateway, and set where new payment methods go.",
     "asks": [
       "How do I send Indian cards to Razorpay instead of Stripe?",
       "Can I show UPI first for Indian customers?",
@@ -20966,15 +21156,20 @@
       "How do I find out which gateway is active for live payments?",
       "Which accounts are set up for testing rather than real charges?",
       "Can I find gateway accounts that are disabled or missing a webhook secret?",
-      "Where can I check an account’s supported payment types and currencies?",
       "How do I see when a gateway connection was created or last changed?",
       "Take me to add another payment gateway account.",
       "Live payments are not coming through",
       "payment gateways",
       "gateway accounts",
-      "webhook secret missing"
+      "webhook secret missing",
+      "which account is the business default",
+      "find the gateway label or account id",
+      "where is the webhook secret status",
+      "Where can I see an account's payment method type?",
+      "connect a new gateway",
+      "payment gateway list"
     ],
-    "hash": "56cb3a83219f"
+    "hash": "a61536caac05"
   },
   "screen:/businesses/{business}/settings/gateways/{gwa}": {
     "context": "Review a payment account’s status, supported options, connection details, and available maintenance actions.",
@@ -21364,7 +21559,7 @@
     "hash": "b51da9485c4f"
   },
   "screen:/businesses/{business}/subscriptions/{sub}/change": {
-    "context": "Adjust a subscription’s plan, add-ons, discounts, credits, billing term, trial, and invoice timing.",
+    "context": "Adjust a subscription’s plan, add-ons, discounts, credits, billing term, trial and invoice timing; on a cancelled one, save changes without restarting it or send a restart link.",
     "asks": [
       "How do I move a customer to a different package?",
       "Where can I change an add-on's price or quantity?",
@@ -21376,12 +21571,16 @@
       "What happens to the invoice if the customer's payment fails?",
       "Customer wants to downgrade mid-cycle",
       "change plan",
-      "proration credit"
+      "proration credit",
+      "How do I move a cancelled subscription to USD without charging the customer?",
+      "Can I send the customer a link to pay and restart their subscription?",
+      "Why will Save not keep my coupon on a cancelled subscription?",
+      "restart link"
     ],
-    "hash": "be4aee0e744a"
+    "hash": "5521a7bd75e2"
   },
   "screen:/businesses/{business}/subscriptions/{sub}/change~2": {
-    "context": "Choose when subscription changes take effect, manage reactivation, and set the timing and amount of discounts.",
+    "context": "Choose when subscription changes take effect, manage reactivation or send a restart link the customer pays on, and set the timing and amount of discounts.",
     "asks": [
       "How do I restart a subscription that was stopped?",
       "Can I have payment collection retry when I turn a subscription back on?",
@@ -21394,9 +21593,13 @@
       "Upgrade should start next month instead of today",
       "schedule plan change",
       "apply on date",
-      "reactivate"
+      "reactivate",
+      "How do I let the customer pay before their subscription starts again?",
+      "Where do I create a payment link to restart a cancelled subscription?",
+      "Customer has no card, so reactivating fails",
+      "send restart link"
     ],
-    "hash": "18f2dd788d0e"
+    "hash": "e387d9154270"
   },
   "screen:/businesses/{business}/subscriptions/{sub}/change~3": {
     "context": "Change a subscription’s plan, recurring add-ons, price, discounts, and coupon, and choose how the change and any credit are billed.",
@@ -21426,7 +21629,7 @@
     "hash": "97cdb9b9f162"
   },
   "screen:/businesses/{business}/subscriptions/{sub}/change~5": {
-    "context": "Update a subscription’s metadata, choose suggested values, reactivate it, or save or cancel your changes.",
+    "context": "Update a subscription’s metadata, then save, reactivate or cancel; on a cancelled subscription, Save keeps it cancelled and charges nothing.",
     "asks": [
       "Where can I change the extra details saved on this subscription?",
       "How do I edit the subscription’s metadata?",
@@ -21435,9 +21638,13 @@
       "Where can I set a metadata field to true or false?",
       "Take me to the suggestions for metadata values.",
       "How do I turn this subscription back on?",
-      "Where do I save or discard my subscription edits?"
+      "Where do I save or discard my subscription edits?",
+      "How do I save changes to a cancelled subscription without reactivating it?",
+      "Can I change a cancelled subscription’s plan or currency and keep it cancelled?",
+      "I want to change the plan now but restart it later",
+      "save without reactivating"
     ],
-    "hash": "5c728bb1a6bb"
+    "hash": "3fee5a16241a"
   },
   "screen:/businesses/{business}/subscriptions/{sub}~10": {
     "context": "Manage shipping and collection settings, renewal terms, skipped cycles, minimum commitment, usage billing, refundable credits, and excess payments.",
@@ -21455,7 +21662,7 @@
     "hash": "e8eab709a96c"
   },
   "screen:/businesses/{business}/subscriptions/{sub}~11": {
-    "context": "Choose when to bill usage for this subscription and add a charge that can be triggered.",
+    "context": "Choose when usage is billed early, see and revoke this subscription’s open checkout links, and add a charge that can be triggered.",
     "asks": [
       "How do I bill for usage before the usual invoice date?",
       "Where can I change whether usage gets billed early?",
@@ -21468,9 +21675,13 @@
       "Customer used a lot and we want to bill now",
       "invoice usage early",
       "early usage billing",
-      "trigger charge"
+      "trigger charge",
+      "Where do I see the payment links sent for this subscription?",
+      "How do I cancel an old restart link so the customer cannot pay on it?",
+      "Customer still has a checkout link in the old currency",
+      "revoke checkout link"
     ],
-    "hash": "91b0d4ff16f5"
+    "hash": "16f450725688"
   },
   "screen:/businesses/{business}/subscriptions/{sub}~12": {
     "context": "Review a subscription’s billing and communication history, add an internal team comment, and manage its markup.",
@@ -22008,7 +22219,7 @@
     "hash": "8e8fe8847105"
   },
   "screen:/developer/logs": {
-    "context": "Filter API request history by outcome, operation, environment, and other request details, then review request information in the table.",
+    "context": "On the Request logs screen: filter API and dashboard requests by outcome, reads or writes, source, mode and customer, and read time, status, route, trace and idempotency key.",
     "asks": [
       "Where can I see recent API activity?",
       "How do I find failed requests from my integration?",
@@ -22021,9 +22232,17 @@
       "An API call failed and I need to see why",
       "API logs",
       "request history",
-      "5xx errors"
+      "5xx errors",
+      "find a request by trace id",
+      "see only live or test requests",
+      "which route did the request hit",
+      "show only write requests",
+      "see requests from the dashboard",
+      "how long did the request take",
+      "find a request by its idempotency key",
+      "requests refused with 4xx"
     ],
-    "hash": "15eea2f17339"
+    "hash": "ef51862a6768"
   },
   "screen:/developer/logs/{id}": {
     "context": "Inspect a request’s logged details, including its request and response bodies.",
@@ -22115,7 +22334,7 @@
     "hash": "b8f82a622db5"
   },
   "screen:/developer~2": {
-    "context": "View and manage API keys, change their permissions, rotate or revoke them, and meet the two-factor requirement for creating keys.",
+    "context": "On the API keys screen: list live and test API keys, create one after turning on 2FA, set access, rotate, copy or revoke keys, and view their requests.",
     "asks": [
       "Where can I see the credentials already created for my account?",
       "How do I change what an existing key is allowed to do?",
@@ -22128,9 +22347,17 @@
       "A key leaked and I must shut it off",
       "revoke API key",
       "rotate key",
-      "API credentials"
+      "API credentials",
+      "can I make a key read only",
+      "give a key access to only some things",
+      "what does full access mean",
+      "why can I not give a permission I do not have",
+      "revoke this API key confirm",
+      "enable 2FA to create keys",
+      "where do I copy the new key",
+      "live keys and test keys"
     ],
-    "hash": "18344e0fdd44"
+    "hash": "fe3162f374b8"
   },
   "screen:/developer~3": {
     "context": "Choose when an old API key stops working, then rotate the key.",
@@ -22471,21 +22698,20 @@
     "hash": "ff917763605f"
   },
   "screen:/team": {
-    "context": "Invite a teammate by email, choose their role, resend an invitation, or remove someone from the organization.",
+    "context": "On the Team screen: invite a teammate by entering their email, name and role and sending the invite.",
     "asks": [
       "How do I add a coworker to our organization?",
       "Where can I send someone a team invitation?",
-      "Can I resend an invite that hasn't been accepted?",
-      "How do I remove someone who no longer works here?",
       "Take me to the place to invite a teammate and choose their access level.",
-      "A teammate never got the invitation—what can I do?",
-      "How do I take a former employee off our account?",
-      "New hire cannot sign in because the invite expired",
       "invite teammate",
-      "remove member",
-      "team roles"
+      "team roles",
+      "what role should I give a new person",
+      "where is the invite form",
+      "add a user",
+      "give someone access to the dashboard",
+      "invite member"
     ],
-    "hash": "61b898a98b10"
+    "hash": "a4cbd242db93"
   },
   "screen:/team/roles": {
     "context": "Create, edit, or delete team roles, with a name, description, and an option to start from an existing role.",
@@ -22502,6 +22728,22 @@
       "access levels"
     ],
     "hash": "82236d877f40"
+  },
+  "screen:/team~2": {
+    "context": "On the Team screen: see current members, resend an invite, or remove a member from the organization.",
+    "asks": [
+      "Can I resend an invite that hasn't been accepted?",
+      "How do I remove someone who no longer works here?",
+      "A teammate never got the invitation—what can I do?",
+      "How do I take a former employee off our account?",
+      "New hire cannot sign in because the invite expired",
+      "remove member",
+      "list of team members",
+      "who has access to our account",
+      "resend invitation",
+      "revoke a person's access"
+    ],
+    "hash": "ebe5991ceeac"
   },
   "screen:/two-factor-required": {
     "context": "Enable two-step sign-in, switch to another available option, or sign out when extra account protection is required.",

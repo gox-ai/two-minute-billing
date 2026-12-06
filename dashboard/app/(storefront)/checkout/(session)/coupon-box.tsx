@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Alert } from "@/components/ui/alert";
 import { Label } from "@/components/ui/label";
+import { Card } from "@/components/ui/card";
 
 /** A refusal the buyer can act on. The engine's own sentence is the reason when it has one. */
 function couponRefusal(error: string | undefined): string {
@@ -17,7 +18,9 @@ import { checkoutApplyCouponAction, checkoutRemoveCouponAction } from "./actions
 import { useCheckoutSession } from "./session-context";
 
 /**
- * The buyer's coupon box on the hosted checkout (0238).
+ * The buyer's coupon box on the hosted checkout (0238). It is its own small card, placed
+ * after the details and just above Payment, and stays one line ("Add a coupon code") until the
+ * buyer opens it, a code is applied, or a code is refused.
  *
  * Rendered only when `view.allow_coupons` — the merchant's
  * `businesses.allow_customer_coupons`. The routes behind it 403 when that is off, so a box
@@ -45,6 +48,8 @@ export function CouponBox({
   const [code, setCode] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState<string | null>(null);
+  const [opened, setOpened] = React.useState(false);
+  const open = opened || applied.length > 0 || Object.keys(refusals).length > 0 || !!error;
 
   async function apply(e: React.FormEvent) {
     e.preventDefault();
@@ -78,8 +83,23 @@ export function CouponBox({
     router.refresh();
   }
 
+  if (!open) {
+    return (
+      <Card className="gap-0 py-0">
+        <button
+          type="button"
+          onClick={() => setOpened(true)}
+          className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left text-sm"
+        >
+          <span className="text-muted-foreground">Have a coupon code?</span>
+          <span className="text-primary">Add a coupon code</span>
+        </button>
+      </Card>
+    );
+  }
+
   return (
-    <div className="space-y-2 border-t bg-muted/40 px-5 py-3">
+    <Card className="gap-2 px-5 py-3">
       {applied.length > 0 ? (
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-muted-foreground">
@@ -140,7 +160,7 @@ export function CouponBox({
           </p>
         ) : null}
       </form>
-    </div>
+    </Card>
   );
 }
 

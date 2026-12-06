@@ -8,7 +8,7 @@ import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import { businesses, memberships, notificationQueue, users } from "@db/schema";
 import { systemDb, withTenant } from "@/platform/db";
 import { createLogger } from "@/platform/logger";
-import { escapeHtml } from "@/modules/emails/sanitize";
+import { greet, renderOperatorEmail } from "@/modules/emails/templates";
 import { sendMail } from "./channels";
 import { baseUrl } from "./groups";
 import { hadTeamAlertOn, resolveTeamAlertsConfig } from "./legacy-team-alerts";
@@ -39,7 +39,7 @@ export async function organizationsWithTeamAlerts(): Promise<string[]> {
   return [...out];
 }
 
-export function teamAlertsNoticeMail(stoppedOn: Date, base: string | null) {
+export function teamAlertsNoticeMail(stoppedOn: Date, base: string | null, name?: string | null) {
   const date = new Intl.DateTimeFormat("en-US", {
     timeZone: "UTC",
     year: "numeric",
@@ -53,19 +53,15 @@ export function teamAlertsNoticeMail(stoppedOn: Date, base: string | null) {
     "and outside email addresses.";
   const own = `${base ?? ""}/account/notifications`;
   const team = `${base ?? ""}/settings/notifications`;
-  const link = (href: string, label: string) =>
-    `<p style="font-size:14px;line-height:1.6;margin:0 0 8px">${escapeHtml(label)}: <a href="${escapeHtml(href)}">${escapeHtml(href)}</a></p>`;
-  const html = [
-    '<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:640px;margin:0 auto;color:#222">',
-    `<h2 style="font-size:18px;margin:0 0 16px">${escapeHtml(subject)}</h2>`,
-    `<p style="font-size:14px;line-height:1.6;margin:0 0 16px">${escapeHtml(intro)}</p>`,
-    link(own, "Set up your notifications"),
-    link(team, "Team notifications"),
-    "</div>",
-  ].join("");
-  const text = [intro, `Set up your notifications: ${own}`, `Team notifications: ${team}`].join(
-    "\n\n",
-  );
+  const { html, text } = renderOperatorEmail({
+    preheader: intro,
+    title: subject,
+    greeting: greet(name),
+    paragraphs: [intro],
+    action: { label: "Set up your notifications", url: own },
+    secondary: { label: "Team notifications", url: team },
+    reason: "You get this email because you are an owner or admin of this organization.",
+  });
   return { subject, html, text };
 }
 
@@ -75,13 +71,13 @@ export function teamAlertsNoticeMail(stoppedOn: Date, base: string | null) {
  */
 export async function runTeamAlertsNotice(now = new Date()): Promise<NoticeResult> {
   const orgIds = await organizationsWithTeamAlerts();
-  const mail = teamAlertsNoticeMail(now, baseUrl());
+  const base = baseUrl();
   const out: NoticeResult = { organizations: orgIds.length, sent: 0, skipped: 0, failed: 0 };
   let retry = 0;
   for (const organizationId of orgIds) {
     const people = await withTenant(organizationId, (tx) =>
       tx
-        .selectDistinct({ userId: users.id, email: users.email })
+        .selectDistinct({ userId: users.id, email: users.email, name: users.name })
         .from(memberships)
         .innerJoin(users, eq(users.id, memberships.userId))
         .where(
@@ -110,7 +106,11 @@ export async function runTeamAlertsNotice(now = new Date()): Promise<NoticeResul
         out.skipped++;
         continue;
       }
-      const r = await sendMail({ to: p.email, ...mail, idempotencyKey: dedupeKey });
+      const r = await sendMail({
+        to: p.email,
+        ...teamAlertsNoticeMail(now, base, p.name),
+        idempotencyKey: dedupeKey,
+      });
       if (r.kind === "sent") {
         out.sent++;
         continue;

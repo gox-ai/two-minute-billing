@@ -86,6 +86,14 @@ export interface StorefrontConfig {
    */
   fillExportStreet: boolean;
   /**
+   * Default FALSE. One-page checkout and the portal's add-card row show the payment form at
+   * once, before the details are saved: Stripe's Payment Element in deferred mode (the intent is
+   * made at Pay, from the saved details), and a gateway with its own sheet (Razorpay) shows its
+   * Pay button, disabled until the details are saved. Off: the payment section opens after the
+   * details are saved, as before.
+   */
+  paymentFormEarly: boolean;
+  /**
    * Default null. Fallback `return_url` for `POST /checkout/v1/setup`, which otherwise
    * requires one on every call. An explicit `return_url` on the call always wins over this
    * default — it only fills the gap when the caller sends none.
@@ -276,6 +284,7 @@ export const DEFAULT_STOREFRONT_CONFIG: StorefrontConfig = {
   hideZeroValueLines: false,
   collectPoNumber: false,
   fillExportStreet: false,
+  paymentFormEarly: false,
   defaultReturnUrl: null,
   defaultCancelUrl: null,
   allowInvoiceDownload: true,
@@ -375,6 +384,7 @@ interface StoredStorefrontConfig {
   hide_zero_value_lines?: unknown;
   collect_po_number?: unknown;
   fill_export_street?: unknown;
+  payment_form_early?: unknown;
   default_return_url?: unknown;
   default_cancel_url?: unknown;
   allow_invoice_download?: unknown;
@@ -492,6 +502,7 @@ export function resolveStorefrontConfig(
     ),
     collectPoNumber: flag(raw?.collect_po_number, DEFAULT_STOREFRONT_CONFIG.collectPoNumber),
     fillExportStreet: flag(raw?.fill_export_street, DEFAULT_STOREFRONT_CONFIG.fillExportStreet),
+    paymentFormEarly: flag(raw?.payment_form_early, DEFAULT_STOREFRONT_CONFIG.paymentFormEarly),
     defaultReturnUrl: sanitizeUrl(raw?.default_return_url),
     defaultCancelUrl: sanitizeUrl(raw?.default_cancel_url),
     // `flag` checks the literal type, so only an explicit `false` withdraws a permission —

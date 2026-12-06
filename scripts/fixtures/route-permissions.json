@@ -290,6 +290,9 @@
     },
     "GET /v1/businesses/:biz/subscriptions": "any",
     "GET /v1/businesses/:biz/subscriptions/:sub": "any",
+    "GET /v1/businesses/:biz/subscriptions/:sub/checkout_sessions": {
+      "key": "checkout_sessions:view"
+    },
     "GET /v1/businesses/:biz/subscriptions/:sub/commitment": "any",
     "GET /v1/businesses/:biz/subscriptions/:sub/current_usage": "any",
     "GET /v1/businesses/:biz/subscriptions/:sub/entitlements": "any",
@@ -613,6 +616,9 @@
     "POST /v1/businesses/:biz/subscriptions/:sub/charges": "ops",
     "POST /v1/businesses/:biz/subscriptions/:sub/commitment": "ops",
     "POST /v1/businesses/:biz/subscriptions/:sub/discount": "ops",
+    "POST /v1/businesses/:biz/subscriptions/:sub/edit_cancelled": {
+      "key": "subscriptions:manage"
+    },
     "POST /v1/businesses/:biz/subscriptions/:sub/edit_trial_end": "ops",
     "POST /v1/businesses/:biz/subscriptions/:sub/entitlements": "ops",
     "POST /v1/businesses/:biz/subscriptions/:sub/estimate": "ops",

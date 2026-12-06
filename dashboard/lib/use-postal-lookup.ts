@@ -15,6 +15,15 @@ export function usePostalLookup(
   postal: string,
   enabled: boolean,
 ): PostalLookup | null {
+  return usePostalLookupResult(country, postal, enabled).value;
+}
+
+/** As `usePostalLookup`, plus `settled`: the answer for this code has arrived (a hit or a miss). */
+export function usePostalLookupResult(
+  country: string | null | undefined,
+  postal: string,
+  enabled: boolean,
+): { value: PostalLookup | null; settled: boolean } {
   const code = (country ?? "").trim().toUpperCase();
   const key = `${code}|${postal.replace(/[\s-]/g, "").toUpperCase()}`;
   const [hit, setHit] = React.useState<{ key: string; value: PostalLookup | null } | null>(null);
@@ -43,5 +52,6 @@ export function usePostalLookup(
     };
   }, [code, postal, key, enabled]);
 
-  return enabled && hit?.key === key ? hit.value : null;
+  const settled = enabled && hit?.key === key;
+  return { value: settled ? hit.value : null, settled };
 }

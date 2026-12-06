@@ -1499,6 +1499,10 @@ export class StripeProvider implements PaymentProvider {
     return { ok: true, detail: `livemode=${balance.livemode}` };
   }
 
+  browserPublishableKey(): string | undefined {
+    return this.publishableKey;
+  }
+
   /**
    * The buyer challenge descriptor Stripe always produces: confirm `clientSecret`
    * with Stripe.js. Shared by the vault-setup flow and by intents, because they are

@@ -27,6 +27,7 @@ import {
   priceLabel,
   alignSnapshotToCycle,
   type PriceSnapshot,
+  isMeteredPrice,
 } from "@/modules/catalog/pricing";
 import {
   createInvoiceFromLines,
@@ -517,6 +518,8 @@ export async function addSubscriptionItem(input: {
           itemId: subscriptionItems.publicId,
           productId: prices.productId,
           kind: products.kind,
+          model: prices.model,
+          usageAggregation: prices.usageAggregation,
         })
         .from(subscriptionItems)
         .innerJoin(prices, eq(subscriptionItems.priceId, prices.id))
@@ -533,10 +536,17 @@ export async function addSubscriptionItem(input: {
     const leaving = new Set(input.removedNextItemIds ?? []);
     const repeat = repeatedProduct(
       [
-        ...present.filter((r) => !leaving.has(r.itemId)).map((r) => ({ ...r, pricePublicId: "" })),
-        { productId: input.price.productId, kind: own?.kind, pricePublicId: input.price.publicId },
+        ...present
+          .filter((r) => !leaving.has(r.itemId))
+          .map((r) => ({ ...r, pricePublicId: "", metered: isMeteredPrice(r) })),
+        {
+          productId: input.price.productId,
+          kind: own?.kind,
+          pricePublicId: input.price.publicId,
+          metered: isMeteredPrice(input.price),
+        },
       ],
-      present,
+      present.map((r) => ({ productId: r.productId, metered: isMeteredPrice(r) })),
     );
     if (repeat) throw new SubscriptionError(repeatedProductMessage(repeat));
   }

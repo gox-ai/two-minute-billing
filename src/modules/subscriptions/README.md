@@ -121,6 +121,18 @@ scheduled_cancellation_removed/trial_ending/renewal_skipped/skip_scheduled/sched
   removal candidate under either (a subscription with no plan bills nothing).
 
 ## Changelog
+- **2026-12-02** — `editCancelledSubscription` (`POST …/:sub/edit_cancelled`): a cancelled
+  subscription's lines, and so its currency, change without restarting it. Nothing is billed,
+  status/term/MRR stay and no MRR movement is written, so history is unchanged; the next
+  reactivation, restart checkout or portal restart bills the saved lines. Shares the rebuild
+  (`rebuildCancelledItems`) and the currency guard (`reactivationCurrency`) with reactivation.
+  Emits `subscription_changed` with `while_cancelled` on the envelope (no customer email).
+- **2026-12-02** — Consuming an authorized intent for a reactivation checks the intent's currency
+  against the currency the new term bills in (`est.currency`), not the cancelled row's, so a
+  reactivation that switches currency can go through 3-D Secure.
+- **2026-12-02** — The one-line rule counts licensed prices only: a metered price
+  (`isMeteredPrice`) may sit beside the plan's or add-on's own price on one product (base fee
+  + usage). Every caller passes `metered`; two licensed prices of one product stay refused.
 - **2026-11-28** — One line per plan and add-on product (`item-set.ts`): create, the estimates,
   a composition edit and a single add refuse a NEW repeat (a second price of an add-on already
   on the subscription); one-time charges may repeat; an existing repeat stays editable.

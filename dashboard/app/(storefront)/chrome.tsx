@@ -93,6 +93,7 @@ export function StorefrontHeader({
       {brand.livemode === "test" ? (
         <div
           role="note"
+          data-sf-test-strip
           className="flex flex-wrap items-center justify-center gap-x-1.5 rounded-md bg-warning-soft px-3 py-1.5 text-center text-xs font-medium text-warning"
         >
           <strong className="font-semibold">Test mode</strong>
@@ -102,14 +103,32 @@ export function StorefrontHeader({
         </div>
       ) : null}
       {/* Wraps: when a long name and the aside cannot share a line, the aside drops below. */}
-      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <div className="flex min-w-0 items-center gap-3">
+      <header
+        data-sf-header
+        className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
+      >
+        {/* A wordmark is wide: the line sits UNDER it, not beside it. */}
+        <div
+          className={cn(
+            "flex min-w-0 gap-3",
+            hasWordmark ? "flex-col items-start gap-2" : "items-center",
+          )}
+        >
           <BrandMark name={business} logoUrl={brand.logo_url} iconUrl={brand.icon_url} />
           <div className="min-w-0">
             {hasWordmark ? null : (
               <div className="text-lg font-semibold tracking-tight wrap-break-word">{business}</div>
             )}
-            {line ? <div className="text-sm text-muted-foreground">{line}</div> : null}
+            {line ? (
+              <div
+                className={cn(
+                  "text-sm text-muted-foreground",
+                  hasWordmark && "text-base font-medium text-foreground",
+                )}
+              >
+                {line}
+              </div>
+            ) : null}
           </div>
         </div>
         {/* NOT `hidden sm:block` any more. That hid the whole block below 640px, so on
@@ -351,10 +370,9 @@ export function Steps({
  * depending on which door the buyer came through. Same reason `method-choice.tsx` is
  * shared: this is the buyer's most consequential click and it should not drift.
  *
- * The reassurance is deliberately the SHORT claim, not the footer's. `StorefrontFooter`
- * makes the precise one (the PAN never touches our servers) once per page; beside a
- * button the sentence has to be readable at a glance, and the two say the same thing at
- * two lengths. Both surfaces render both today.
+ * The reassurance is deliberately the SHORT claim. The checkout's Payment heading carries
+ * the precise one (`SecurePaymentNote`: who receives the details, who never sees them);
+ * beside a button the sentence has to be readable at a glance.
  *
  * The button is a child rather than a prop: every caller's label and disabled state is
  * rail-dependent, and passing eight branches through would only move them here.

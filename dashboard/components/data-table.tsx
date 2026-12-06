@@ -53,7 +53,9 @@ import { toast } from "sonner";
 import { buildCsv, EXPORT_ROW_CAP, type ExportCell } from "@/lib/table-export";
 import { cn } from "@/lib/utils";
 import { planPhoneRow, type PhonePlace } from "@/lib/phone-row";
-import { useListLayout } from "@/lib/use-list-layout";
+import { markScrolled, useListLayout } from "@/lib/use-list-layout";
+import { Skeleton } from "@/components/ui/skeleton";
+import { CellBones, PhoneRowBones } from "@/components/patterns/list-bones";
 
 declare module "@tanstack/react-table" {
   // Column-level presentation hints, read by the renderers below.
@@ -226,7 +228,20 @@ export interface DataTableProps<TData, TValue> {
    * Pass `null` to open unsorted.
    */
   defaultSort?: { id: string; desc?: boolean } | null;
+  /**
+   * The rows are still on their way (`ListStream`): the toolbar and the column heads draw
+   * for real, the body draws row bones, and no count or footer shows.
+   */
+  pending?: boolean;
+  /**
+   * Off where this table replaces its own pending copy: the toolbar is already on screen,
+   * so only the rows fade in.
+   */
+  entrance?: boolean;
 }
+
+/** Bone rows a pending table draws: the route skeleton's count, so the two match. */
+const PENDING_ROWS = 8;
 
 function columnLabel<TData, TValue>(col: ColumnDef<TData, TValue>, id: string): string {
   return typeof col.header === "string" ? col.header : id;
@@ -275,6 +290,16 @@ const ALIGN_CLASS = { left: "text-left", right: "text-right", center: "text-cent
  * at its natural width instead of letting the pin squeeze it to one word per line.
  */
 const SHRINK_CELL = "w-px *:w-max";
+
+/**
+ * A frozen cell's opaque ground, following the row's hover and selection, so data scrolling
+ * under it never shows through. The head cell keeps its band.
+ */
+const STICKY_ROW_GROUND =
+  "sticky z-10 bg-card group-hover/row:bg-linear-to-r group-hover/row:from-muted/70 group-hover/row:to-muted/70 group-has-aria-expanded/row:bg-linear-to-r group-has-aria-expanded/row:from-muted/70 group-has-aria-expanded/row:to-muted/70 group-data-[state=selected]/row:bg-muted";
+const STICKY_HEAD_GROUND = "sticky z-10 bg-card bg-linear-to-r from-muted/40 to-muted/40";
+/** The pinned title column's edge, drawn only while the table is scrolled under it. */
+const PIN_EDGE = "group-data-scrolled/list-body:shadow-[8px_0_8px_-8px_rgba(0,0,0,0.12)]";
 const SHRINK_ALIGN = { left: "", right: "*:ms-auto", center: "*:mx-auto" } as const;
 
 /** Cells pin 24px/20px lines for the table row; a stacked row lets a long value wrap. */
@@ -294,8 +319,9 @@ function headerLabel(header: unknown): string {
  * In a card narrower than 52.5rem (`list-narrow`, globals.css) the same rows render as a
  * stacked list (`li[data-slot=list-row]`), placed by each column's `meta.phone`; no table, no
  * head row, no sideways scroll. The card is the size container, not the window, so a list
- * beside Billy's panel or on a small laptop stacks too. A wider card stacks its rows the same
- * way while its table, with long names or large amounts, would not fit it.
+ * beside Billy's panel or on a small laptop stacks too. In a wider card a table that does not
+ * fit (columns the operator turned on, long values) scrolls inside the card, with the title
+ * column and the row menu pinned.
  */
 export function DataTable<TData, TValue>({
   columns,
@@ -328,6 +354,8 @@ export function DataTable<TData, TValue>({
   initialHidden,
   onHiddenChange,
   applyHidden,
+  pending = false,
+  entrance = true,
 }: DataTableProps<TData, TValue>) {
   const router = useRouter();
   const probe = React.useRef<HTMLDivElement>(null);
@@ -508,13 +536,13 @@ export function DataTable<TData, TValue>({
   });
 
   const rows = table.getRowModel().rows;
-  // A new identity when the rows or the visible columns change: a stacked list tries the table.
-  const content = React.useMemo(() => ({ rows, hiddenKey }), [rows, hiddenKey]);
-  const layout = useListLayout(probe, body, content);
+  const layout = useListLayout(probe, body);
   const dataColumns = table
     .getVisibleLeafColumns()
     .filter((c) => c.id !== "__select" && c.id !== "__menu");
   const growId = (dataColumns.find((c) => c.columnDef.meta?.grow) ?? dataColumns[0])?.id;
+  // The title column stays in view while a wide table scrolls, when it leads the row.
+  const pinId = growId === dataColumns[0]?.id ? growId : undefined;
   // Columns with a fixed `meta.width` size themselves.
   const sizeClass = (
     id: string,
@@ -681,7 +709,7 @@ export function DataTable<TData, TValue>({
     // The whole table fades in as one. Deliberately NOT a per-row stagger: a
     // list can be hundreds of rows, and animating each one turns a page of data
     // into a slot machine — and the rows are the thing you came to read.
-    <div className="anim-fade space-y-3">
+    <div className={cn(entrance && "anim-fade", "space-y-3")}>
       {header}
 
       {/* One card: the toolbar row, the filter band, then the table. `bg-card`, not
@@ -694,7 +722,7 @@ export function DataTable<TData, TValue>({
           {hasToolbar ? (
             <div className="flex flex-wrap items-center gap-2 border-b px-3.5 py-3">
               {toolbarLead}
-              {countLabel && !onCountText ? (
+              {countLabel && !onCountText && !pending ? (
                 <span className="text-sm">
                   <strong className="font-semibold">{countText}</strong>{" "}
                   <span className="text-muted-foreground">
@@ -907,14 +935,18 @@ export function DataTable<TData, TValue>({
 
         <div
           className={cn(
-            "transition-opacity",
+            "group/list-body transition-opacity",
+            !entrance && "anim-fade",
             manual?.loading && "pointer-events-none opacity-60",
             // `useListLayout` mounts one layout; until it can (SSR, hydration) CSS picks it.
             "list-narrow:[&>[data-slot=table-container]]:hidden",
           )}
           ref={body}
+          onScrollCapture={markScrolled}
           data-list-layout={layout}
-          aria-busy={manual?.loading || undefined}
+          aria-busy={pending || manual?.loading || undefined}
+          // Named like the route skeletons: `RouteMain` settles the rows in when it leaves.
+          aria-label={pending ? "Loading rows" : undefined}
         >
           {layout === "phone" ? null : (
             <Table>
@@ -939,10 +971,16 @@ export function DataTable<TData, TValue>({
                             meta?.headClassName,
                             // Opaque under the band, so the frozen head cell matches the row.
                             header.column.id === "__menu" &&
-                              "sticky right-0 z-10 bg-card bg-linear-to-r from-muted/40 to-muted/40 px-2 shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.12)] last:pr-2",
+                              cn(
+                                STICKY_HEAD_GROUND,
+                                "right-0 px-2 shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.12)] last:pr-2",
+                              ),
+                            header.column.id === pinId &&
+                              cn(STICKY_HEAD_GROUND, "left-0", PIN_EDGE),
                           )}
                         >
-                          {header.isPlaceholder ? null : canSort ? (
+                          {header.isPlaceholder ||
+                          (pending && header.column.id === "__select") ? null : canSort ? (
                             <button
                               type="button"
                               className={cn(
@@ -974,7 +1012,33 @@ export function DataTable<TData, TValue>({
                 ))}
               </TableHeader>
               <TableBody>
-                {rows.length ? (
+                {pending ? (
+                  Array.from({ length: PENDING_ROWS }).map((_, r) => (
+                    <TableRow key={r} className="h-14 hover:bg-transparent">
+                      {table.getVisibleLeafColumns().map((col) => {
+                        const meta = col.columnDef.meta;
+                        return (
+                          <TableCell
+                            key={col.id}
+                            className={cn(
+                              "px-3 py-1.25 align-top first:pl-3.5 last:pr-3.5",
+                              meta?.align && ALIGN_CLASS[meta.align],
+                              sizeClass(col.id, meta, true),
+                              meta?.width,
+                              col.id === growId && "min-w-48",
+                            )}
+                          >
+                            {col.id === "__menu" ? null : col.id === "__select" ? (
+                              <Skeleton className="mt-1 size-4" />
+                            ) : (
+                              <CellBones lead={col.id === growId} />
+                            )}
+                          </TableCell>
+                        );
+                      })}
+                    </TableRow>
+                  ))
+                ) : rows.length ? (
                   rows.map((row) => {
                     const href = onRowHref?.(row.original);
                     return (
@@ -1009,7 +1073,13 @@ export function DataTable<TData, TValue>({
                                 // Its ground stays opaque: the row's hover is a gradient layered on
                                 // the card, so data scrolling under the cell never shows through.
                                 cell.column.id === "__menu" &&
-                                  "sticky right-0 z-10 bg-card px-2 shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.12)] group-hover/row:bg-linear-to-r group-hover/row:from-muted/70 group-hover/row:to-muted/70 group-has-aria-expanded/row:bg-linear-to-r group-has-aria-expanded/row:from-muted/70 group-has-aria-expanded/row:to-muted/70 group-data-[state=selected]/row:bg-muted last:pr-2",
+                                  cn(
+                                    STICKY_ROW_GROUND,
+                                    "right-0 px-2 shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.12)] last:pr-2",
+                                  ),
+                                cell.column.id === growId && "min-w-48",
+                                cell.column.id === pinId &&
+                                  cn(STICKY_ROW_GROUND, "left-0", PIN_EDGE),
                               )}
                             >
                               {flexRender(cell.column.columnDef.cell, cell.getContext())}
@@ -1036,7 +1106,13 @@ export function DataTable<TData, TValue>({
           )}
           {layout === "table" ? null : (
             <ul className="hidden divide-y list-narrow:block">
-              {rows.length ? (
+              {pending ? (
+                Array.from({ length: PENDING_ROWS }).map((_, r) => (
+                  <li key={r} className="space-y-2 px-3.5 py-3">
+                    <PhoneRowBones />
+                  </li>
+                ))
+              ) : rows.length ? (
                 rows.map((row) => {
                   const href = onRowHref?.(row.original);
                   const cells = new Map(row.getVisibleCells().map((c) => [c.column.id, c]));
@@ -1119,7 +1195,7 @@ export function DataTable<TData, TValue>({
         </div>
       </div>
 
-      {filteredCount > 0 ? (
+      {filteredCount > 0 && !pending ? (
         <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
           <span>
             Showing {from}–{to} of {countText}

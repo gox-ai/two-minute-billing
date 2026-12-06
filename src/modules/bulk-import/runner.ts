@@ -657,7 +657,7 @@ async function notify(org: string, run: RunRow) {
   );
   if (!claimed.length) return;
   const [u] = await systemDb
-    .select({ email: users.email })
+    .select({ email: users.email, name: users.name })
     .from(users)
     .where(eq(users.id, run.startedByUserId));
   const [biz] = await systemDb.select().from(businesses).where(eq(businesses.id, run.businessId));
@@ -668,22 +668,30 @@ async function notify(org: string, run: RunRow) {
   const created = Object.values(entities).reduce((n, c) => n + c.created, 0);
   const failed = Object.values(entities).reduce((n, c) => n + c.failed, 0);
   const { resolveMailer } = await import("@/modules/emails/mailer-resolver");
-  const { escapeHtml } = await import("@/modules/emails/sanitize");
+  const { greet, renderOperatorEmail } = await import("@/modules/emails/templates");
   const url = importPageUrl(biz.publicId, run.id);
   const what = STATUS_TEXT[run.status] ?? run.status;
-  const lines = [
-    `The import into ${biz.name} ${what}.`,
-    `Added: ${created}. Failed: ${failed}.`,
-    `To see each row, open: ${url}`,
-  ];
+  const sentence = `The import into ${biz.name} ${what}.`;
+  const { html, text } = renderOperatorEmail({
+    preheader: sentence,
+    title: `The import ${what}`,
+    greeting: greet(u.name),
+    paragraphs: [sentence],
+    facts: [
+      ["Added", String(created)],
+      ["Failed", String(failed)],
+    ],
+    action: { label: "View the import", url },
+    reason: "You get this email because you started this import.",
+  });
   await resolveMailer(null).send({
     to: u.email,
     cc: null,
     from: config.MAIL_FROM,
     fromName: config.MAIL_FROM_NAME,
     subject: `The import into ${biz.name} ${what}`,
-    text: lines.join("\n\n"),
-    html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join(""),
+    text,
+    html,
     idempotencyKey: `import_done:${run.id}`,
   });
 }
@@ -755,34 +763,39 @@ async function notifyUndo(run: RunRow, outcome: "undone" | "refused", reason: st
       .returning({ id: importRuns.id }),
   );
   if (!claimed.length) return;
-  const [u] = await systemDb.select({ email: users.email }).from(users).where(eq(users.id, to));
+  const [u] = await systemDb
+    .select({ email: users.email, name: users.name })
+    .from(users)
+    .where(eq(users.id, to));
   const [biz] = await systemDb.select().from(businesses).where(eq(businesses.id, run.businessId));
   if (!u?.email || !biz) return;
   const { resolveMailer } = await import("@/modules/emails/mailer-resolver");
-  const { escapeHtml } = await import("@/modules/emails/sanitize");
+  const { greet, renderOperatorEmail } = await import("@/modules/emails/templates");
   const url = importPageUrl(biz.publicId, run.id);
   const subject =
     outcome === "undone"
       ? `The import into ${biz.name} is undone`
       : `We could not undo the import into ${biz.name}`;
-  const lines =
+  const sentence =
     outcome === "undone"
-      ? [
-          `The import into ${biz.name} is undone. We deleted the records it added.`,
-          `To see the import, open: ${url}`,
-        ]
-      : [
-          `We could not undo the import into ${biz.name}. ${reason ?? ""}`.trim(),
-          `To see the import, open: ${url}`,
-        ];
+      ? `The import into ${biz.name} is undone. We deleted the records it added.`
+      : `We could not undo the import into ${biz.name}. ${reason ?? ""}`.trim();
+  const { html, text } = renderOperatorEmail({
+    preheader: sentence,
+    title: outcome === "undone" ? "The import is undone" : "We could not undo the import",
+    greeting: greet(u.name),
+    paragraphs: [sentence],
+    action: { label: "View the import", url },
+    reason: "You get this email because you started this import or asked to undo it.",
+  });
   await resolveMailer(null).send({
     to: u.email,
     cc: null,
     from: config.MAIL_FROM,
     fromName: config.MAIL_FROM_NAME,
     subject,
-    text: lines.join("\n\n"),
-    html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join(""),
+    text,
+    html,
     idempotencyKey: `import_undo:${run.id}:${run.updatedAt.getTime()}`,
   });
 }

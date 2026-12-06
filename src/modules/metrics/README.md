@@ -692,6 +692,26 @@ catalogue moves before it lands. The report's own description says so — a figu
 measured and is not is worse than a missing one.
 
 ## Changelog
+- **2026-12-03** — Checkout report: `started_since` (first recorded "Started entering details" of the
+  business; null before any). The page notes that earlier checkouts count at that step only when they
+  entered details, and the funnel footer reads "Left before each step".
+- **2026-12-03** — Checkout funnel gains `started` ("Started entering details") between `opened` and
+  `details`: `details_started_at is not null` OR the details condition, so the funnel never rises and
+  older sessions count only if they entered details. The `details` median now runs from the start of
+  typing (from the first view when unset). `checkout_funnel` library report gets the same row.
+- **2026-12-02** — Cancellation analytics label each loss with its churn movement's currency,
+  not the subscription's current one. A cancelled subscription can now change currency (Save,
+  or a reactivation that switches currency and later cancels), and a ₹ loss read as $.
+- **2026-11-30** — **A late void or draft close restates the invoice's creation day.** Invoice
+  measures are dated by `created_at`, so voiding an invoice, or closing a draft, more than 35 days
+  after it was created changed a day the trailing pass no longer reaches. `lateDays` now also reads
+  `invoices.voided_at` and `finalized_at` from the last 30 days and restates the creation day.
+  Before, the day kept the voided total until a drift sample landed on it. A write-off still has
+  no timestamp, so it stays the drift scan's. `verify:metric-maintenance` §3b.
+  The nightly passes (trailing and late days) now restate with `replaceComputed`. Before, a
+  measure the compute no longer returned at all kept its old rows: after a void, a day still
+  stored `orders`, `order_revenue`, `buyers` and `revenue_billed` by product for the voided
+  invoice. §3b, §3c.
 - **2026-11-20 (feat/detail-revenue-metrics)** — `record-revenue.ts` reads lifetime
   `revenue_billed` for one customer or subscription, per currency. It reuses
   `revenueTotalsByInvoice` and the credit-note rule now exposed as `creditNoteRevenueFor`; unlike

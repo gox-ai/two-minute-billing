@@ -24,6 +24,8 @@ import { passesFilter } from "./resolve";
 export interface Member {
   userId: string;
   email: string;
+  /** For the greeting in emails. */
+  name: string | null;
   role: string;
   memberRole: MemberRole;
   permissions: ReadonlySet<string>;
@@ -55,6 +57,7 @@ export async function loadMembers(tx: Tx, organizationId: string): Promise<Membe
       role: memberships.role,
       customRoleId: memberships.customRoleId,
       email: users.email,
+      name: users.name,
     })
     .from(memberships)
     .innerJoin(users, eq(users.id, memberships.userId))
@@ -85,6 +88,7 @@ export async function loadMembers(tx: Tx, organizationId: string): Promise<Membe
     return {
       userId: r.userId,
       email: r.email,
+      name: r.name,
       role: r.role,
       memberRole: asMemberRole(r.role),
       permissions: effectivePermissions(

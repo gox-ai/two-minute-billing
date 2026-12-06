@@ -19,6 +19,7 @@ import { reportableCustomer } from "./reportable";
 export function checkoutSteps(t: SQL) {
   return {
     opened: sql`(${t}.last_used_at is not null or ${t}.resulting_customer_id is not null or ${t}.payment_started_at is not null or ${t}.completed_at is not null)`,
+    started: sql`(${t}.details_started_at is not null or ${t}.resulting_customer_id is not null or ${t}.payment_started_at is not null or ${t}.completed_at is not null)`,
     details: sql`(${t}.resulting_customer_id is not null or ${t}.payment_started_at is not null or ${t}.completed_at is not null)`,
     payment: sql`(${t}.payment_started_at is not null or ${t}.completed_at is not null)`,
     completed: sql`(${t}.completed_at is not null)`,

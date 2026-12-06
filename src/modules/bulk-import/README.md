@@ -123,6 +123,7 @@ webhooks and no emails. Audit: `import.upload`, `import.start`, `import.run`, `i
   business (the files cannot create one).
 
 ## Changelog
+- **2026-12-02** — The finished-import and undo emails use the branded operator layout, with a "View the import" button and an Added / Failed facts panel.
 - **2026-11-27 (feat/bulk-export-api)** — The end-of-import email links to the import page
   (`/imports?run=`; it named a page that does not exist). An undo that ends (or is refused) in the
   background emails the member who asked for it (`undone_by_user_id`, `undo_notified_at`, 0552).

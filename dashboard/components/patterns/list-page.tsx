@@ -8,6 +8,8 @@ import { type ColumnDef, type SortingState } from "@tanstack/react-table";
 import { BookmarkPlus, Plus, SlidersHorizontal, Upload, X } from "lucide-react";
 import { RefreshButton } from "@/components/refresh-button";
 import { PageHeader, type Crumb } from "@/components/page-header";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useListStreamPhase } from "@/components/patterns/list-stream";
 import {
   DataTable,
   resolveDefaultSort,
@@ -354,6 +356,11 @@ export function ListPage<T, TValue = unknown>({
   const tz = useBusinessTz();
   const router = useRouter();
   const isServer = !!server;
+  // Streamed (`ListStream`): the fallback copy draws the chrome over row bones and fetches
+  // nothing; the copy that replaces it draws the chrome without an entrance.
+  const streamPhase = useListStreamPhase();
+  const pending = streamPhase === "fallback";
+  const entrance = streamPhase !== "content";
 
   /**
    * Put the create button INSIDE the empty state.
@@ -652,7 +659,8 @@ export function ListPage<T, TValue = unknown>({
   }, []);
 
   React.useEffect(() => {
-    if (!server) return;
+    // A pending copy has no rows to narrow; the copy that replaces it reads the URL and fetches.
+    if (!server || pending) return;
     if (!forceRefetch.current && !divergedFromSsr.current && queryKey === ssrQueryKey.current)
       return;
     forceRefetch.current = false;
@@ -689,7 +697,7 @@ export function ListPage<T, TValue = unknown>({
   }, [queryKey, ssrNonce, refreshNonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadMore = React.useCallback(() => {
-    if (!server || !hasMore || loading) return;
+    if (!server || pending || !hasMore || loading) return;
     setLoading(true);
     setLoadError(null);
     fetchPageRef.current!({ ...query, cursor })
@@ -701,7 +709,7 @@ export function ListPage<T, TValue = unknown>({
       })
       .catch((e: Error) => setLoadError(e.message))
       .finally(() => setLoading(false));
-  }, [server, uncounted, hasMore, loading, query, cursor]);
+  }, [server, pending, uncounted, hasMore, loading, query, cursor]);
 
   // Infinite scroll — fetch the next page when the sentinel scrolls into view.
   const sentinel = React.useRef<HTMLDivElement | null>(null);
@@ -961,7 +969,8 @@ export function ListPage<T, TValue = unknown>({
               refreshRows();
               if (page?.refreshesPage) router.refresh();
             }}
-            pending={loading}
+            // Busy while the rows stream in: the list is loading, and a second load waits.
+            pending={loading || pending}
             variant={page ? "outline" : "ghost"}
           />
         ) : null}
@@ -1086,7 +1095,20 @@ export function ListPage<T, TValue = unknown>({
       {page ? (
         <PageHeader
           title={page.title}
-          count={countText}
+          // The count is the rows' figure: a bone in its pill until they arrive (the pill
+          // keeps the title row's height), never a placeholder number.
+          // The leading zero-width space gives the pill a text baseline, as a figure would.
+          count={
+            pending ? (
+              <>
+                {"\u200b"}
+                <Skeleton className="h-2.5 w-6" />
+              </>
+            ) : (
+              countText
+            )
+          }
+          entrance={entrance}
           description={page.description}
           breadcrumbs={page.breadcrumbs}
           actions={
@@ -1105,6 +1127,8 @@ export function ListPage<T, TValue = unknown>({
         toolbarBelow={toolbarBelow}
         toolbarEnd={page ? undefined : topActions}
         onCountText={page ? setCountText : undefined}
+        pending={pending}
+        entrance={entrance}
         columns={columns}
         data={rows}
         countLabel={entity.plural}

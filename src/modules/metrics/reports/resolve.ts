@@ -2148,6 +2148,7 @@ async function resolvePaymentMethodReport(
 export const CHECKOUT_FUNNEL_STEPS = [
   "Links created",
   "Opened",
+  "Started entering details",
   "Details entered",
   "Payment started",
   "Completed",
@@ -2173,6 +2174,7 @@ async function resolveCheckoutReport(
       .select({
         created: sql<number>`count(*)::int`,
         opened: sql<number>`count(*) filter (where ${step.opened})::int`,
+        started: sql<number>`count(*) filter (where ${step.started})::int`,
         details: sql<number>`count(*) filter (where ${step.details})::int`,
         payment: sql<number>`count(*) filter (where ${step.payment})::int`,
         completed: sql<number>`count(*) filter (where ${step.completed})::int`,
@@ -2187,7 +2189,7 @@ async function resolveCheckoutReport(
         ),
       ),
   );
-  const counts = [r?.created, r?.opened, r?.details, r?.payment, r?.completed];
+  const counts = [r?.created, r?.opened, r?.started, r?.details, r?.payment, r?.completed];
   const rows: ReportRow[] = CHECKOUT_FUNNEL_STEPS.map((group, i) => ({
     group,
     group_id: null,

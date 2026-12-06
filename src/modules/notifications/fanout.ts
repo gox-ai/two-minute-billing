@@ -325,6 +325,7 @@ async function toMember(
     showBusiness: o.showBusiness,
     audience: "member",
     exceptionBusinessName: o.exceptionBusinessName,
+    recipientName: m.name,
   };
   const facts = items[0]!.facts;
   const rowBase = (f: Facts | null) => ({

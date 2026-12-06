@@ -419,9 +419,16 @@ async function main() {
   const PRO_B = await mkPrice(plans.id, PRO_B_MINOR);
   const BUSINESS_B = await mkPrice(plans.id, BUSINESS_B_MINOR);
   const LITE = await mkPrice(plans.id, LITE_MINOR);
+  // An add-on product each: a subscription takes one line per add-on product.
   const SEATS = await mkPrice(addons.id, SEATS_MINOR);
-  const CONNECTOR = await mkPrice(addons.id, CONNECTOR_MINOR);
-  const BURST = await mkPrice(addons.id, BURST_MINOR);
+  const CONNECTOR = await mkPrice(
+    (await createProduct({ ...ctx, name: "Connector", kind: "addon" })).id,
+    CONNECTOR_MINOR,
+  );
+  const BURST = await mkPrice(
+    (await createProduct({ ...ctx, name: "Burst", kind: "addon" })).id,
+    BURST_MINOR,
+  );
 
   /**
    * Vault an instrument and stamp the mandate huge.

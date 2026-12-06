@@ -5,7 +5,7 @@ import { publicId } from "@/platform/ids";
 import { portalSessions, customers, businesses, paymentLinks } from "@db/schema";
 import { createLogger } from "@/platform/logger";
 import { resolveStorefrontConfig } from "@/modules/checkout/storefront-config";
-import { checkEmbedOrigin } from "@/modules/embedding/service";
+import { checkEmbedOrigin, embedSizeQuery } from "@/modules/embedding/service";
 
 const log = createLogger("customer-portal");
 
@@ -99,6 +99,8 @@ export interface PortalSessionRef {
   publicId: string;
   /** The one website that may frame this session, or null. */
   embedOrigin: string | null;
+  /** `?embed_w=…&embed_h=…` for the embed loader, or "". Append to the portal link. */
+  sizeQuery: string;
   /**
    * The single-use ENTRY credential (`pstk_…`) — returned exactly once at mint, never
    * stored in plaintext, and accepted by nothing except `exchangePortalAccessToken`.
@@ -155,11 +157,13 @@ export async function createPortalSession(input: {
   const expiresAt = new Date(now + sessionTtlFor(biz));
   const accessExpiresAt = new Date(now + (input.accessTtlMs ?? accessTtlFor(kind, biz)));
   let embedOrigin: string | null = null;
+  let sizeQuery = "";
   const insert = async (tx: Tx) => {
     if (input.embedOrigin !== undefined) {
       const e = await checkEmbedOrigin(tx, input.businessId, input.embedOrigin);
       if ("error" in e) throw new PortalEmbedError(`embed_origin: ${e.error}`);
       embedOrigin = e.origin;
+      sizeQuery = await embedSizeQuery(tx, input.businessId, "portal");
     }
     await tx.insert(portalSessions).values({
       organizationId: input.organizationId,
@@ -191,7 +195,7 @@ export async function createPortalSession(input: {
     createdBy: input.createdBy ?? null,
     kind,
   });
-  return { publicId: psessId, accessToken, accessExpiresAt, expiresAt, embedOrigin };
+  return { publicId: psessId, accessToken, accessExpiresAt, expiresAt, embedOrigin, sizeQuery };
 }
 
 /**

@@ -210,6 +210,7 @@ export interface CheckoutFigures {
 
 const CHECKOUT_STEPS = [
   { key: "opened", label: "Opened the checkout" },
+  { key: "started", label: "Started entering details" },
   { key: "details", label: "Entered details" },
   { key: "payment", label: "Started payment" },
   { key: "completed", label: "Paid" },
@@ -278,11 +279,13 @@ export async function computeCheckoutReport(
       period: "c" | "p";
       bkey: string | null;
       opened: number;
+      started: number;
       details: number;
       payment: number;
       completed: number;
       abandoned: number;
       med_complete: number | null;
+      med_started: number | null;
       med_details: number | null;
       med_payment: number | null;
       med_paid: number | null;
@@ -295,13 +298,15 @@ export async function computeCheckoutReport(
       with x as (
         select case when s.first_viewed_at >= ${curStart}::timestamptz then 'c' else 'p' end as period,
                ${bkey} as bkey,
+               ${step.started} as started,
                ${step.details} as details,
                ${step.payment} as payment,
                ${step.completed} as completed,
                (${step.details} and s.completed_at is null
                  and (s.last_used_at is null or s.last_used_at <= ${ts(leftAt)}::timestamptz)) as abandoned,
                extract(epoch from (s.completed_at - s.first_viewed_at))::float as secs_complete,
-               extract(epoch from (s.details_submitted_at - s.first_viewed_at))::float as secs_details,
+               extract(epoch from (s.details_started_at - s.first_viewed_at))::float as secs_started,
+               extract(epoch from (s.details_submitted_at - coalesce(s.details_started_at, s.first_viewed_at)))::float as secs_details,
                extract(epoch from (s.payment_started_at - s.details_submitted_at))::float as secs_payment,
                extract(epoch from (s.completed_at - s.payment_started_at))::float as secs_paid,
                s.payment_attempt_count as attempts,
@@ -311,11 +316,13 @@ export async function computeCheckoutReport(
       )
       select period, bkey, grouping(bkey) = 1 as total,
              count(*)::int as opened,
+             count(*) filter (where started)::int as started,
              count(*) filter (where details)::int as details,
              count(*) filter (where payment)::int as payment,
              count(*) filter (where completed)::int as completed,
              count(*) filter (where abandoned)::int as abandoned,
              percentile_cont(0.5) within group (order by secs_complete) filter (where secs_complete >= 0) as med_complete,
+             percentile_cont(0.5) within group (order by secs_started) filter (where secs_started >= 0) as med_started,
              percentile_cont(0.5) within group (order by secs_details) filter (where secs_details >= 0) as med_details,
              percentile_cont(0.5) within group (order by secs_payment) filter (where secs_payment >= 0) as med_payment,
              percentile_cont(0.5) within group (order by secs_paid) filter (where secs_paid >= 0) as med_paid,
@@ -626,6 +633,12 @@ export async function computeCheckoutReport(
       revenueOf: money.convert,
     });
     const countryOptions = await trackedCountries(tx, businessId, "checkout", w.prev.start);
+    // "Started entering details" exists only from the first recorded start (0554).
+    const [startedRow] = (await tx.execute(sql`
+      select min(details_started_at) as since from checkout_sessions where business_id = ${businessId}::uuid`)) as unknown as Array<{
+      since: Date | string | null;
+    }>;
+    const startedSince = startedRow?.since ? new Date(startedRow.since).toISOString() : null;
 
     const linkOptions = (await tx.execute(sql`
       select public_id as id, name from payment_links where business_id = ${businessId}::uuid order by active desc, name`)) as unknown as Array<{
@@ -636,7 +649,8 @@ export async function computeCheckoutReport(
     const funnel = CHECKOUT_STEPS.map((st, i) => {
       const t = q1Total("c");
       const sessions = t ? (t as unknown as Record<string, number>)[st.key]! : 0;
-      const med = i === 0 ? null : [t?.med_details, t?.med_payment, t?.med_paid][i - 1];
+      const med =
+        i === 0 ? null : [t?.med_started, t?.med_details, t?.med_payment, t?.med_paid][i - 1];
       return {
         step: st.key,
         label: st.label,
@@ -693,6 +707,7 @@ export async function computeCheckoutReport(
       countries,
       time_to_complete: timeToComplete,
       tracking,
+      started_since: startedSince,
     };
   });
 }

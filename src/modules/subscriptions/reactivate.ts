@@ -803,11 +803,6 @@ async function checkReactivationIntent(input: {
       "payment_intent_wrong_purpose",
       `Payment intent ${piId} is a ${intent.purpose} intent. It cannot pay an invoice.`,
     );
-  if (intent.currency !== row.currency)
-    return refuse(
-      "payment_intent_currency_mismatch",
-      `Payment intent ${piId} is in ${intent.currency}, but the subscription bills in ${row.currency}`,
-    );
   if (intent.status !== "authorized")
     return refuse(
       "payment_intent_not_authorized",
@@ -823,6 +818,12 @@ async function checkReactivationIntent(input: {
     ...(input.quote?.couponCodes?.length ? { couponCodes: input.quote.couponCodes } : {}),
     ...(input.quote?.manualDiscount ? { manualDiscount: input.quote.manualDiscount } : {}),
   });
+  // The currency the new term bills in: a reactivation may switch it (`reactivationCurrency`).
+  if (intent.currency !== est.currency)
+    return refuse(
+      "payment_intent_currency_mismatch",
+      `Payment intent ${piId} is in ${intent.currency}, but the subscription bills in ${est.currency}`,
+    );
   const due = BigInt(est.amount_due_minor ?? est.total_minor);
   if (intent.amountMinor !== due)
     return refuse(

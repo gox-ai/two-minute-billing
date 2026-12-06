@@ -113,6 +113,7 @@ None.
 - Requires an `all`-mode key / portal admin (spans both partitions).
 
 ## Changelog
+- **2026-12-02** — The finished-copy email uses the branded operator layout: Copied / Failed / Not copied as a facts panel and a "View each item" button. Subject and idempotency key did not change.
 - **2026-07-06** — As-built baseline documented (post clone-program phases 0→H).
 - **2026-08-05** — The `tax_rates` section now copies the whole FOUR-LEVEL tax configuration —
   profiles → regions → components → state registrations — matched on natural keys (profile name,

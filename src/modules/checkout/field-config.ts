@@ -68,7 +68,7 @@ export type CheckoutFieldKey =
   | "invoice.po_number"
   | "shipping.address";
 
-const CHECKOUT_FIELD_KEYS: readonly CheckoutFieldKey[] = [
+export const CHECKOUT_FIELD_KEYS: readonly CheckoutFieldKey[] = [
   "customer.first_name",
   "customer.last_name",
   "customer.email",
@@ -87,7 +87,7 @@ const CHECKOUT_FIELD_KEYS: readonly CheckoutFieldKey[] = [
   "shipping.address",
 ];
 
-const FIELD_STATES: readonly CheckoutFieldState[] = ["show", "hide", "mandatory"];
+export const FIELD_STATES: readonly CheckoutFieldState[] = ["show", "hide", "mandatory"];
 
 /** The fully-resolved matrix: every key, always present. */
 export type CheckoutFieldConfig = Record<CheckoutFieldKey, CheckoutFieldState>;
@@ -143,6 +143,20 @@ export function resolveCheckoutFieldConfig(
     out[key] = resolveOne(raw?.[key], DEFAULT_CHECKOUT_FIELD_CONFIG[key]);
   }
   return out;
+}
+
+/**
+ * The matrix one checkout session uses: the business's stored config with the session's
+ * own keys laid over it, key by key. The ONE place a session's config is decided; every
+ * checkout path resolves through it so none can disagree.
+ */
+export function sessionFieldConfig(
+  biz: { checkoutFieldConfig?: unknown } | null | undefined,
+  override: unknown,
+): CheckoutFieldConfig {
+  const base = (biz?.checkoutFieldConfig ?? null) as StoredCheckoutFieldConfig | null;
+  const over = (override ?? null) as StoredCheckoutFieldConfig | null;
+  return resolveCheckoutFieldConfig({ checkoutFieldConfig: { ...base, ...over } });
 }
 
 /** Is this field required on the buyer's page? The route's single source of truth. */

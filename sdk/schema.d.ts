@@ -3058,7 +3058,7 @@ export interface paths {
         };
         /**
          * Get the allowed websites
-         * @description The websites that may show this business's checkout, customer portal and usage widget inside their own pages. The usage widget settings read the same list.
+         * @description The websites that may show this business's checkout, customer portal and usage widget inside their own pages, and the largest size of the checkout and portal pop-overs. The usage widget settings read the same list.
          */
         get: {
             parameters: {
@@ -3085,7 +3085,7 @@ export interface paths {
         };
         /**
          * Set the allowed websites
-         * @description Replaces the list of websites, as origins (scheme, host and port, for example `https://app.example.com`). https only; plain http is accepted only from a loopback origin, and a session may name a loopback origin in a test business only. A checkout or portal session names one of these in `embed_origin`. Removing a website stops its embeds on the next page load. At most 20.
+         * @description Replaces the list of websites, as origins (scheme, host and port, for example `https://app.example.com`). https only; plain http is accepted only from a loopback origin, and a session may name a loopback origin in a test business only. A checkout or portal session names one of these in `embed_origin`. Removing a website stops its embeds on the next page load. At most 20. Every field is optional, so you can change the pop-over sizes without sending the list; send at least one field. A size is a whole number of pixels (width 360 to 1600, height 480 to 1400), or `null` to use the default (checkout 480 by 760, portal 720 by 860). A pop-over is never larger than the visitor's screen, and a phone screen shows it full screen. The loader (`embed.js`) is the same for every business: the link that a session returns carries the size.
          */
         put: {
             parameters: {
@@ -3115,7 +3115,7 @@ export interface paths {
                         "application/json": components["schemas"]["EmbeddingSettings"];
                     };
                 };
-                /** @description A website is not a valid origin. `param` names it. */
+                /** @description A website or a size is not valid. `param` names it. */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -8475,6 +8475,89 @@ export interface paths {
                             company?: string;
                             /** @description The phone number. */
                             phone?: string;
+                        };
+                        /** @description mode='create' and 'purchase' only. Field states for this checkout only. Each key you send replaces the business's checkout field setting for that field; keys you omit keep the business setting. Use it to ask for a street address on one kind of order and not on another. The same locks apply as for the business setting (for example, the state stays required while GST is set up), so a state that breaks a lock is refused with 400. Unknown keys and states are refused. */
+                        field_config?: {
+                            /**
+                             * @description The first name.
+                             * @enum {string}
+                             */
+                            "customer.first_name"?: "show" | "hide" | "mandatory";
+                            /**
+                             * @description The last name.
+                             * @enum {string}
+                             */
+                            "customer.last_name"?: "show" | "hide" | "mandatory";
+                            /**
+                             * @description The customer's email address.
+                             * @enum {string}
+                             */
+                            "customer.email"?: "show" | "hide" | "mandatory";
+                            /**
+                             * @description The field config's phone number.
+                             * @enum {string}
+                             */
+                            "customer.phone"?: "show" | "hide" | "mandatory";
+                            /**
+                             * @description The company name.
+                             * @enum {string}
+                             */
+                            "customer.company"?: "show" | "hide" | "mandatory";
+                            /**
+                             * @description The customer's tax registration number.
+                             * @enum {string}
+                             */
+                            "customer.tax_registration_number"?: "show" | "hide" | "mandatory";
+                            /**
+                             * @description First line of the address.
+                             * @enum {string}
+                             */
+                            "billing.line1"?: "show" | "hide" | "mandatory";
+                            /**
+                             * @description Second line of the address.
+                             * @enum {string}
+                             */
+                            "billing.line2"?: "show" | "hide" | "mandatory";
+                            /**
+                             * @description Third line of the address.
+                             * @enum {string}
+                             */
+                            "billing.line3"?: "show" | "hide" | "mandatory";
+                            /**
+                             * @description The city.
+                             * @enum {string}
+                             */
+                            "billing.city"?: "show" | "hide" | "mandatory";
+                            /**
+                             * @description The state or region.
+                             * @enum {string}
+                             */
+                            "billing.state"?: "show" | "hide" | "mandatory";
+                            /**
+                             * @description The billing.state code.
+                             * @enum {string}
+                             */
+                            "billing.state_code"?: "show" | "hide" | "mandatory";
+                            /**
+                             * @description The postal code.
+                             * @enum {string}
+                             */
+                            "billing.postal_code"?: "show" | "hide" | "mandatory";
+                            /**
+                             * @description The country (ISO-3166 alpha-2 code).
+                             * @enum {string}
+                             */
+                            "billing.country"?: "show" | "hide" | "mandatory";
+                            /**
+                             * @description The purchase order number.
+                             * @enum {string}
+                             */
+                            "invoice.po_number"?: "show" | "hide" | "mandatory";
+                            /**
+                             * @description The shipping.address.
+                             * @enum {string}
+                             */
+                            "shipping.address"?: "show" | "hide" | "mandatory";
                         };
                     };
                 };
@@ -35541,6 +35624,202 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/businesses/{biz}/subscriptions/{sub}/checkout_sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a subscription's open checkout links
+         * @description The subscription's checkout sessions a buyer can still complete: open, not expired and not revoked, newest first, at most 50. Each item carries its price's currency, so a link minted before a currency change shows it. Revoke one with POST /v1/businesses/{biz}/checkout_sessions/{id}/revoke.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                    /** @description Subscription id (sub_…) */
+                    sub: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Open checkout sessions */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /**
+                             * @description The object type; always `list`.
+                             * @enum {string}
+                             */
+                            object?: "list";
+                            /** @description Whether more rows exist after this page. */
+                            has_more?: boolean;
+                            /** @description The rows on this page. */
+                            data?: ({
+                                /**
+                                 * @description The object type; always `checkout_session`.
+                                 * @enum {string}
+                                 */
+                                object?: "checkout_session";
+                                /** @description The checkout session's id. */
+                                id?: string;
+                                /**
+                                 * @description The mode.
+                                 * @enum {string}
+                                 */
+                                mode?: "create" | "change" | "purchase";
+                                /**
+                                 * @description The checkout session's status.
+                                 * @enum {string}
+                                 */
+                                status?: "open";
+                                /** @description The reactivate. */
+                                reactivate?: boolean;
+                                /** @description The items. */
+                                items?: {
+                                    /** @description The price's id (a slug id, e.g. `pro-monthly-usd`). */
+                                    price?: string;
+                                    /** @description The quantity. */
+                                    quantity?: number;
+                                    /** @description The item's currency (ISO-4217 code). */
+                                    currency?: string;
+                                }[];
+                                /** @description The coupons. */
+                                coupons?: string[];
+                                /**
+                                 * Format: date-time
+                                 * @description When the checkout session was created (ISO-8601 UTC).
+                                 */
+                                created_at?: string;
+                                /**
+                                 * Format: date-time
+                                 * @description When the checkout session expires (ISO-8601 UTC).
+                                 */
+                                expires_at?: string;
+                            })[];
+                        };
+                    };
+                };
+                /** @description No such subscription */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/businesses/{biz}/subscriptions/{sub}/edit_cancelled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change a cancelled subscription's items without reactivating it
+         * @description Replaces the line items of a cancelled subscription. Nothing is billed and the subscription stays cancelled. The next reactivation, restart checkout or portal restart bills these items. Items in another currency move the subscription to that currency; this is refused while unbilled charges, an unpaid invoice or a fixed-amount coupon remain in the old currency.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Safely retry writes — repeats return the original response. If a write FAILED after it had already taken effect, that failure is what repeats: the key is spent, and a new attempt needs a new key. */
+                    "Idempotency-Key"?: string;
+                };
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                    /** @description Subscription id (sub_…) */
+                    sub: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description The full item list: a recurring plan price and any add-ons. */
+                        items: ({
+                            /** @description Price id */
+                            price: string;
+                            /** @description The quantity. */
+                            quantity?: number;
+                            /** @description Custom unit price in minor units (flat or per-unit prices) */
+                            unit_price_minor?: number | null;
+                            /** @description The free quantity. */
+                            free_quantity?: number | null;
+                            /** @description The billing cycles. */
+                            billing_cycles?: number | null;
+                        })[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Subscription"];
+                    };
+                };
+                /** @description Not cancelled, an unknown price, mixed currencies, or money still owed in the old currency */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description No such subscription */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Idempotency-Key conflict — the key is already in flight, or was reused with a different request payload. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/businesses/{biz}/subscriptions/{sub}/manual_discount": {
         parameters: {
             query?: never;
@@ -40245,7 +40524,7 @@ export interface paths {
                             /** @description Days before a scheduled resume: `subscription_resume_reminder`. [] (default) is off. */
                             resume?: number[];
                         } | null;
-                        /** @description Which checkout fields show, hide, or are required. Absent keys resolve to defaults that are not uniform: billing.line1, billing.city, billing.state_code, billing.postal_code and billing.country are mandatory, everything else shows, and invoice.po_number is hidden (and still gated by storefront_config.collect_po_number). A mandatory region or postal code applies only where the country has one. billing.country may be hide: the checkout then asks for no postal code, city or state either, and with customer.first_name also hide it asks for the email only. While the business has a live tax region, billing.country must stay mandatory, and while it has a GST region billing.state_code must too (400 otherwise; see `address_field_locks`). Making billing.postal_code mandatory is also the AVS/ZIP-verification control, since AVS is checked gateway-side. When the business takes payments through a Stripe account in India, billing.country must stay mandatory, customer.first_name and billing.line1 cannot be hide, and a buyer outside India must give billing.line1 whatever this config says: Stripe refuses a foreign card without the buyer's name and street address (see `address_field_locks.gateway_address`). With storefront_config.fill_export_street on, billing.line1 may be hide and billing.postal_code and billing.city cannot (see `address_field_locks.gateway_street_fill`). With billing.line1 hide, the buyer's page also hides billing.line2 and billing.line3; their stored values are kept. */
+                        /** @description Which checkout fields show, hide, or are required. Absent keys resolve to defaults that are not uniform: billing.line1, billing.city, billing.state_code, billing.postal_code and billing.country are mandatory, everything else shows, and invoice.po_number is hidden (and still gated by storefront_config.collect_po_number). A mandatory region or postal code applies only where the country has one. billing.country may be hide: the checkout then asks for no postal code, city or state either, and with customer.first_name also hide it asks for the email only. While the business has a live tax region, billing.country must stay mandatory, and while it has a GST region billing.state_code must too (400 otherwise; see `address_field_locks`). Making billing.postal_code mandatory is also the AVS/ZIP-verification control, since AVS is checked gateway-side. When the business takes payments through a Stripe account in India, billing.country must stay mandatory, customer.first_name and billing.line1 cannot be hide, and a buyer outside India must give billing.line1 whatever this config says: Stripe refuses a foreign card without the buyer's name and street address (see `address_field_locks.gateway_address`). With storefront_config.fill_export_street on, billing.line1 may be hide and billing.postal_code and billing.city cannot (see `address_field_locks.gateway_street_fill`). With billing.line1 hide, the buyer's page also hides billing.line2 and billing.line3; their stored values are kept. Under the GST lock, billing.state_code may be hide, and under the street fill billing.city may be hide, when billing.postal_code is mandatory: the save fills them from the postal code (the postal code's state wins over a sent one), and the buyer's page asks for them only when the postal code is not in the postal data. */
                         checkout_field_config?: {
                             /**
                              * @description Whether checkout shows, hides or requires the customer's first name.
@@ -40328,7 +40607,7 @@ export interface paths {
                              */
                             "shipping.address"?: "show" | "hide" | "mandatory";
                         } | null;
-                        /** @description Which billing-detail fields the buyer portal shows, hides, requires, or shows read-only. Absent keys resolve to defaults: customer.first_name, billing.state_code, billing.postal_code and billing.country are mandatory, everything else shows. A portal save keeps the stored value of every hide or read_only key; billing.state and billing.state_code are one region, kept only when both are hide or read_only. A hidden customer.first_name means no billing name is required. The tax and gateway rules of checkout_field_config apply here too. With billing.line1 hide, the buyer's page also hides billing.line2 and billing.line3; their stored values are kept. */
+                        /** @description Which billing-detail fields the buyer portal shows, hides, requires, or shows read-only. Absent keys resolve to defaults: customer.first_name, billing.state_code, billing.postal_code and billing.country are mandatory, everything else shows. A portal save keeps the stored value of every hide or read_only key; billing.state and billing.state_code are one region, kept only when both are hide or read_only. A hidden customer.first_name means no billing name is required. The tax and gateway rules of checkout_field_config apply here too. With billing.line1 hide, the buyer's page also hides billing.line2 and billing.line3; their stored values are kept. Under the GST lock, billing.state_code may be hide, and under the street fill billing.city may be hide, when billing.postal_code is mandatory: the save fills them from the postal code (the postal code's state wins over a sent one), and the buyer's page asks for them only when the postal code is not in the postal data. */
                         portal_field_config?: {
                             /** @description Whether the portal shows, hides, requires or locks the customer's first name. */
                             "customer.first_name"?: components["schemas"]["PortalFieldState"];
@@ -40390,8 +40669,10 @@ export interface paths {
                             hide_zero_value_lines?: boolean;
                             /** @description Whether checkout asks for a purchase order number. */
                             collect_po_number?: boolean;
-                            /** @description India Stripe accounts only. When true, a buyer outside India who leaves billing.line1 empty is sent to Stripe with their city and state as line 1, so Stripe does not refuse the foreign card for a missing street. The business accepts that this is the address Stripe reports for the export. billing.line1 may then be hidden; billing.postal_code and billing.city must stay visible (`address_field_locks.gateway_street_fill`). Default false. */
+                            /** @description India Stripe accounts only. When true, a buyer outside India who leaves billing.line1 empty is sent to Stripe with their city and state as line 1, so Stripe does not refuse the foreign card for a missing street. The business accepts that this is the address Stripe reports for the export. billing.line1 may then be hidden; billing.postal_code and billing.city must stay visible (`address_field_locks.gateway_street_fill`), except that billing.city may be hide while billing.postal_code is mandatory, when it is filled from the postal code. Default false. */
                             fill_export_street?: boolean;
+                            /** @description When true, the one-page checkout and the portal's add-card form show the payment form at once, before the buyer's details are saved. Stripe's card fields take the card while the buyer fills the details; the payment intent is made at Pay with the final amount. A gateway with its own payment window shows its Pay button, disabled until the details are saved. Default false. */
+                            payment_form_early?: boolean;
                             /**
                              * Format: uri
                              * @description The URL checkout returns to after a payment, when the request has none.
@@ -43318,14 +43599,31 @@ export interface components {
             object?: "embedding_settings";
             /** @description The embedding settings's origins. */
             origins?: string[];
+            /** @description The largest width of the checkout pop-over, in pixels (360 to 1600). Null = the default, 480. */
+            checkout_max_width?: number | null;
+            /** @description The largest height of the checkout pop-over, in pixels (480 to 1400). Null = the default, 760. */
+            checkout_max_height?: number | null;
+            /** @description The largest width of the portal pop-over, in pixels (360 to 1600). Null = the default, 720. */
+            portal_max_width?: number | null;
+            /** @description The largest height of the portal pop-over, in pixels (480 to 1400). Null = the default, 860. */
+            portal_max_height?: number | null;
             /** @description Where the page loads `embed.js` from: this API's public URL (ADVERTISED_API_URL). Null when it is not set. */
             script_url?: string | null;
             /** @description The Subresource Integrity hash for the script tag's `integrity` attribute. */
             script_integrity?: string;
         };
+        /** @description Every field is optional. Send at least one. */
         EmbeddingSettingsUpdate: {
             /** @description The embedding settings's origins. */
-            origins: string[];
+            origins?: string[];
+            /** @description The largest width of the checkout pop-over, in pixels (360 to 1600). Null = the default, 480. */
+            checkout_max_width?: number | null;
+            /** @description The largest height of the checkout pop-over, in pixels (480 to 1400). Null = the default, 760. */
+            checkout_max_height?: number | null;
+            /** @description The largest width of the portal pop-over, in pixels (360 to 1600). Null = the default, 720. */
+            portal_max_width?: number | null;
+            /** @description The largest height of the portal pop-over, in pixels (480 to 1400). Null = the default, 860. */
+            portal_max_height?: number | null;
         };
         SpendLimit: {
             /**
@@ -45928,11 +46226,11 @@ export interface components {
         AddressFieldLocks: {
             /** @description The business has a live tax region. */
             country: boolean;
-            /** @description The business has a live GST region. */
+            /** @description The business has a live GST region. billing.state_code stays mandatory, or hide while billing.postal_code is mandatory: the state is then filled from the postal code. */
             state_code: boolean;
             /** @description The business takes payments through a Stripe account in India, which needs the name, street address and country of a buyer outside India. billing.country stays mandatory, and customer.first_name and billing.line1 cannot be hide, or read_only in the portal (see `gateway_street_fill` for the exception). */
             gateway_address: boolean;
-            /** @description With gateway_address: the business turned on storefront_config.fill_export_street, so the street sent to Stripe is built from the buyer's city and state (or postal code). billing.line1 may then be hide, and customer.first_name, billing.postal_code and billing.city cannot be hide, or read_only in the portal. */
+            /** @description With gateway_address: the business turned on storefront_config.fill_export_street, so the street sent to Stripe is built from the buyer's city and state (or postal code). billing.line1 may then be hide, and customer.first_name, billing.postal_code and billing.city cannot be hide, or read_only in the portal. billing.city may be hide while billing.postal_code is mandatory: it is then filled from the postal code. */
             gateway_street_fill: boolean;
         };
         /** @description One currency's exchange rate and where it came from. Reporting and the per-invoice snapshot only — no rate here ever decides what a customer is charged. */
@@ -48137,6 +48435,8 @@ export interface components {
             recurring_amount_minor?: number | null;
             /** @description DERIVED, read-only: this subscription's lifetime net billed revenue in its currency. Before tax, less discounts, promotional and plan credits, usage paid by a credit pack at its cost, and credit notes. Credit notes are deducted on their own issue date, so the total can be negative. Emitted by GET (detail) only. */
             readonly revenue_billed_minor?: number;
+            /** @description DERIVED, read-only: the currency of `revenue_billed_minor` and `revenue_to_date_minor`. The subscription's currency, or, when it has no revenue in that currency, the currency its past revenue is in (a cancelled subscription can move to another currency). Emitted by GET (detail) only. */
+            readonly revenue_currency?: string;
             /** @description DERIVED, read-only: cash collected on this subscription's invoices, in its currency — succeeded payments minus succeeded refunds, tax included. Credit applied to its invoices is excluded: promotional credit, plan credits, credit pack credit and account credit. A credit note reduces it only when it is refunded as money. This is cash, not `revenue_billed` (net, before tax). Emitted by GET (detail) only. */
             readonly revenue_to_date_minor?: number;
             /** @description How many of this subscription's invoices received a succeeded payment. */
@@ -53158,6 +53458,10 @@ export interface components {
              * @example https://app.example.com
              */
             embed_origin?: string;
+            /** @description The field states you set for this checkout, as sent, or null. */
+            field_config?: {
+                [key: string]: "show" | "hide" | "mandatory";
+            } | null;
             /**
              * @description The bearer token for the checkout link. We never store it, so save it now.
              * @example cstk_XXXXXXXXXXXXXXXXXXXXXXXX
@@ -53269,6 +53573,10 @@ export interface components {
             /** @description Your key-value data. */
             metadata?: {
                 [key: string]: unknown;
+            } | null;
+            /** @description The field states set for this checkout, or null. */
+            field_config?: {
+                [key: string]: "show" | "hide" | "mandatory";
             } | null;
             /** @description The customer fields that the session pre-fills. */
             customer_prefill?: {
@@ -55028,6 +55336,11 @@ export interface components {
             countries?: Record<string, never>[];
             /** @description Time from opened to paid. */
             time_to_complete?: Record<string, never>[];
+            /**
+             * @description The first time any checkout of the business recorded the funnel step Started entering details; null before any did. Sessions opened earlier count at that step only when they entered details.
+             * @example 2026-12-03T00:00:00.000Z
+             */
+            started_since?: string | null;
             /** @description First-party visit tracking over the window (sessions whose page ran in a browser). */
             tracking?: {
                 /**

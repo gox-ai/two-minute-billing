@@ -8,13 +8,20 @@
  *  - `restart_price`: `current` bills today's catalogue price, `keep` the frozen one
  *  - a replayed Idempotency-Key returns the same checkout
  *  - a pending charge on the cancelled subscription is quoted and charged with the new term
+ *  - a restart link may move the subscription to another currency: only with an exhaustive
+ *    item list, refused while money is still owed in the old one, and billed in the new one
+ *  - Save on a cancelled subscription (`edit_cancelled`): new lines and currency, still
+ *    cancelled, nothing billed, no MRR movement, the churn loss stays in its own currency, no
+ *    customer email; a later restart bills the saved lines; an active subscription is refused
+ *  - a subscription's open checkout links are listed with their currency, and a revoked one
+ *    leaves the list and no longer opens
  *
  *   pnpm verify:portal-restart
  */
 import { and, desc, eq } from "drizzle-orm";
 import { buildApp } from "@/index";
 import { withTenant, closeDb, systemDb } from "@/platform/db";
-import { createOrganization, createBusiness } from "@/modules/tenancy/service";
+import { createOrganization, createBusiness, createApiKey } from "@/modules/tenancy/service";
 import { createGatewayAccount } from "@/modules/gateway/service";
 import { createProduct, createPrice, setDifferentialPrice } from "@/modules/catalog/service";
 import {
@@ -24,14 +31,23 @@ import {
   setCheckoutCustomer,
   completeCheckout,
 } from "@/modules/checkout/service";
-import { cancelSubscription, cancelSubscriptionWithOptions } from "@/modules/subscriptions/service";
+import {
+  cancelSubscription,
+  cancelSubscriptionWithOptions,
+  editCancelledSubscription,
+  SubscriptionError,
+} from "@/modules/subscriptions/service";
+import { computeCancellationAnalytics } from "@/modules/metrics/cancellations";
+import { emailTypeForEvent } from "@/modules/emails/outbox";
 import { addAdHocCharge } from "@/modules/subscriptions/items";
 import { createPortalSession } from "@/modules/customer-portal/service";
 import { clearPublicRateLimits } from "./lib/rate-limit-reset";
 import {
   businesses,
   checkoutSessions,
+  events,
   invoices,
+  mrrMovements,
   prices,
   subscriptionItems,
   subscriptions,
@@ -541,6 +557,231 @@ ok(
   ok(
     `pending charge, saved card: reactivated and billed what was quoted (${yErr || "ok"}; got ${yInv?.totalMinor} ${yInv?.status})`,
     !yErr && Number(yInv?.amountDueMinor) === quoted && yInv?.status === "paid",
+  );
+}
+
+// ── A restart link that moves the subscription to another currency ──────────────
+{
+  const eur = await createPrice({
+    organizationId: orgId,
+    businessId: biz.id,
+    productId: product.id,
+    type: "recurring",
+    model: "flat",
+    currency: "EUR",
+    amountMinor: 4500,
+    interval: "month",
+  });
+  const e = await endedSubscriber("restart-eur@example.com");
+  const switchLink = (subPublicId: string, replaceItemsList: boolean) =>
+    createCheckoutSession({
+      organizationId: orgId,
+      businessId: biz.id,
+      mode: "change",
+      subscriptionId: subPublicId,
+      reactivate: true,
+      replaceItemsList,
+      items: [{ price: eur.publicId, quantity: 1 }],
+    });
+  const merged = await switchLink(e.sub.publicId, false).catch((err: Error) => err);
+  ok(
+    `currency: a merged item list is refused (${(merged as Error).message})`,
+    merged instanceof Error && /replace_items_list/.test(merged.message),
+  );
+  const link = await switchLink(e.sub.publicId, true);
+  const ectx = await resolveCheckoutSession(link.token);
+  await completeCheckout(ectx!, { paymentMethodToken: "tok_4242" });
+  const [moved] = await withTenant(orgId, (tx) =>
+    tx.select().from(subscriptions).where(eq(subscriptions.id, e.sub.id)),
+  );
+  const [eInv] = await withTenant(orgId, (tx) =>
+    tx
+      .select()
+      .from(invoices)
+      .where(eq(invoices.subscriptionId, e.sub.id))
+      .orderBy(desc(invoices.createdAt))
+      .limit(1),
+  );
+  ok(
+    `currency: the subscription restarts in EUR (got ${moved?.status} ${moved?.currency})`,
+    moved?.status === "active" && moved.currency === "EUR",
+  );
+  ok(
+    `currency: the new term is billed and paid in EUR (got ${eInv?.totalMinor} ${eInv?.currency} ${eInv?.status})`,
+    Number(eInv?.totalMinor) === 4500 && eInv?.currency === "EUR" && eInv.status === "paid",
+  );
+
+  // Money still pending in USD keeps the subscription in USD.
+  const s = await createCheckoutSession({
+    organizationId: orgId,
+    businessId: biz.id,
+    priceId: price.publicId,
+  });
+  const sctx = await resolveCheckoutSession(s.token);
+  const cus = await setCheckoutCustomer(sctx!, { email: "restart-eur-owing@example.com" });
+  await completeCheckout(sctx!, { paymentMethodToken: "tok_4242" });
+  const [owing] = await withTenant(orgId, (tx) =>
+    tx.select().from(subscriptions).where(eq(subscriptions.customerId, cus.id)),
+  );
+  await addAdHocCharge({
+    organizationId: orgId,
+    businessId: biz.id,
+    subscriptionId: owing!.id,
+    description: "Setup",
+    amountMinor: 1000,
+    priceId: price.id,
+    invoiceNow: false,
+    now: new Date(),
+  });
+  await cancelSubscriptionWithOptions({
+    organizationId: orgId,
+    businessId: biz.id,
+    subscriptionId: owing!.id,
+    now: new Date(),
+    cancelOption: "immediately",
+  });
+  const blocked = await switchLink(owing!.publicId, true).catch((err: Error) => err);
+  ok(
+    `currency: refused at mint while unbilled charges remain in USD (${(blocked as Error).message})`,
+    blocked instanceof Error && /unbilled charges in USD/.test(blocked.message),
+  );
+
+  // ── Save: change a cancelled subscription without restarting it ──
+  const f = await endedSubscriber("restart-save@example.com");
+  const movesOf = (id: string) =>
+    withTenant(orgId, (tx) =>
+      tx.select().from(mrrMovements).where(eq(mrrMovements.subscriptionId, id)),
+    );
+  const invoicesOf = (id: string) =>
+    withTenant(orgId, (tx) => tx.select().from(invoices).where(eq(invoices.subscriptionId, id)));
+  const movesBefore = (await movesOf(f.sub.id)).length;
+  const invBefore = (await invoicesOf(f.sub.id)).length;
+  const { secret: apiKey } = await createApiKey(orgId, "test");
+  const api = (method: string, path: string, body?: unknown) =>
+    fetch(`${base}/v1/businesses/${biz.publicId}${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        ...(body
+          ? { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() }
+          : {}),
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    }).then(async (r) => ({ status: r.status, json: (await r.json()) as Record<string, unknown> }));
+  const savedRes = await api("POST", `/subscriptions/${f.sub.publicId}/edit_cancelled`, {
+    items: [{ price: eur.publicId, quantity: 1 }],
+  });
+  ok(
+    `save: the route answers 200 with the subscription (got ${savedRes.status} ${savedRes.json.currency})`,
+    savedRes.status === 200 && savedRes.json.currency === "EUR",
+  );
+  const detail = await api("GET", `/subscriptions/${f.sub.publicId}`);
+  ok(
+    `save: the revenue figures stay in USD, where the history is (got ${detail.json.revenue_currency} ${detail.json.revenue_billed_minor})`,
+    detail.json.revenue_currency === "USD" && Number(detail.json.revenue_billed_minor) > 0,
+  );
+  const [saved] = await withTenant(orgId, (tx) =>
+    tx.select().from(subscriptions).where(eq(subscriptions.id, f.sub.id)),
+  );
+  const savedItems = await withTenant(orgId, (tx) =>
+    tx
+      .select({ price: prices.publicId })
+      .from(subscriptionItems)
+      .innerJoin(prices, eq(prices.id, subscriptionItems.priceId))
+      .where(eq(subscriptionItems.subscriptionId, f.sub.id)),
+  );
+  ok(
+    `save: still cancelled, now in EUR with the EUR line (got ${saved?.status} ${saved?.currency} ${savedItems.map((i) => i.price)})`,
+    saved?.status === "cancelled" &&
+      saved.currency === "EUR" &&
+      savedItems.length === 1 &&
+      savedItems[0]!.price === eur.publicId,
+  );
+  ok(
+    "save: nothing billed and no MRR movement",
+    (await invoicesOf(f.sub.id)).length === invBefore &&
+      (await movesOf(f.sub.id)).length === movesBefore,
+  );
+  const lost = await computeCancellationAnalytics(orgId, biz.id, { filters: [] });
+  ok(
+    `save: the churn loss stays in USD (by currency: ${JSON.stringify(lost.totals.mrr_lost_by_currency)})`,
+    !("EUR" in lost.totals.mrr_lost_by_currency) && "USD" in lost.totals.mrr_lost_by_currency,
+  );
+  const [changed] = await withTenant(orgId, (tx) =>
+    tx
+      .select()
+      .from(events)
+      .where(and(eq(events.businessId, biz.id), eq(events.type, "subscription_changed")))
+      .orderBy(desc(events.createdAt))
+      .limit(1),
+  );
+  ok(
+    "save: a subscription_changed event, and no customer email for it",
+    !!changed && emailTypeForEvent(changed as never) === null,
+  );
+
+  // A restart that names no lines bills the saved ones.
+  const plain = await createCheckoutSession({
+    organizationId: orgId,
+    businessId: biz.id,
+    mode: "change",
+    subscriptionId: f.sub.publicId,
+    reactivate: true,
+  });
+  await completeCheckout((await resolveCheckoutSession(plain.token))!, {
+    paymentMethodToken: "tok_4242",
+  });
+  const [fInv] = await withTenant(orgId, (tx) =>
+    tx
+      .select()
+      .from(invoices)
+      .where(eq(invoices.subscriptionId, f.sub.id))
+      .orderBy(desc(invoices.createdAt))
+      .limit(1),
+  );
+  ok(
+    `save: a later restart bills the saved EUR line (got ${fInv?.totalMinor} ${fInv?.currency} ${fInv?.status})`,
+    Number(fInv?.totalMinor) === 4500 && fInv?.currency === "EUR" && fInv.status === "paid",
+  );
+  const active = await editCancelledSubscription({
+    organizationId: orgId,
+    businessId: biz.id,
+    subscriptionId: f.sub.id,
+    items: [{ price: price.publicId, quantity: 1 }],
+  }).catch((err: Error) => err);
+  ok(
+    `save: refused on an active subscription (${(active as Error).message})`,
+    active instanceof SubscriptionError,
+  );
+
+  // Open links on a subscription: listed with their currency, and revoked.
+  const g = await endedSubscriber("restart-links@example.com");
+  const stale = await createCheckoutSession({
+    organizationId: orgId,
+    businessId: biz.id,
+    mode: "change",
+    subscriptionId: g.sub.publicId,
+    reactivate: true,
+    replaceItemsList: true,
+    items: [{ price: eur.publicId, quantity: 1 }],
+  });
+  const listed = await api("GET", `/subscriptions/${g.sub.publicId}/checkout_sessions`);
+  const rows = (listed.json.data ?? []) as Array<{
+    id: string;
+    reactivate: boolean;
+    items: Array<{ price: string; currency: string }>;
+  }>;
+  const mine = rows.find((r) => r.id === stale.publicId);
+  ok(
+    `links: the open restart link is listed with its currency (got ${listed.status} ${mine?.items.map((i) => i.currency)})`,
+    listed.status === 200 && mine?.reactivate === true && mine.items[0]?.currency === "EUR",
+  );
+  const revoked = await api("POST", `/checkout_sessions/${stale.publicId}/revoke`, {});
+  const after = await api("GET", `/subscriptions/${g.sub.publicId}/checkout_sessions`);
+  const gone = await resolveCheckoutSession(stale.token);
+  ok(
+    `links: a revoked link leaves the list and no longer opens (revoke ${revoked.status}, ${(after.json.data as unknown[]).length} left)`,
+    revoked.status === 200 && (after.json.data as unknown[]).length === 0 && !gone,
   );
 }
 

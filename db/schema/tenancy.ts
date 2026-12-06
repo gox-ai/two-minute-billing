@@ -589,6 +589,11 @@ export const businesses = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::text[]`),
+    // 0553: ceilings (px) for the embedded checkout and portal pop-overs; null = the loader's default.
+    embedCheckoutMaxWidth: integer("embed_checkout_max_width"),
+    embedCheckoutMaxHeight: integer("embed_checkout_max_height"),
+    embedPortalMaxWidth: integer("embed_portal_max_width"),
+    embedPortalMaxHeight: integer("embed_portal_max_height"),
     // 0477: set when the first limit, alert, auto top-up or threshold is created; until then
     // ingest skips the usage-control dirty mark.
     usageControlsActive: boolean("usage_controls_active").notNull().default(false),

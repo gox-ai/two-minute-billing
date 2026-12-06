@@ -851,6 +851,8 @@ const DECLINE_LABEL: Record<string, string> = {
   lost_card: "Card reported lost",
   pickup_card: "The bank asked to keep the card",
   card_restricted: "The card cannot be used for this payment",
+  // Stripe India, a buyer abroad: the gateway needs the customer's name and street address.
+  billing_details_required: "The gateway needs the customer's billing name and street address",
   authentication_required: "The customer must authenticate the payment",
   network_do_not_retry: "The bank asked us not to try again",
   processing_error: "Gateway processing error",

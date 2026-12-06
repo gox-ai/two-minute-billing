@@ -639,6 +639,7 @@ async function sendMemberSummary(
     baseUrl: baseUrl(),
     timezone: s.timezone,
     now: at,
+    recipientName: m.name,
   });
   // One digest per business; the page shows the rest from `?also=`.
   const also = digestIds.slice(1).map((d) => d.id);

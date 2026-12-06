@@ -11,7 +11,7 @@
 -- graphile_worker.add_job()), apply this file once, record the cut below in
 -- drizzle.__drizzle_migrations, then apply the migrations newer than the cut.
 --
--- baseline-cut: 0552_bulk_exports 1796201000000
+-- baseline-cut: 0555_checkout_session_field_config 1796209200000
 --
 
 -- withTenant switches to this role; the grants below are what it may touch.
@@ -1066,6 +1066,10 @@ CREATE TABLE "public"."businesses" (
     "max_customer_coupon_codes" smallint DEFAULT 1 NOT NULL,
     "button_text_color" "text",
     "embed_origins" "text"[] DEFAULT '{}'::"text"[] NOT NULL,
+    "embed_checkout_max_width" integer,
+    "embed_checkout_max_height" integer,
+    "embed_portal_max_width" integer,
+    "embed_portal_max_height" integer,
     CONSTRAINT "businesses_billing_mode_ck" CHECK ((((("anchor_granularity" = 'instant'::"text") AND ("proration_granularity" = 'exact'::"text")) OR (("anchor_granularity" = 'instant'::"text") AND ("proration_granularity" = 'whole_day'::"text"))) OR (("anchor_granularity" = 'day'::"text") AND ("proration_granularity" = 'whole_day'::"text")))),
     CONSTRAINT "businesses_brand_color_hex" CHECK ((("brand_color" IS NULL) OR ("brand_color" ~ '^#[0-9A-Fa-f]{6}$'::"text"))),
     CONSTRAINT "businesses_button_text_color_hex" CHECK ((("button_text_color" IS NULL) OR ("button_text_color" ~ '^#[0-9A-Fa-f]{6}$'::"text"))),
@@ -1222,6 +1226,8 @@ CREATE TABLE "public"."checkout_sessions" (
     "charge_payment_intent" "text",
     "charge_completion" "jsonb",
     "embed_origin" "text",
+    "details_started_at" timestamp with time zone,
+    "field_config" "jsonb",
     CONSTRAINT "checkout_sessions_device_class_ck" CHECK ((("device_class" IS NULL) OR ("device_class" = ANY (ARRAY['mobile'::"text", 'tablet'::"text", 'desktop'::"text"])))),
     CONSTRAINT "checkout_sessions_layout_ck" CHECK ((("layout" IS NULL) OR ("layout" = ANY (ARRAY['steps'::"text", 'one_page'::"text"])))),
     CONSTRAINT "checkout_sessions_mode_target_ck" CHECK (((("mode" = ANY (ARRAY['create'::"text", 'purchase'::"text"])) AND ("subscription_id" IS NULL)) OR (("mode" = 'change'::"text") AND ("subscription_id" IS NOT NULL))))
@@ -6124,31 +6130,6 @@ PARTITION BY RANGE ("timestamp");
 
 
 --
--- Name: usage_events_y2026m09; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE "public"."usage_events_y2026m09" (
-    "id" "uuid" DEFAULT "public"."uuid_v7"() NOT NULL,
-    "organization_id" "uuid" NOT NULL,
-    "business_id" "uuid" NOT NULL,
-    "customer_id" "uuid",
-    "customer_key" "text" NOT NULL,
-    "event_name" "text" NOT NULL,
-    "properties" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
-    "timestamp" timestamp with time zone NOT NULL,
-    "key" "text" NOT NULL,
-    "amount" numeric,
-    "cost" numeric,
-    "currency" character(3),
-    "matched_at" timestamp with time zone,
-    "voided_at" timestamp with time zone,
-    "void_reason" "text",
-    "refused_at" timestamp with time zone,
-    CONSTRAINT "usage_events_key_check" CHECK ((("char_length"("key") >= 1) AND ("char_length"("key") <= 255)))
-);
-
-
---
 -- Name: usage_events_y2026m10; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -6228,6 +6209,31 @@ CREATE TABLE "public"."usage_events_y2026m12" (
 --
 
 CREATE TABLE "public"."usage_events_y2027m01" (
+    "id" "uuid" DEFAULT "public"."uuid_v7"() NOT NULL,
+    "organization_id" "uuid" NOT NULL,
+    "business_id" "uuid" NOT NULL,
+    "customer_id" "uuid",
+    "customer_key" "text" NOT NULL,
+    "event_name" "text" NOT NULL,
+    "properties" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
+    "timestamp" timestamp with time zone NOT NULL,
+    "key" "text" NOT NULL,
+    "amount" numeric,
+    "cost" numeric,
+    "currency" character(3),
+    "matched_at" timestamp with time zone,
+    "voided_at" timestamp with time zone,
+    "void_reason" "text",
+    "refused_at" timestamp with time zone,
+    CONSTRAINT "usage_events_key_check" CHECK ((("char_length"("key") >= 1) AND ("char_length"("key") <= 255)))
+);
+
+
+--
+-- Name: usage_events_y2027m02; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."usage_events_y2027m02" (
     "id" "uuid" DEFAULT "public"."uuid_v7"() NOT NULL,
     "organization_id" "uuid" NOT NULL,
     "business_id" "uuid" NOT NULL,
@@ -6376,32 +6382,6 @@ PARTITION BY RANGE ("bucket_start");
 
 
 --
--- Name: usage_rollups_y2026m09; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE "public"."usage_rollups_y2026m09" (
-    "organization_id" "uuid" NOT NULL,
-    "business_id" "uuid" NOT NULL,
-    "customer_id" "uuid" NOT NULL,
-    "meter_id" "uuid" NOT NULL,
-    "bucket_start" timestamp with time zone NOT NULL,
-    "group_values" "text"[] DEFAULT '{}'::"text"[] NOT NULL,
-    "currency" "text" DEFAULT ''::"text" NOT NULL,
-    "generation" bigint NOT NULL,
-    "event_count" bigint DEFAULT 0 NOT NULL,
-    "value_sum" numeric DEFAULT 0 NOT NULL,
-    "value_min" numeric,
-    "value_max" numeric,
-    "last_value" numeric,
-    "last_at" timestamp with time zone,
-    "last_event_id" "uuid",
-    "amount_sum" numeric DEFAULT 0 NOT NULL,
-    "cost_sum" numeric DEFAULT 0 NOT NULL,
-    "uncosted_quantity" numeric DEFAULT 0 NOT NULL
-);
-
-
---
 -- Name: usage_rollups_y2026m10; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -6484,6 +6464,32 @@ CREATE TABLE "public"."usage_rollups_y2026m12" (
 --
 
 CREATE TABLE "public"."usage_rollups_y2027m01" (
+    "organization_id" "uuid" NOT NULL,
+    "business_id" "uuid" NOT NULL,
+    "customer_id" "uuid" NOT NULL,
+    "meter_id" "uuid" NOT NULL,
+    "bucket_start" timestamp with time zone NOT NULL,
+    "group_values" "text"[] DEFAULT '{}'::"text"[] NOT NULL,
+    "currency" "text" DEFAULT ''::"text" NOT NULL,
+    "generation" bigint NOT NULL,
+    "event_count" bigint DEFAULT 0 NOT NULL,
+    "value_sum" numeric DEFAULT 0 NOT NULL,
+    "value_min" numeric,
+    "value_max" numeric,
+    "last_value" numeric,
+    "last_at" timestamp with time zone,
+    "last_event_id" "uuid",
+    "amount_sum" numeric DEFAULT 0 NOT NULL,
+    "cost_sum" numeric DEFAULT 0 NOT NULL,
+    "uncosted_quantity" numeric DEFAULT 0 NOT NULL
+);
+
+
+--
+-- Name: usage_rollups_y2027m02; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."usage_rollups_y2027m02" (
     "organization_id" "uuid" NOT NULL,
     "business_id" "uuid" NOT NULL,
     "customer_id" "uuid" NOT NULL,
@@ -6753,13 +6759,6 @@ COMMENT ON COLUMN "public"."worker_heartbeats"."stopped_forced" IS 'TRUE when th
 
 
 --
--- Name: usage_events_y2026m09; Type: TABLE ATTACH; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY "public"."usage_events" ATTACH PARTITION "public"."usage_events_y2026m09" FOR VALUES FROM ('2026-09-01 00:00:00+00') TO ('2026-10-01 00:00:00+00');
-
-
---
 -- Name: usage_events_y2026m10; Type: TABLE ATTACH; Schema: public; Owner: -
 --
 
@@ -6788,10 +6787,10 @@ ALTER TABLE ONLY "public"."usage_events" ATTACH PARTITION "public"."usage_events
 
 
 --
--- Name: usage_rollups_y2026m09; Type: TABLE ATTACH; Schema: public; Owner: -
+-- Name: usage_events_y2027m02; Type: TABLE ATTACH; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY "public"."usage_rollups" ATTACH PARTITION "public"."usage_rollups_y2026m09" FOR VALUES FROM ('2026-09-01 00:00:00+00') TO ('2026-10-01 00:00:00+00');
+ALTER TABLE ONLY "public"."usage_events" ATTACH PARTITION "public"."usage_events_y2027m02" FOR VALUES FROM ('2027-02-01 00:00:00+00') TO ('2027-03-01 00:00:00+00');
 
 
 --
@@ -6820,6 +6819,13 @@ ALTER TABLE ONLY "public"."usage_rollups" ATTACH PARTITION "public"."usage_rollu
 --
 
 ALTER TABLE ONLY "public"."usage_rollups" ATTACH PARTITION "public"."usage_rollups_y2027m01" FOR VALUES FROM ('2027-01-01 00:00:00+00') TO ('2027-02-01 00:00:00+00');
+
+
+--
+-- Name: usage_rollups_y2027m02; Type: TABLE ATTACH; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."usage_rollups" ATTACH PARTITION "public"."usage_rollups_y2027m02" FOR VALUES FROM ('2027-02-01 00:00:00+00') TO ('2027-03-01 00:00:00+00');
 
 
 --
@@ -8533,14 +8539,6 @@ ALTER TABLE ONLY "public"."usage_events"
 
 
 --
--- Name: usage_events_y2026m09 usage_events_y2026m09_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY "public"."usage_events_y2026m09"
-    ADD CONSTRAINT "usage_events_y2026m09_pkey" PRIMARY KEY ("id", "timestamp");
-
-
---
 -- Name: usage_events_y2026m10 usage_events_y2026m10_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -8570,6 +8568,14 @@ ALTER TABLE ONLY "public"."usage_events_y2026m12"
 
 ALTER TABLE ONLY "public"."usage_events_y2027m01"
     ADD CONSTRAINT "usage_events_y2027m01_pkey" PRIMARY KEY ("id", "timestamp");
+
+
+--
+-- Name: usage_events_y2027m02 usage_events_y2027m02_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."usage_events_y2027m02"
+    ADD CONSTRAINT "usage_events_y2027m02_pkey" PRIMARY KEY ("id", "timestamp");
 
 
 --
@@ -8613,14 +8619,6 @@ ALTER TABLE ONLY "public"."usage_rollups"
 
 
 --
--- Name: usage_rollups_y2026m09 usage_rollups_y2026m09_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY "public"."usage_rollups_y2026m09"
-    ADD CONSTRAINT "usage_rollups_y2026m09_pkey" PRIMARY KEY ("customer_id", "meter_id", "bucket_start", "group_values", "currency", "generation");
-
-
---
 -- Name: usage_rollups_y2026m10 usage_rollups_y2026m10_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -8650,6 +8648,14 @@ ALTER TABLE ONLY "public"."usage_rollups_y2026m12"
 
 ALTER TABLE ONLY "public"."usage_rollups_y2027m01"
     ADD CONSTRAINT "usage_rollups_y2027m01_pkey" PRIMARY KEY ("customer_id", "meter_id", "bucket_start", "group_values", "currency", "generation");
+
+
+--
+-- Name: usage_rollups_y2027m02 usage_rollups_y2027m02_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."usage_rollups_y2027m02"
+    ADD CONSTRAINT "usage_rollups_y2027m02_pkey" PRIMARY KEY ("customer_id", "meter_id", "bucket_start", "group_values", "currency", "generation");
 
 
 --
@@ -12778,34 +12784,6 @@ CREATE INDEX "usage_events_unmatched_idx" ON ONLY "public"."usage_events" USING 
 
 
 --
--- Name: usage_events_y2026m09_business_id_customer_id_event_name_ti_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX "usage_events_y2026m09_business_id_customer_id_event_name_ti_idx" ON "public"."usage_events_y2026m09" USING "btree" ("business_id", "customer_id", "event_name", "timestamp");
-
-
---
--- Name: usage_events_y2026m09_business_id_customer_id_matched_at_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX "usage_events_y2026m09_business_id_customer_id_matched_at_idx" ON "public"."usage_events_y2026m09" USING "btree" ("business_id", "customer_id", "matched_at") WHERE ("matched_at" IS NOT NULL);
-
-
---
--- Name: usage_events_y2026m09_business_id_customer_key_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX "usage_events_y2026m09_business_id_customer_key_idx" ON "public"."usage_events_y2026m09" USING "btree" ("business_id", "customer_key") WHERE ("customer_id" IS NULL);
-
-
---
--- Name: usage_events_y2026m09_business_id_key_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX "usage_events_y2026m09_business_id_key_idx" ON "public"."usage_events_y2026m09" USING "btree" ("business_id", "key");
-
-
---
 -- Name: usage_events_y2026m10_business_id_customer_id_event_name_ti_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -12915,6 +12893,34 @@ CREATE INDEX "usage_events_y2027m01_business_id_customer_key_idx" ON "public"."u
 --
 
 CREATE INDEX "usage_events_y2027m01_business_id_key_idx" ON "public"."usage_events_y2027m01" USING "btree" ("business_id", "key");
+
+
+--
+-- Name: usage_events_y2027m02_business_id_customer_id_event_name_ti_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "usage_events_y2027m02_business_id_customer_id_event_name_ti_idx" ON "public"."usage_events_y2027m02" USING "btree" ("business_id", "customer_id", "event_name", "timestamp");
+
+
+--
+-- Name: usage_events_y2027m02_business_id_customer_id_matched_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "usage_events_y2027m02_business_id_customer_id_matched_at_idx" ON "public"."usage_events_y2027m02" USING "btree" ("business_id", "customer_id", "matched_at") WHERE ("matched_at" IS NOT NULL);
+
+
+--
+-- Name: usage_events_y2027m02_business_id_customer_key_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "usage_events_y2027m02_business_id_customer_key_idx" ON "public"."usage_events_y2027m02" USING "btree" ("business_id", "customer_key") WHERE ("customer_id" IS NULL);
+
+
+--
+-- Name: usage_events_y2027m02_business_id_key_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "usage_events_y2027m02_business_id_key_idx" ON "public"."usage_events_y2027m02" USING "btree" ("business_id", "key");
 
 
 --
@@ -13135,41 +13141,6 @@ CREATE UNIQUE INDEX "worker_heartbeats_worker_id_uq" ON "public"."worker_heartbe
 
 
 --
--- Name: usage_events_y2026m09_business_id_customer_id_event_name_ti_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX "public"."usage_events_customer_event_time_idx" ATTACH PARTITION "public"."usage_events_y2026m09_business_id_customer_id_event_name_ti_idx";
-
-
---
--- Name: usage_events_y2026m09_business_id_customer_id_matched_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX "public"."usage_events_late_match_idx" ATTACH PARTITION "public"."usage_events_y2026m09_business_id_customer_id_matched_at_idx";
-
-
---
--- Name: usage_events_y2026m09_business_id_customer_key_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX "public"."usage_events_unmatched_idx" ATTACH PARTITION "public"."usage_events_y2026m09_business_id_customer_key_idx";
-
-
---
--- Name: usage_events_y2026m09_business_id_key_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX "public"."usage_events_business_key_idx" ATTACH PARTITION "public"."usage_events_y2026m09_business_id_key_idx";
-
-
---
--- Name: usage_events_y2026m09_pkey; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX "public"."usage_events_pkey" ATTACH PARTITION "public"."usage_events_y2026m09_pkey";
-
-
---
 -- Name: usage_events_y2026m10_business_id_customer_id_event_name_ti_idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
@@ -13310,10 +13281,38 @@ ALTER INDEX "public"."usage_events_pkey" ATTACH PARTITION "public"."usage_events
 
 
 --
--- Name: usage_rollups_y2026m09_pkey; Type: INDEX ATTACH; Schema: public; Owner: -
+-- Name: usage_events_y2027m02_business_id_customer_id_event_name_ti_idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
-ALTER INDEX "public"."usage_rollups_pkey" ATTACH PARTITION "public"."usage_rollups_y2026m09_pkey";
+ALTER INDEX "public"."usage_events_customer_event_time_idx" ATTACH PARTITION "public"."usage_events_y2027m02_business_id_customer_id_event_name_ti_idx";
+
+
+--
+-- Name: usage_events_y2027m02_business_id_customer_id_matched_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX "public"."usage_events_late_match_idx" ATTACH PARTITION "public"."usage_events_y2027m02_business_id_customer_id_matched_at_idx";
+
+
+--
+-- Name: usage_events_y2027m02_business_id_customer_key_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX "public"."usage_events_unmatched_idx" ATTACH PARTITION "public"."usage_events_y2027m02_business_id_customer_key_idx";
+
+
+--
+-- Name: usage_events_y2027m02_business_id_key_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX "public"."usage_events_business_key_idx" ATTACH PARTITION "public"."usage_events_y2027m02_business_id_key_idx";
+
+
+--
+-- Name: usage_events_y2027m02_pkey; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX "public"."usage_events_pkey" ATTACH PARTITION "public"."usage_events_y2027m02_pkey";
 
 
 --
@@ -13342,6 +13341,13 @@ ALTER INDEX "public"."usage_rollups_pkey" ATTACH PARTITION "public"."usage_rollu
 --
 
 ALTER INDEX "public"."usage_rollups_pkey" ATTACH PARTITION "public"."usage_rollups_y2027m01_pkey";
+
+
+--
+-- Name: usage_rollups_y2027m02_pkey; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX "public"."usage_rollups_pkey" ATTACH PARTITION "public"."usage_rollups_y2027m02_pkey";
 
 
 --

@@ -7,6 +7,7 @@ import { notificationDestinations, organizations, pushSubscriptions } from "@db/
 import { withTenant } from "@/platform/db";
 import { decryptSecret } from "@/platform/secrets";
 import { escapeHtml } from "@/modules/emails/sanitize";
+import { greet, renderOperatorEmail } from "@/modules/emails/templates";
 import { pushConfigured, sendChat, sendMail, sendPush, type SendOutcome } from "./channels";
 import { recordChatResult, recordPushResult } from "./deliver";
 import { isChatWebhookUrl } from "./service";
@@ -175,8 +176,13 @@ export async function sendTestToDestination(input: {
   const o = await sendMail({
     to: d.email,
     subject,
-    html: `<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:640px;margin:0 auto;color:#222"><h2 style="font-size:18px;margin:0 0 16px">${escapeHtml(subject)}</h2><p style="font-size:14px;line-height:1.6;margin:0">${escapeHtml(intro)}</p></div>`,
-    text: intro,
+    ...renderOperatorEmail({
+      preheader: intro,
+      title: subject,
+      greeting: greet(null),
+      paragraphs: [intro],
+      reason: "You get this email because an owner or admin sent a test to this address.",
+    }),
     idempotencyKey: `notification_test:${d.id}:${now.getTime()}`,
   });
   if (o.kind === "sent") return { ok: true };

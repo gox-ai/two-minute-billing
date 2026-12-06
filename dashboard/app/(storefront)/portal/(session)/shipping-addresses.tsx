@@ -200,6 +200,7 @@ export function ShippingAddresses({
                   countries={countries}
                   value={fill.value ?? current ?? start}
                   contactHeading="Recipient"
+                  collapseLine2
                   autoCompleteSection="shipping"
                   fieldStates={SHIPPING_FIELD_STATES}
                 />

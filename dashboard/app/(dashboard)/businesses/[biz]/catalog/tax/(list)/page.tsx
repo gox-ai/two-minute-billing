@@ -11,6 +11,7 @@ import { ErrorState } from "@/components/states";
 import { AddRegionFields } from "@/components/tax/add-region-fields";
 import { TaxRegionsTable } from "@/components/tax/tax-regions-table";
 import { ActionForm } from "@/components/form/action-form";
+import { ListStream } from "@/components/patterns/list-stream";
 
 export const dynamic = "force-dynamic";
 
@@ -18,20 +19,10 @@ export default async function TaxRegionsPage({ params }: { params: Promise<{ biz
   const { biz } = await params;
   await requirePermission("taxes:view", "manager");
 
-  let businesses, regions;
-  try {
-    [businesses, regions] = await Promise.all([listBusinesses(), listTaxRegions(biz)]);
-  } catch (e) {
-    return (
-      <>
-        <PageHeader title="Taxes" />
-        <ErrorState
-          description={<span className="font-mono text-xs">{(e as Error).message}</span>}
-        />
-      </>
-    );
-  }
-  const name = businesses.data.find((b) => b.id === biz)?.name ?? biz;
+  // `cache`d: the business layout already read it, so the chrome waits on nothing new.
+  const bizRow = await listBusinesses()
+    .then((r) => r.data.find((b) => b.id === biz))
+    .catch(() => undefined);
 
   /* Hoisted so the zero-state can hold the real control too: "Add a region for each country
      you collect tax in." named an action the empty screen gave no way to take. */
@@ -67,20 +58,45 @@ export default async function TaxRegionsPage({ params }: { params: Promise<{ biz
     </CreateDialog>
   );
 
+  const chrome = {
+    page: {
+      title: "Taxes",
+      breadcrumbs: [
+        { label: bizRow?.name ?? biz, href: `/businesses/${biz}` },
+        { label: "Product catalog" },
+        { label: "Taxes" },
+      ],
+    },
+    biz,
+    createSlot: addRegionDialog("default"),
+    createAction: addRegionDialog("outline"),
+  };
+
   return (
-    <TaxRegionsTable
-      page={{
-        title: "Taxes",
-        breadcrumbs: [
-          { label: name, href: `/businesses/${biz}` },
-          { label: "Product catalog" },
-          { label: "Taxes" },
-        ],
-      }}
-      biz={biz}
-      rows={regions.data}
-      createSlot={addRegionDialog("default")}
-      createAction={addRegionDialog("outline")}
-    />
+    <ListStream fallback={<TaxRegionsTable {...chrome} rows={[]} />}>
+      <TaxRegionRows chrome={chrome} />
+    </ListStream>
   );
+}
+
+type Chrome = Pick<
+  React.ComponentProps<typeof TaxRegionsTable>,
+  "page" | "biz" | "createSlot" | "createAction"
+> & { page: { breadcrumbs: { label: string; href?: string }[] } };
+
+async function TaxRegionRows({ chrome }: { chrome: Chrome }) {
+  let regions;
+  try {
+    regions = await listTaxRegions(chrome.biz);
+  } catch (e) {
+    return (
+      <>
+        <PageHeader title="Taxes" breadcrumbs={chrome.page.breadcrumbs} entrance={false} />
+        <ErrorState
+          description={<span className="font-mono text-xs">{(e as Error).message}</span>}
+        />
+      </>
+    );
+  }
+  return <TaxRegionsTable {...chrome} rows={regions.data} />;
 }

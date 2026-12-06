@@ -19,6 +19,9 @@ export { NOT_YET_APPROVED_TEXT } from "../../src/providers/payer-wording";
 
 export { RETRY_IN_FORM };
 
+/** A payment challenge that could not run, or ran and was not confirmed by the bank. */
+export const CHALLENGE_UNFINISHED = `${PAYER_LEAD.payment} ${PAYER_CLIENT_REASON.authorizationUnfinished} ${PAYER_NEXT_STEP.otherPaymentMethod}`;
+
 /**
  * What a buyer reads when a payment gateway refuses, fails or errors.
  *

@@ -65,8 +65,8 @@ importers:
         specifier: ^5.12.7
         version: 5.12.7
       graphile-worker:
-        specifier: ^0.18.0
-        version: 0.18.0(typescript@7.0.2)
+        specifier: ^0.18.1
+        version: 0.18.1(typescript@7.0.2)
       jose:
         specifier: ^6.2.12
         version: 6.2.12
@@ -7057,8 +7057,8 @@ packages:
     resolution: {integrity: sha512-uMdF9Rt8/NwT1wVXNleYgM5ro2hHDodHiKA3efJhgdU8iP+r/hksnghOHreMva0sF5tV73f4TpiELPUR0g7O9w==}
     engines: {node: '>=16'}
 
-  graphile-worker@0.18.0:
-    resolution: {integrity: sha512-WDpuFp7v6TUoTeA5k9YFHfopaomZkyIy90PvRWMuM5BV0igRnNScw82HI6IehAiaI7wWpS56IWloLZ8ugZ2ceA==}
+  graphile-worker@0.18.1:
+    resolution: {integrity: sha512-q/CIvF8lZzTMJLE9nPxilfKgtevRPsC5DwKwyaQhhwlRSNQmJGmq3rYAuzLtgZAo3y4jaoAc6ssJakr2r6XCLA==}
     engines: {node: '>=22.18.0'}
     hasBin: true
 
@@ -17762,7 +17762,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  graphile-worker@0.18.0(typescript@7.0.2):
+  graphile-worker@0.18.1(typescript@7.0.2):
     dependencies:
       '@graphile/logger': 0.3.0
       '@types/debug': 4.1.13

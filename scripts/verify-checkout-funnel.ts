@@ -107,6 +107,16 @@ const createLink = () => mint(biz.publicId, { price: price.publicId });
 const sCreated = await createLink();
 const sOpened = await createLink();
 await call("/checkout/v1/session", sOpened.token);
+// Typed in the form, never submitted: counts at "started" only.
+const startedCall = await call("/checkout/v1/started", sOpened.token, "POST", {});
+ok("started answers 200", startedCall.statusCode === 200);
+const startedAt = (await row(sOpened.id)).detailsStartedAt;
+ok("started stamps details_started_at", startedAt instanceof Date);
+await call("/checkout/v1/started", sOpened.token, "POST", {});
+ok(
+  "a second started keeps the first stamp",
+  (await row(sOpened.id)).detailsStartedAt?.getTime() === startedAt?.getTime(),
+);
 const sDetails = await createLink();
 await call("/checkout/v1/session", sDetails.token);
 await call("/checkout/v1/customer", sDetails.token, "POST", {
@@ -166,12 +176,16 @@ const c1 = counts(r1);
 console.log("  funnel:", JSON.stringify(c1));
 ok("report is a funnel of buckets", r1.shape === "buckets" && r1.funnel === true);
 ok(
-  "rows are the five steps, in order",
+  "rows are the six steps, in order",
   (r1.rows ?? []).map((x) => x.group).join("|") ===
-    "Links created|Opened|Details entered|Payment started|Completed",
+    "Links created|Opened|Started entering details|Details entered|Payment started|Completed",
 );
 ok("links created = 5 (change, other business and old link left out)", c1["Links created"] === 5);
 ok("opened = 4", c1.Opened === 4);
+ok(
+  "started = 4: one typed only, three with details (no stamp: older data still counts)",
+  c1["Started entering details"] === 4 && (await row(sDetails.id)).detailsStartedAt === null,
+);
 ok("details entered = 3", c1["Details entered"] === 3);
 ok("payment started = 2", c1["Payment started"] === 2);
 ok("completed = 1, and it is the headline", c1.Completed === 1 && r1.headline === 1);

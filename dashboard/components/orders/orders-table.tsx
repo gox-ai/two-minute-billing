@@ -28,7 +28,6 @@ import { EmptyState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { useBusinessTz } from "@/components/business-tz";
 import { fmtDate, fmtDateTime } from "@/lib/format-date";
-import { fmtDateShort } from "@/lib/format";
 import { instrumentLabel } from "@/lib/instrument-label";
 import { moneyCell } from "@/lib/table-export";
 import type { Order } from "@/lib/api/orders";
@@ -216,7 +215,7 @@ export function OrdersTable({
         id: "created_at",
         header: "Date",
         accessorFn: (o) => o.created_at,
-        cell: ({ row }) => <TextCell>{fmtDateShort(row.original.created_at, tz)}</TextCell>,
+        cell: ({ row }) => <TextCell>{fmtDateTime(row.original.created_at, tz)}</TextCell>,
       },
       {
         id: "payment_method",

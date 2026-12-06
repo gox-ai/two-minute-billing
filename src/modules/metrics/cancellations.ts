@@ -205,8 +205,9 @@ export async function computeCancellationAnalytics(
         ),
       )) as Row[];
 
-    // The loss per subscription: its churn movements within a day of the cancellation.
-    const lost = new Map<string, { minor: bigint; plan: string | null }>();
+    // The loss per subscription: its churn movements within a day of the cancellation, in
+    // the movement's own currency (a later reactivation or edit may move the subscription's).
+    const lost = new Map<string, { minor: bigint; plan: string | null; currency: string }>();
     for (let i = 0; i < rows.length; i += 1000) {
       const ids = rows.slice(i, i + 1000).map((r) => r.id);
       const moves = await tx
@@ -214,6 +215,7 @@ export async function computeCancellationAnalytics(
           subscriptionId: mrrMovements.subscriptionId,
           occurredAt: mrrMovements.occurredAt,
           delta: mrrMovements.deltaMinor,
+          currency: mrrMovements.currency,
           plan: products.name,
         })
         .from(mrrMovements)
@@ -229,6 +231,7 @@ export async function computeCancellationAnalytics(
         lost.set(m.subscriptionId, {
           minor: (prev?.minor ?? 0n) - m.delta,
           plan: prev?.plan ?? m.plan ?? null,
+          currency: prev?.currency ?? m.currency,
         });
       }
     }
@@ -268,7 +271,7 @@ export async function computeCancellationAnalytics(
     for (const r of rows) {
       const loss = lost.get(r.id);
       const minor = loss && loss.minor > 0n ? loss.minor : 0n;
-      const ccy = r.currency.toUpperCase();
+      const ccy = (loss?.currency ?? r.currency).toUpperCase();
       const converted = minor > 0n ? toBase(minor, ccy, r.canceledAt) : 0n;
       const kind: CancellationKind =
         minor > 0n ? "paying" : r.activatedAt == null ? "trial_not_converted" : "no_mrr";

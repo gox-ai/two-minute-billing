@@ -275,6 +275,8 @@ export function emailTypeForEvent(ev: EventRow): EmailType | null {
       if (env.trial_end_extended === true) return "trial_extended";
       // Metadata, PO number, collection settings: nothing the customer bought changed.
       if (env.settings_only === true) return null;
+      // Lines saved on a cancelled subscription: the customer has bought nothing yet.
+      if (env.while_cancelled === true) return null;
       return "subscription_changed";
     }
     case "subscription_renewed":

@@ -135,6 +135,25 @@ export function billingDetailsMissing(
   return hasName || !nameAsked(cfg) ? missing : ["first_name", ...missing];
 }
 
+/**
+ * What the payment gateway itself needs before it will charge this buyer, whatever the
+ * business's field config says: today Stripe India's name and street for a buyer abroad.
+ * Empty for a buyer at home, or one with no country (the gateway may hold their address).
+ * A change checkout never shows the details step, so it asks only for these.
+ */
+export function gatewayDetailsMissing(
+  hasName: boolean,
+  address: RequirementAddress,
+  rules: GatewayAddressRules = {},
+): AddressMatrixField[] {
+  const home = rules.streetRequiredOutside?.toUpperCase();
+  const raw = (address.country ?? "").trim();
+  const country = raw ? countryFor(raw) : null;
+  if (!home || !country || country.code === home) return [];
+  const missing = addressRequirementIssues({}, address, rules).map((i) => i.field);
+  return hasName ? missing : ["first_name", ...missing];
+}
+
 /** False only when the business hides the first name: then no name is asked or required. */
 export function nameAsked(cfg: Partial<Record<AddressMatrixKey, string>>): boolean {
   return cfg["customer.first_name"] !== "hide";
@@ -200,6 +219,35 @@ export function gatewayKeptVisible(locks: AddressFieldLocks): readonly AddressMa
     : ["customer.first_name", "billing.line1"];
 }
 
+// ── Filled from the postal code ───────────────────────────────────────────────
+
+/** The keys a postal code can supply (`postal_codes`). */
+export const POSTAL_FILLABLE_KEYS = ["billing.city", "billing.state_code"] as const;
+export type PostalFillableKey = (typeof POSTAL_FILLABLE_KEYS)[number];
+
+/** A hidden key can be filled from the postal code only while the buyer must give one. */
+export function postalFillAllowed(cfg: Partial<Record<AddressMatrixKey, string>>): boolean {
+  return cfg["billing.postal_code"] === "mandatory" && cfg["billing.country"] === "mandatory";
+}
+
+/**
+ * Keys a lock needs (GST: the state; the street fill: the city) that the business stored as
+ * `hide`. They stay required in the effective config, but the buyer's page does not show them:
+ * the save fills them from the postal code (the lookup's value wins), and the page shows one
+ * only when the lookup has no answer for the code. Opt-in by the stored `hide`, so no other
+ * business's form changes. Takes the STORED config.
+ */
+export function postalFilledKeys(
+  stored: Partial<Record<AddressMatrixKey, string>>,
+  locks: AddressFieldLocks,
+): PostalFillableKey[] {
+  if (!postalFillAllowed(withAddressFieldLocks(stored as CheckoutFieldConfig, locks))) return [];
+  const out: PostalFillableKey[] = [];
+  if (locks.gateway_street_fill && stored["billing.city"] === "hide") out.push("billing.city");
+  if (locks.state_code && stored["billing.state_code"] === "hide") out.push("billing.state_code");
+  return out;
+}
+
 /** Effective config = stored config with the locked keys forced to `mandatory`. */
 export function withAddressFieldLocks<C extends CheckoutFieldConfig | PortalFieldConfig>(
   cfg: C,
@@ -240,15 +288,25 @@ export function addressFieldLockViolation(
   if (locks.country && cfg["billing.country"] !== "mandatory") {
     return "Billing country must stay required while tax is set up.";
   }
-  if (locks.state_code && cfg["billing.state_code"] !== "mandatory") {
-    return "State must stay required while GST is set up.";
+  const filled = postalFillAllowed(withAddressFieldLocks(cfg, locks));
+  if (
+    locks.state_code &&
+    cfg["billing.state_code"] !== "mandatory" &&
+    !(filled && cfg["billing.state_code"] === "hide")
+  ) {
+    return "State must stay required while GST is set up. To hide it, make the postal code required: we then fill the state from the postal code.";
   }
   if (locks.gateway_address && cfg["billing.country"] !== "mandatory") {
     return "Billing country must stay required while a Stripe account in India takes your payments.";
   }
-  if (gatewayKeptVisible(locks).some((k) => lockedOut(cfg[k]))) {
+  const cityFilled = filled && cfg["billing.city"] === "hide";
+  if (
+    gatewayKeptVisible(locks).some(
+      (k) => lockedOut(cfg[k]) && !(k === "billing.city" && cityFilled),
+    )
+  ) {
     return locks.gateway_street_fill
-      ? "First name, postal code and city must stay visible while a Stripe account in India takes your payments and we fill the street."
+      ? "First name, postal code and city must stay visible while a Stripe account in India takes your payments and we fill the street. To hide the city, make the postal code required: we then fill the city from the postal code."
       : "First name and address line 1 must stay visible while a Stripe account in India takes your payments.";
   }
   return null;

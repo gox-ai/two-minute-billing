@@ -24,7 +24,8 @@ import {
 } from "@/modules/metrics/daily/maintenance";
 import { recordTransaction } from "@/modules/transactions/service";
 import { businessesWithBillingActivity } from "@/modules/metrics/daily/cron";
-import { events, metricDaily, mrrMovements } from "@db/schema";
+import { createManualInvoice, voidInvoice } from "@/modules/invoicing/ops";
+import { events, invoices, metricDaily, mrrMovements } from "@db/schema";
 
 let pass = 0;
 let fail = 0;
@@ -361,6 +362,86 @@ const val = (m: string) =>
 ok("…so the day's refunds include it", val("refunds_issued") === "2100", val("refunds_issued"));
 ok("…and net payments drop by it", val("payments_net") === "-2100", val("payments_net"));
 ok("…and the day is no longer late", (await lateDays(cronBiz, now)).length === 0);
+
+// ── 3b. an invoice voided long after it was created restates its creation day ──────────
+// Billing is dated by created_at; the void books nothing dated on that day, so only the
+// invoice's own voided_at can show the day moved.
+const voidDay = shift(today, -100);
+const { invoice: oldInv } = await createManualInvoice({
+  organizationId: orgId,
+  businessId: biz.id,
+  customerId: customer.id,
+  currency: "USD",
+  lines: [{ description: "Old one-off", amountMinor: 7000n, kind: "one_time" }],
+});
+await systemDb
+  .update(invoices)
+  .set({ createdAt: new Date(`${voidDay}T12:00:00.000Z`) })
+  .where(eq(invoices.id, oldInv.id));
+await bulkFillMetricDays({
+  organizationId: orgId,
+  businessId: biz.id,
+  grain: "day",
+  days: [voidDay],
+  write: true,
+  now,
+});
+const billedOn = async (day: string) =>
+  String(
+    (await storedDay(day)).find(
+      (r) => r.measure === "billing_gross" && r.dim === "" && r.currency === "USD",
+    )?.value ?? "0",
+  );
+ok("an old day stores the open invoice's billing", (await billedOn(voidDay)) === "7000");
+ok("…and is not late before the void", (await lateDays(cronBiz, now)).length === 0);
+await voidInvoice(orgId, biz.id, oldInv.publicId);
+ok(
+  "voiding it makes its creation day late",
+  JSON.stringify(await lateDays(cronBiz, now)) === JSON.stringify([voidDay]),
+  await lateDays(cronBiz, now),
+);
+const voidRes = await restateTrailingDays(now, { businessIds: [biz.id] });
+ok("the nightly pass restates it", voidRes.failed === 0 && voidRes.late === 1, voidRes);
+ok("…so the day no longer bills the voided invoice", (await billedOn(voidDay)) === "0");
+// A measure the void emptied returns no row at all; its pre-void row must go, not linger.
+const [voided] = await systemDb
+  .select({ at: invoices.voidedAt })
+  .from(invoices)
+  .where(eq(invoices.id, oldInv.id));
+const lingering = (await storedDay(voidDay))
+  .filter((r) => r.computedAt < voided!.at!)
+  .map((r) => `${r.measure}|${r.dim}|${r.currency}=${r.value}`);
+ok("…and no row of the day keeps its pre-void value", lingering.length === 0, lingering);
+ok("…and the day is no longer late", (await lateDays(cronBiz, now)).length === 0);
+
+// ── 3c. inside the trailing window, a void empties its measures too ───────────────────
+const recentDay = shift(today, -10);
+const { invoice: recentInv } = await createManualInvoice({
+  organizationId: orgId,
+  businessId: biz.id,
+  customerId: customer.id,
+  currency: "USD",
+  lines: [{ description: "Recent one-off", amountMinor: 4000n, kind: "one_time" }],
+});
+await systemDb
+  .update(invoices)
+  .set({ createdAt: new Date(`${recentDay}T12:00:00.000Z`) })
+  .where(eq(invoices.id, recentInv.id));
+await restateTrailingDays(now, { businessIds: [biz.id] });
+const ordersOn = async (day: string) =>
+  String(
+    (await storedDay(day)).find(
+      (r) => r.measure === "orders" && r.dim === "" && r.currency === "USD",
+    )?.value ?? "0",
+  );
+ok("a recent day stores the open invoice as an order", (await ordersOn(recentDay)) === "1");
+await voidInvoice(orgId, biz.id, recentInv.publicId);
+await restateTrailingDays(now, { businessIds: [biz.id] });
+ok(
+  "…and after the void the trailing pass removes it, though no orders row is computed",
+  (await ordersOn(recentDay)) === "0",
+  await ordersOn(recentDay),
+);
 
 console.log(
   `\n${fail === 0 ? "✅" : "❌"} METRIC MAINTENANCE: ${fail === 0 ? "PASS" : "FAIL"} (${pass}/${pass + fail})`,

@@ -426,6 +426,7 @@
     "label": "Audit log",
     "section": "Audit",
     "controls": [
+      "Overview",
       "View full record and diff",
       "Before",
       "After",
@@ -440,13 +441,13 @@
       "Actor",
       "Resource type",
       "Resource id",
-      "Created",
-      "Overview"
+      "Created"
     ],
     "groups": [
       {
         "title": null,
         "controls": [
+          "Overview",
           "View full record and diff",
           "Before",
           "After",
@@ -461,8 +462,7 @@
           "Actor",
           "Resource type",
           "Resource id",
-          "Created",
-          "Overview"
+          "Created"
         ]
       }
     ],
@@ -968,6 +968,8 @@
     "controls": [
       "Add-ons",
       "Clear",
+      "Product catalog",
+      "Import",
       "Active",
       "Archived",
       "Metered",
@@ -983,9 +985,7 @@
       "Created at",
       "Row actions",
       "View associated subscriptions",
-      "Edit",
-      "Product catalog",
-      "Import"
+      "Edit"
     ],
     "groups": [
       {
@@ -993,6 +993,8 @@
         "controls": [
           "Add-ons",
           "Clear",
+          "Product catalog",
+          "Import",
           "Active",
           "Archived",
           "Metered",
@@ -1008,9 +1010,7 @@
           "Created at",
           "Row actions",
           "View associated subscriptions",
-          "Edit",
-          "Product catalog",
-          "Import"
+          "Edit"
         ]
       }
     ],
@@ -1197,6 +1197,8 @@
     "controls": [
       "One-time products",
       "Clear",
+      "Product catalog",
+      "Import",
       "Active",
       "Archived",
       "Metered",
@@ -1212,9 +1214,7 @@
       "Created at",
       "Row actions",
       "View associated subscriptions",
-      "Edit",
-      "Product catalog",
-      "Import"
+      "Edit"
     ],
     "groups": [
       {
@@ -1222,6 +1222,8 @@
         "controls": [
           "One-time products",
           "Clear",
+          "Product catalog",
+          "Import",
           "Active",
           "Archived",
           "Metered",
@@ -1237,9 +1239,7 @@
           "Created at",
           "Row actions",
           "View associated subscriptions",
-          "Edit",
-          "Product catalog",
-          "Import"
+          "Edit"
         ]
       }
     ],
@@ -1424,15 +1424,7 @@
     "label": "Coupon sets",
     "section": "Catalog",
     "controls": [
-      "Generate coupon set",
-      "Parent coupon",
-      "Select a coupon…",
-      "Set name",
-      "For example, Spring launch codes",
-      "Number of codes",
-      "Code prefix",
-      "Generate codes",
-      "Create a coupon first",
+      "Product catalog",
       "All coupon sets",
       "With unredeemed codes",
       "Fully redeemed",
@@ -1440,27 +1432,27 @@
       "No codes yet",
       "Name",
       "Coupon set ID",
+      "Parent coupon",
       "Codes",
       "Redeemed",
       "Unredeemed",
       "Archived codes",
       "Created at",
       "No coupon sets",
-      "Product catalog"
+      "Create a coupon first",
+      "Generate coupon set",
+      "Select a coupon…",
+      "Set name",
+      "For example, Spring launch codes",
+      "Number of codes",
+      "Code prefix",
+      "Generate codes"
     ],
     "groups": [
       {
         "title": null,
         "controls": [
-          "Generate coupon set",
-          "Parent coupon",
-          "Select a coupon…",
-          "Set name",
-          "For example, Spring launch codes",
-          "Number of codes",
-          "Code prefix",
-          "Generate codes",
-          "Create a coupon first",
+          "Product catalog",
           "All coupon sets",
           "With unredeemed codes",
           "Fully redeemed",
@@ -1468,13 +1460,21 @@
           "No codes yet",
           "Name",
           "Coupon set ID",
+          "Parent coupon",
           "Codes",
           "Redeemed",
           "Unredeemed",
           "Archived codes",
           "Created at",
           "No coupon sets",
-          "Product catalog"
+          "Create a coupon first",
+          "Generate coupon set",
+          "Select a coupon…",
+          "Set name",
+          "For example, Spring launch codes",
+          "Number of codes",
+          "Code prefix",
+          "Generate codes"
         ]
       }
     ],
@@ -1587,6 +1587,7 @@
     "label": "Coupons",
     "section": "Catalog",
     "controls": [
+      "Product catalog",
       "All coupons",
       "Active coupons",
       "Archived coupons",
@@ -1612,13 +1613,13 @@
       "View details",
       "Edit Coupon",
       "Clone Coupon",
-      "No coupons",
-      "Product catalog"
+      "No coupons"
     ],
     "groups": [
       {
         "title": null,
         "controls": [
+          "Product catalog",
           "All coupons",
           "Active coupons",
           "Archived coupons",
@@ -1644,8 +1645,7 @@
           "View details",
           "Edit Coupon",
           "Clone Coupon",
-          "No coupons",
-          "Product catalog"
+          "No coupons"
         ]
       }
     ],
@@ -2037,6 +2037,7 @@
     "label": "Meters",
     "section": "Catalog",
     "controls": [
+      "Product catalog",
       "Active",
       "Archived",
       "All meters",
@@ -2044,13 +2045,13 @@
       "Meter ID",
       "Event name",
       "Created",
-      "No meters",
-      "Product catalog"
+      "No meters"
     ],
     "groups": [
       {
         "title": null,
         "controls": [
+          "Product catalog",
           "Active",
           "Archived",
           "All meters",
@@ -2058,8 +2059,7 @@
           "Meter ID",
           "Event name",
           "Created",
-          "No meters",
-          "Product catalog"
+          "No meters"
         ]
       }
     ],
@@ -2470,6 +2470,8 @@
     "section": "Catalog",
     "controls": [
       "Clear",
+      "Product catalog",
+      "Import",
       "Active",
       "Archived",
       "Metered",
@@ -2485,15 +2487,15 @@
       "Created at",
       "Row actions",
       "View associated subscriptions",
-      "Edit",
-      "Product catalog",
-      "Import"
+      "Edit"
     ],
     "groups": [
       {
         "title": null,
         "controls": [
           "Clear",
+          "Product catalog",
+          "Import",
           "Active",
           "Archived",
           "Metered",
@@ -2509,9 +2511,7 @@
           "Created at",
           "Row actions",
           "View associated subscriptions",
-          "Edit",
-          "Product catalog",
-          "Import"
+          "Edit"
         ]
       }
     ],
@@ -2711,6 +2711,7 @@
       "Product group name",
       "Product group ID",
       "Description",
+      "Product catalog",
       "All product groups",
       "Active",
       "Archived",
@@ -2726,8 +2727,7 @@
       "Create add-on",
       "Create charge",
       "Delete",
-      "No product groups",
-      "Product catalog"
+      "No product groups"
     ],
     "groups": [
       {
@@ -2739,6 +2739,7 @@
           "Product group name",
           "Product group ID",
           "Description",
+          "Product catalog",
           "All product groups",
           "Active",
           "Archived",
@@ -2754,8 +2755,7 @@
           "Create add-on",
           "Create charge",
           "Delete",
-          "No product groups",
-          "Product catalog"
+          "No product groups"
         ]
       }
     ],
@@ -4007,6 +4007,7 @@
       "Exclusive of tax: tax is a separate line",
       "Inclusive of tax: the price includes tax",
       "Create region",
+      "Product catalog",
       "All regions",
       "Enabled",
       "Archived",
@@ -4028,8 +4029,7 @@
       "Export — zero rated",
       "Created at",
       "Configure",
-      "No tax regions",
-      "Product catalog"
+      "No tax regions"
     ],
     "groups": [
       {
@@ -4048,6 +4048,7 @@
           "Exclusive of tax: tax is a separate line",
           "Inclusive of tax: the price includes tax",
           "Create region",
+          "Product catalog",
           "All regions",
           "Enabled",
           "Archived",
@@ -4069,8 +4070,7 @@
           "Export — zero rated",
           "Created at",
           "Configure",
-          "No tax regions",
-          "Product catalog"
+          "No tax regions"
         ]
       }
     ],
@@ -5120,6 +5120,7 @@
       "Country",
       "Select a country…",
       "Retry",
+      "+ Add apartment, suite or unit",
       "Address line 3",
       "+ Add address line 3",
       "Tax exempt",
@@ -5201,6 +5202,7 @@
           "Country",
           "Select a country…",
           "Retry",
+          "+ Add apartment, suite or unit",
           "Address line 3",
           "+ Add address line 3"
         ]
@@ -5215,6 +5217,7 @@
           "Country",
           "Select a country…",
           "Retry",
+          "+ Add apartment, suite or unit",
           "Address line 3",
           "+ Add address line 3"
         ]
@@ -5332,6 +5335,7 @@
       "Country",
       "Select a country…",
       "Retry",
+      "+ Add apartment, suite or unit",
       "Address line 3",
       "+ Add address line 3",
       "Save address",
@@ -5543,6 +5547,7 @@
           "Country",
           "Select a country…",
           "Retry",
+          "+ Add apartment, suite or unit",
           "Address line 3",
           "+ Add address line 3",
           "Save address",
@@ -5677,6 +5682,7 @@
           "Country",
           "Select a country…",
           "Retry",
+          "+ Add apartment, suite or unit",
           "Address line 3",
           "+ Add address line 3",
           "Save address",
@@ -5771,6 +5777,7 @@
           "Country",
           "Select a country…",
           "Retry",
+          "+ Add apartment, suite or unit",
           "Address line 3",
           "+ Add address line 3",
           "Make this the default shipping address",
@@ -5898,6 +5905,7 @@
       "Country": "More",
       "Select a country…": "More",
       "Retry": "More",
+      "+ Add apartment, suite or unit": "More",
       "Address line 3": "More",
       "+ Add address line 3": "More",
       "Save address": "More",
@@ -6211,6 +6219,7 @@
       "Country",
       "Select a country…",
       "Retry",
+      "+ Add apartment, suite or unit",
       "Address line 3",
       "+ Add address line 3",
       "Tax exempt",
@@ -6292,6 +6301,7 @@
           "Country",
           "Select a country…",
           "Retry",
+          "+ Add apartment, suite or unit",
           "Address line 3",
           "+ Add address line 3"
         ]
@@ -6306,6 +6316,7 @@
           "Country",
           "Select a country…",
           "Retry",
+          "+ Add apartment, suite or unit",
           "Address line 3",
           "+ Add address line 3"
         ]
@@ -6466,6 +6477,7 @@
     "label": "Emails",
     "section": "Emails",
     "controls": [
+      "Email report",
       "Pending",
       "Sent",
       "Failed",
@@ -6486,13 +6498,13 @@
       "Transport",
       "Provider feedback",
       "Attempts",
-      "Last error",
-      "Email report"
+      "Last error"
     ],
     "groups": [
       {
         "title": null,
         "controls": [
+          "Email report",
           "Pending",
           "Sent",
           "Failed",
@@ -6513,8 +6525,7 @@
           "Transport",
           "Provider feedback",
           "Attempts",
-          "Last error",
-          "Email report"
+          "Last error"
         ]
       }
     ],
@@ -6535,7 +6546,6 @@
     "label": "Events",
     "section": "Events",
     "controls": [
-      "We could not load the events",
       "API",
       "Dashboard",
       "Customer portal",
@@ -6560,13 +6570,13 @@
       "View customer",
       "Quick actions",
       "View event",
-      "No events"
+      "No events",
+      "We could not load the events"
     ],
     "groups": [
       {
         "title": null,
         "controls": [
-          "We could not load the events",
           "API",
           "Dashboard",
           "Customer portal",
@@ -6591,7 +6601,8 @@
           "View customer",
           "Quick actions",
           "View event",
-          "No events"
+          "No events",
+          "We could not load the events"
         ]
       }
     ],
@@ -8503,6 +8514,7 @@
     "label": "Payment requests",
     "section": "Payment requests",
     "controls": [
+      "View all payment requests",
       "All payment requests",
       "Open or processing",
       "Paid",
@@ -8511,13 +8523,13 @@
       "Status",
       "Open",
       "Processing",
-      "No payment requests",
-      "View all payment requests"
+      "No payment requests"
     ],
     "groups": [
       {
         "title": null,
         "controls": [
+          "View all payment requests",
           "All payment requests",
           "Open or processing",
           "Paid",
@@ -8526,8 +8538,7 @@
           "Status",
           "Open",
           "Processing",
-          "No payment requests",
-          "View all payment requests"
+          "No payment requests"
         ]
       }
     ],
@@ -8679,11 +8690,11 @@
     "scope": "biz",
     "label": "Receipts",
     "section": "Receipts",
-    "controls": ["Paid", "Created", "Amount (minor units)", "No receipts", "View all receipts"],
+    "controls": ["View all receipts", "Paid", "Created", "Amount (minor units)", "No receipts"],
     "groups": [
       {
         "title": null,
-        "controls": ["Paid", "Created", "Amount (minor units)", "No receipts", "View all receipts"]
+        "controls": ["View all receipts", "Paid", "Created", "Amount (minor units)", "No receipts"]
       }
     ],
     "headings": []
@@ -11194,6 +11205,7 @@
       "Country",
       "Select a country…",
       "Retry",
+      "+ Add apartment, suite or unit",
       "Address line 3",
       "+ Add address line 3",
       "Validate EU VAT numbers against VIES"
@@ -11251,6 +11263,7 @@
           "Country",
           "Select a country…",
           "Retry",
+          "+ Add apartment, suite or unit",
           "Address line 3",
           "+ Add address line 3"
         ]
@@ -11288,6 +11301,7 @@
       "Email",
       "PO number",
       "Shipping address",
+      "From postal code",
       "First name",
       "Last name",
       "Phone number",
@@ -11318,6 +11332,7 @@
           "Email",
           "PO number",
           "Shipping address",
+          "From postal code",
           "First name",
           "Last name",
           "Phone number",
@@ -11358,6 +11373,7 @@
       "Checkout layout",
       "One page",
       "Steps",
+      "Show the payment form at once",
       "Check for bots after failed payments",
       "Off",
       "After 1 failure",
@@ -11382,6 +11398,10 @@
       "Default cancel URL",
       "https://app.example.com",
       "Add website",
+      "Checkout pop-over: maximum width",
+      "Checkout pop-over: maximum height",
+      "Portal pop-over: maximum width",
+      "Portal pop-over: maximum height",
       "Allowed websites",
       "Consent",
       "Coupon codes",
@@ -11398,6 +11418,10 @@
           "Checkout report",
           "https://app.example.com",
           "Add website",
+          "Checkout pop-over: maximum width",
+          "Checkout pop-over: maximum height",
+          "Portal pop-over: maximum width",
+          "Portal pop-over: maximum height",
           "Layout",
           "Consent",
           "Coupon codes",
@@ -11409,7 +11433,13 @@
       },
       {
         "title": "Checkout layout",
-        "controls": ["Layout", "Checkout layout", "One page", "Steps"]
+        "controls": [
+          "Layout",
+          "Checkout layout",
+          "One page",
+          "Steps",
+          "Show the payment form at once"
+        ]
       },
       {
         "title": "Payment protection",
@@ -13342,8 +13372,7 @@
       "Reset to default",
       "Send to",
       "Send test",
-      "Always set",
-      "Sometimes empty",
+      "Variable",
       "Insert",
       "Insert with a fallback…",
       "Show selection only when set",
@@ -13369,8 +13398,11 @@
           "Editor mode",
           "Save template",
           "Reset to default",
-          "Always set",
-          "Sometimes empty",
+          "Variable",
+          "Insert",
+          "Insert with a fallback…",
+          "Show selection only when set",
+          "Show selection only when empty",
           "Desktop",
           "Mobile",
           "Plain text",
@@ -13399,15 +13431,6 @@
         "controls": ["Send to", "Send test"]
       },
       {
-        "title": "Insert a variable",
-        "controls": [
-          "Insert",
-          "Insert with a fallback…",
-          "Show selection only when set",
-          "Show selection only when empty"
-        ]
-      },
-      {
         "title": "Attachments",
         "controls": [
           "Skip the PDF for zero-value invoices",
@@ -13426,7 +13449,6 @@
     "headings": [
       "Content",
       "Send a test",
-      "Insert a variable",
       "Attachments",
       "Layout",
       "Preview",
@@ -13445,6 +13467,7 @@
     "label": "Payment gateways",
     "section": "Settings",
     "controls": [
+      "Loading payment gateways",
       "All gateway accounts",
       "Live",
       "Test",
@@ -13471,6 +13494,7 @@
       {
         "title": null,
         "controls": [
+          "Loading payment gateways",
           "All gateway accounts",
           "Live",
           "Test",
@@ -14847,6 +14871,9 @@
       "Credits",
       "Renewal charges",
       "Cancel",
+      "We could not save the subscription",
+      "Send restart link",
+      "Done",
       "A payment is not settled on an invoice that this will credit",
       "This charge exceeds the customer's mandate",
       "Filter plans by product group",
@@ -14916,6 +14943,7 @@
       "Fixed amount off",
       "Next invoice only",
       "Forever (until removed)",
+      "Save",
       "Reactivate",
       "Save changes"
     ],
@@ -14951,6 +14979,8 @@
           "Total",
           "Credits",
           "Renewal charges",
+          "We could not save the subscription",
+          "Send restart link",
           "Term",
           "Continue the current term",
           "Start a new term today",
@@ -14976,6 +15006,10 @@
           "Next invoice only",
           "Forever (until removed)"
         ]
+      },
+      {
+        "title": "Send a restart link",
+        "controls": ["Done"]
       },
       {
         "title": "Credits",
@@ -15066,10 +15100,11 @@
       },
       {
         "title": "Action bar",
-        "controls": ["Reactivate", "Save changes", "Cancel"]
+        "controls": ["Save", "Reactivate", "Save changes", "Cancel"]
       }
     ],
     "headings": [
+      "Send a restart link",
       "What happens on apply",
       "New term",
       "Credits",
@@ -15302,6 +15337,9 @@
       "Use the plan setting",
       "Use the plan setting?",
       "Charges",
+      "Revoke",
+      "Revoke this link?",
+      "Revoke link",
       "Trigger charge",
       "Records",
       "Invoices",
@@ -15606,6 +15644,10 @@
         ]
       },
       {
+        "title": "Open checkout links",
+        "controls": ["Revoke", "Revoke this link?", "Revoke link"]
+      },
+      {
         "title": "Unbilled charges",
         "controls": ["Add charge", "Trigger charge"]
       },
@@ -15662,6 +15704,7 @@
       "Subscription configurations",
       "Usage this period",
       "Invoice usage early",
+      "Open checkout links",
       "Unbilled charges",
       "Non-recurring items",
       "History",
@@ -16586,6 +16629,7 @@
       "No access",
       "Read",
       "Read and write",
+      "Loading API keys",
       "Enable 2FA to create API keys",
       "Enable 2FA",
       "No API keys",
@@ -16640,6 +16684,7 @@
       {
         "title": "API keys",
         "controls": [
+          "Loading API keys",
           "Enable 2FA to create API keys",
           "Enable 2FA",
           "No API keys",
@@ -16793,7 +16838,8 @@
     "label": "Request logs",
     "section": "Developer",
     "controls": [
-      "We could not load the request log",
+      "Overview",
+      "Developer",
       "All requests",
       "Succeeded (2xx)",
       "Refused (4xx)",
@@ -16822,14 +16868,14 @@
       "Customer ID",
       "Trace ID",
       "No requests",
-      "Overview",
-      "Developer"
+      "We could not load the request log"
     ],
     "groups": [
       {
         "title": null,
         "controls": [
-          "We could not load the request log",
+          "Overview",
+          "Developer",
           "All requests",
           "Succeeded (2xx)",
           "Refused (4xx)",
@@ -16858,8 +16904,7 @@
           "Customer ID",
           "Trace ID",
           "No requests",
-          "Overview",
-          "Developer"
+          "We could not load the request log"
         ]
       }
     ],
@@ -17363,6 +17408,7 @@
       "Country",
       "Select a country…",
       "Retry",
+      "+ Add apartment, suite or unit",
       "Address line 3",
       "+ Add address line 3",
       "Save"
@@ -17400,6 +17446,7 @@
           "Country",
           "Select a country…",
           "Retry",
+          "+ Add apartment, suite or unit",
           "Address line 3",
           "+ Add address line 3"
         ]
@@ -17836,6 +17883,7 @@
       "Priya Raman",
       "Role",
       "Send invite",
+      "Loading members",
       "No team members yet",
       "Resend invite",
       "Remove from organization",
@@ -17853,6 +17901,7 @@
       {
         "title": "Members",
         "controls": [
+          "Loading members",
           "No team members yet",
           "Invite member",
           "Resend invite",

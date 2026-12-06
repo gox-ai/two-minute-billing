@@ -14,11 +14,14 @@ import {
   addressRequirementIssues,
   billingDetailsComplete,
   billingDetailsMissing,
+  gatewayDetailsMissing,
   isPortalKeyLocked,
   mergePortalAddress,
   resolvePortalFieldConfig,
   withAddressFieldLocks,
   buyerFieldConfig,
+  postalFilledKeys,
+  postalFillAllowed,
 } from "@/modules/checkout/address-field-rules";
 import { filledLine1 } from "@/modules/payment-methods/export-street";
 import { resolveCheckoutFieldConfig } from "@/modules/checkout/field-config";
@@ -145,7 +148,7 @@ describe("tax locks", () => {
         gateway_address: false,
         gateway_street_fill: false,
       }),
-    ).toBe("State must stay required while GST is set up.");
+    ).toMatch(/^State must stay required while GST is set up\./);
     expect(
       addressFieldLockViolation(stateOnly, {
         country: true,
@@ -533,5 +536,78 @@ describe("street lines 2 and 3 follow line 1 on the buyer's page", () => {
     expect(buyerFieldConfig(readOnly, NO_ADDRESS_FIELD_LOCKS)["billing.line2"]).toBe(
       readOnly["billing.line2"],
     );
+  });
+});
+
+describe("gatewayDetailsMissing (what a change checkout asks before it charges)", () => {
+  const india = { streetRequiredOutside: "IN" };
+  it("asks a buyer abroad with no street for line 1, and a nameless one for a name", () => {
+    expect(gatewayDetailsMissing(true, { country: "US" }, india)).toEqual(["line1"]);
+    expect(gatewayDetailsMissing(false, { country: "US" }, india)).toEqual(["first_name", "line1"]);
+  });
+  it("asks nothing at home, with no country, with a street, or with no gateway rule", () => {
+    expect(gatewayDetailsMissing(false, { country: "IN" }, india)).toEqual([]);
+    expect(gatewayDetailsMissing(false, { country: null }, india)).toEqual([]);
+    expect(gatewayDetailsMissing(true, { country: "US", line1: "1 Main St" }, india)).toEqual([]);
+    expect(gatewayDetailsMissing(false, { country: "US" }, {})).toEqual([]);
+  });
+  it("with the street fill on, a city or postal code is enough", () => {
+    const fill = { ...india, streetFill: true };
+    expect(gatewayDetailsMissing(true, { country: "US", city: "Austin" }, fill)).toEqual([]);
+    expect(gatewayDetailsMissing(true, { country: "US" }, fill)).toEqual(["postal_code"]);
+  });
+});
+
+describe("city and state filled from the postal code", () => {
+  const gst = addressFieldLocksFor(["gst"]);
+  const fill = addressFieldLocksFor([], { streetRequiredOutside: "IN", streetFill: true });
+  const both = { ...gst, ...fill, state_code: true, country: true };
+  const short = resolveCheckoutFieldConfig({
+    checkoutFieldConfig: {
+      "billing.line1": "hide",
+      "billing.city": "hide",
+      "billing.state": "hide",
+      "billing.state_code": "hide",
+      "billing.postal_code": "mandatory",
+      "billing.country": "mandatory",
+    },
+  });
+
+  it("a stored hide under the GST and street-fill locks is filled, not refused", () => {
+    expect(postalFillAllowed(short)).toBe(true);
+    expect(postalFilledKeys(short, both)).toEqual(["billing.city", "billing.state_code"]);
+    expect(addressFieldLockViolation(short, both)).toBeNull();
+    // Still required in the effective config: the save fills it, or the buyer gives it.
+    const eff = buyerFieldConfig(short, both);
+    expect(eff["billing.state_code"]).toBe("mandatory");
+    expect(eff["billing.city"]).toBe("show");
+  });
+
+  it("a key no lock needs is not filled (it stays an ordinary hidden field)", () => {
+    expect(postalFilledKeys(short, NO_ADDRESS_FIELD_LOCKS)).toEqual([]);
+    expect(postalFilledKeys(short, gst)).toEqual(["billing.state_code"]);
+  });
+
+  it("needs a required postal code", () => {
+    const optionalPostal = { ...short, "billing.postal_code": "show" as const };
+    expect(postalFilledKeys(optionalPostal, both)).toEqual([]);
+    expect(addressFieldLockViolation(optionalPostal, gst)).toMatch(/make the postal code required/);
+    expect(addressFieldLockViolation(optionalPostal, both)).toMatch(/State must stay required/);
+    const cityOnly = { ...optionalPostal, "billing.state_code": "mandatory" as const };
+    expect(addressFieldLockViolation(cityOnly, fill)).toMatch(/To hide the city/);
+  });
+
+  it("read-only is not a fill: the lock still refuses it", () => {
+    const portal = { ...DEFAULT_PORTAL_FIELD_CONFIG, "billing.state_code": "read_only" as const };
+    expect(postalFilledKeys(portal, gst)).toEqual([]);
+    expect(addressFieldLockViolation(portal, gst)).toMatch(/State must stay required/);
+  });
+
+  it("a postal code with no answer leaves the state missing, so the page asks for it", () => {
+    const eff = buyerFieldConfig(short, both);
+    const miss = { country: "IN", postal_code: "999999", first_name: "Ana" };
+    expect(fields(addressRequirementIssues(eff, miss, {}))).toEqual(["state_code"]);
+    const hit = { ...miss, postal_code: "560001", state_code: "KA", city: "Bengaluru" };
+    expect(addressRequirementIssues(eff, hit, {})).toEqual([]);
   });
 });

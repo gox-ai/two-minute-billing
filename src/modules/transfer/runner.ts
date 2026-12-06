@@ -373,7 +373,7 @@ async function notify(org: string, run: RunRow) {
   );
   if (!claimed.length) return;
   const [u] = await systemDb
-    .select({ email: users.email })
+    .select({ email: users.email, name: users.name })
     .from(users)
     .where(eq(users.id, run.startedByUserId));
   const [src] = await systemDb
@@ -392,24 +392,33 @@ async function notify(org: string, run: RunRow) {
     total?: number;
   };
   const { resolveMailer } = await import("@/modules/emails/mailer-resolver");
-  const { escapeHtml } = await import("@/modules/emails/sanitize");
+  const { greet, renderOperatorEmail } = await import("@/modules/emails/templates");
   const base = (config.DASHBOARD_BASE_URL ?? "").replace(/\/$/, "");
   const url = `${base}/businesses/${src.publicId}/transfer?run=${run.id}`;
   const what = STATUS_TEXT[run.status] ?? run.status;
   const subject = `The copy to ${dest.name} ${what}`;
-  const lines = [
-    `The copy of the set-up from ${src.name} to ${dest.name} ${what}.`,
-    `Copied: ${c.done ?? 0}. Failed: ${c.failed ?? 0}. Not copied: ${c.skipped ?? 0}.`,
-    `To see each item, open: ${url}`,
-  ];
+  const sentence = `The copy of the set-up from ${src.name} to ${dest.name} ${what}.`;
+  const { html, text } = renderOperatorEmail({
+    preheader: sentence,
+    title: `The copy ${what}`,
+    greeting: greet(u.name),
+    paragraphs: [sentence],
+    facts: [
+      ["Copied", String(c.done ?? 0)],
+      ["Failed", String(c.failed ?? 0)],
+      ["Not copied", String(c.skipped ?? 0)],
+    ],
+    action: { label: "View each item", url },
+    reason: "You get this email because you started this copy.",
+  });
   await resolveMailer(null).send({
     to: u.email,
     cc: null,
     from: config.MAIL_FROM,
     fromName: config.MAIL_FROM_NAME,
     subject,
-    text: lines.join("\n\n"),
-    html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join(""),
+    text,
+    html,
     idempotencyKey: `transfer_done:${run.id}:${run.finishedAt?.toISOString() ?? ""}`,
   });
 }

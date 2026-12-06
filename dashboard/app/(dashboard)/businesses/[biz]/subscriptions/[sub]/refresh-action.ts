@@ -30,6 +30,8 @@ export interface SubscriptionVolatileState {
   revenue_to_date_minor: number;
   /** Net billed revenue less credit notes, before tax. */
   revenue_billed_minor: number;
+  /** The currency of both revenue figures; null = the subscription's. */
+  revenue_currency: string | null;
 }
 
 export async function refreshSubscriptionVolatileAction(
@@ -67,6 +69,7 @@ export async function refreshSubscriptionVolatileAction(
         pending_scheduled_count: pendingScheduled.length,
         revenue_to_date_minor: sub.revenue_to_date_minor ?? 0,
         revenue_billed_minor: sub.revenue_billed_minor ?? 0,
+        revenue_currency: sub.revenue_currency ?? null,
       },
     };
   } catch (e) {

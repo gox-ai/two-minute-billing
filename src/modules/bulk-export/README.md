@@ -95,6 +95,7 @@ customer's data out.
 - **Usage needs a start date**, because it can be very large.
 
 ## Changelog
+- **2026-12-02** — The finished-export email uses the branded operator layout, with a "View the export" button ("Export again" on a failure).
 - **2026-11-27 (0552, feat/bulk-export-api)** — Module created: preview, start, background job,
   zip and single-file download, delete, 7-day expiry, related records, email, webhooks
   (`export_completed`, `export_failed`), audit, permissions `exports:view` / `exports:manage`.

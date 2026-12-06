@@ -59,7 +59,6 @@ export default async function PaymentLinkUnavailable({
           business={brand.name}
           supportEmail={page.business.support_email}
           website={page.business.website}
-          secure={false}
         />
       </div>
     </BrandTheme>

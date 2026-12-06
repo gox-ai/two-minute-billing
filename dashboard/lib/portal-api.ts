@@ -102,6 +102,11 @@ export interface PortalMe {
    * Absent from an older engine: the form then keeps its built-in rules.
    */
   field_config?: Partial<Record<string, "show" | "hide" | "mandatory" | "read_only">>;
+  /**
+   * Required keys (`billing.city`, `billing.state_code`) the page hides: the save fills them from
+   * the postal code. `AddressFields` shows one only when the lookup has no answer.
+   */
+  postal_filled_fields?: string[];
 }
 
 export interface PortalMeUpdate {
@@ -224,6 +229,8 @@ export interface PortalGateway {
   ach_authorization?: AchAuthorizationText | null;
   /** Pay now can take Apple Pay on this gateway's own page. Absent on an older API. */
   apple_pay_hosted?: boolean;
+  /** `payment_form_early`, Stripe only: the card form mounts before the setup exists. */
+  publishable_key?: string;
 }
 
 /** Mirrors serializeInvoice (src/modules/invoicing/serialize.ts) — buyer view. */
@@ -1001,6 +1008,10 @@ export const portalListGateways = (
     /** One row per rail for Add a payment method, each on the account that takes it. */
     method_routes?: { method: string; gateway_account: string }[];
     unattended_debit_limit_minor?: number | null;
+    /** `storefront_config.payment_form_early`. */
+    payment_form_early?: boolean;
+    /** The currency the list is for. */
+    currency?: string | null;
   }>(
     token,
     // Pay now asks for the INVOICE's currency; add-card omits it and gets the

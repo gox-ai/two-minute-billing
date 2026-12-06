@@ -40,6 +40,7 @@ describe("resolveStorefrontConfig — defaults (0243)", () => {
       hideZeroValueLines: false,
       collectPoNumber: false,
       fillExportStreet: false,
+      paymentFormEarly: false,
       defaultReturnUrl: null,
       defaultCancelUrl: null,
       // No custom copy: the portal shows its built-in "link can't be used" message.
@@ -439,5 +440,24 @@ describe("payment_routing and portal_ask_delete_reason", () => {
     expect(cfg({}).paymentRouting).toEqual({});
     expect(cfg({}).portalAskDeleteReason).toBe(false);
     expect(cfg({ portal_ask_delete_reason: true }).portalAskDeleteReason).toBe(true);
+  });
+});
+
+describe("payment_form_early (2026-12-02)", () => {
+  it("is off unless a business stores an explicit true", () => {
+    expect(DEFAULT_STOREFRONT_CONFIG.paymentFormEarly).toBe(false);
+    expect(resolveStorefrontConfig(null).paymentFormEarly).toBe(false);
+    expect(resolveStorefrontConfig({ storefrontConfig: {} }).paymentFormEarly).toBe(false);
+    for (const v of ["true", 1, null, "yes"])
+      expect(
+        resolveStorefrontConfig({ storefrontConfig: { payment_form_early: v } }).paymentFormEarly,
+      ).toBe(false);
+    expect(
+      resolveStorefrontConfig({ storefrontConfig: { payment_form_early: true } }).paymentFormEarly,
+    ).toBe(true);
+  });
+
+  it("is not turned on for new businesses either", () => {
+    expect("payment_form_early" in NEW_BUSINESS_STOREFRONT_CONFIG).toBe(false);
   });
 });

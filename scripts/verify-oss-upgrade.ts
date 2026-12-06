@@ -65,11 +65,18 @@ union all select 'view '||schemaname||'.'||viewname||' '||md5(definition) from p
 union all select 'enum '||t.typname||' '||string_agg(e.enumlabel,',' order by e.enumsortorder) from pg_enum e join pg_type t on t.oid=e.enumtypid group by t.typname
 union all select 'grant '||table_schema||'.'||table_name||' '||grantee||' '||privilege_type from information_schema.role_table_grants where table_schema not in ('pg_catalog','information_schema','drizzle')`;
 
+// Monthly usage partitions (usage_events_y2027m02, their indexes) are runtime state: the worker
+// creates them ahead of time and the baseline holds the window of the month it was built in. They
+// would differ between any two installs made in different months. Their parents are compared.
+const MONTHLY_PARTITION = /_y\d{4}m\d{2}(?![0-9])/;
+
 async function fingerprint(db: string): Promise<Set<string>> {
   const sql = postgres(url(db), { max: 1, onnotice: () => {} });
   try {
     return new Set(
-      (await sql.unsafe<{ f: string }[]>(`select f from (${FINGERPRINT}) x(f)`)).map((r) => r.f),
+      (await sql.unsafe<{ f: string }[]>(`select f from (${FINGERPRINT}) x(f)`))
+        .map((r) => r.f)
+        .filter((f) => !MONTHLY_PARTITION.test(f)),
     );
   } finally {
     await sql.end({ timeout: 5 });

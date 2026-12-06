@@ -60,6 +60,8 @@ export interface SubscriptionExtras {
   revenue_since?: string | null;
   /** Net billed revenue less credit notes, before tax (detail GET only). */
   revenue_billed_minor?: number;
+  /** The currency of the revenue figures (detail GET). */
+  revenue_currency?: string;
   /** Upcoming renewals this subscription skips (ISO instants, soonest first). */
   skipped_renewals?: string[];
   /** A change held until its invoice is paid (`apply_when_paid`); null = none. */
@@ -128,6 +130,22 @@ export const listUpcomingRenewals = (biz: string, sub: string) =>
 export const listRenewalSkips = (biz: string, sub: string) =>
   apiGet<{ object: "list"; data: RenewalSkip[] }>(
     `/v1/businesses/${biz}/subscriptions/${sub}/renewal_skips`,
+  );
+
+/** A checkout link the buyer can still pay on (open, unexpired, unrevoked). */
+export interface OpenCheckoutLink {
+  id: string;
+  mode: "create" | "change" | "purchase";
+  reactivate: boolean;
+  items: Array<{ price: string; quantity: number; currency: string }>;
+  coupons: string[];
+  created_at: string;
+  expires_at: string;
+}
+
+export const listOpenCheckoutLinks = (biz: string, sub: string) =>
+  apiGet<{ object: "list"; has_more: boolean; data: OpenCheckoutLink[] }>(
+    `/v1/businesses/${biz}/subscriptions/${sub}/checkout_sessions`,
   );
 
 /** The minimum commitment of the current term: owed, counted so far, and the shortfall. */

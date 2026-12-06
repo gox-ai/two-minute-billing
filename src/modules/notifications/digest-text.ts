@@ -2,7 +2,12 @@
  * The words of the daily and weekly summary: bell row, push, email and Google Chat card.
  * Pure. In-app text, so ASD-STE100.
  */
-import { escapeHtml } from "@/modules/emails/sanitize";
+import {
+  greet,
+  renderOperatorEmail,
+  type LayoutFact,
+  type LayoutSection,
+} from "@/modules/emails/templates";
 import { kindDef, type NotificationKind } from "./catalogue";
 import { chatFactWidgets, shortMoney } from "./text";
 import type { DigestParts, Money, NeedsAction, Period } from "./digest";
@@ -179,75 +184,47 @@ function shortLine(p: DigestParts, named: boolean): string | null {
   return `${named ? `${p.business.name}: ` : ""}${bits.join(", ")}.`;
 }
 
-const cell = 'style="padding:4px 12px 4px 0;vertical-align:top"';
-const table = (rows: Array<[string, string]>) =>
-  rows.length
-    ? `<table style="font-size:13px;line-height:1.5;border-collapse:collapse;margin:0 0 12px">${rows
-        .map(
-          ([k, v]) =>
-            `<tr><th ${cell} align="left">${escapeHtml(k)}</th><td ${cell}>${escapeHtml(v)}</td></tr>`,
-        )
-        .join("")}</table>`
-    : "";
-const h = (level: 2 | 3 | 4, s: string) =>
-  `<h${level} style="font-size:${level === 2 ? 18 : level === 3 ? 16 : 14}px;margin:16px 0 8px">${escapeHtml(s)}</h${level}>`;
-const para = (s: string, small = false) =>
-  `<p style="font-size:${small ? 12 : 14}px;line-height:1.6;margin:0 0 8px${small ? ";color:#666" : ""}">${escapeHtml(s)}</p>`;
-const button = (label: string, href: string) =>
-  `<p style="margin:16px 0"><a href="${escapeHtml(href)}" style="background:#111;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;display:inline-block">${escapeHtml(label)}</a></p>`;
-const wrap = (inner: string) =>
-  `<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:640px;margin:0 auto;color:#222">${inner}</div>`;
+/** The Failed figure is red when something failed. */
+const asFacts = (rows: Array<[string, string]>, failed: number): LayoutFact[] =>
+  rows.map(([k, v]) => (k === "Failed" && failed > 0 ? [k, v, "alert"] : [k, v]));
 
-/** Parts 1, 2 and 4 (and 3 when given) of one business, as HTML and as text. */
-function businessSection(p: DigestParts, items: SummaryItem[] | null, named: boolean) {
-  const html: string[] = [];
-  const text: string[] = [];
-  if (named) {
-    html.push(h(3, p.business.name));
-    text.push(p.business.name.toUpperCase());
-  }
+/** Parts 1, 2 and 4 (and 3 when given) of one business, as a layout section. */
+function businessSection(
+  p: DigestParts,
+  items: SummaryItem[] | null,
+  named: boolean,
+): LayoutSection {
+  const lists: NonNullable<LayoutSection["lists"]> = [];
   const needs = p.needs_action.reduce((s, n) => s + n.count, 0);
-  if (needs) {
-    html.push(h(4, `Needs action · ${needs}`));
-    html.push(
-      `<ul style="font-size:13px;margin:0 0 12px;padding-left:18px">${p.needs_action
-        .map((n) => `<li>${escapeHtml(needsText(n))}</li>`)
-        .join("")}</ul>`,
-    );
-    text.push(`Needs action · ${needs}`, ...p.needs_action.map((n) => `- ${needsText(n)}`));
-  }
+  if (needs) lists.push({ title: `Needs action · ${needs}`, items: p.needs_action.map(needsText) });
   const figs = figureRows(p);
-  if (figs.length) {
-    html.push(table(figs));
-    text.push(...figs.map(([k, v]) => `${k}: ${v}`));
-  }
-  for (const g of items ? itemGroups(items) : []) {
-    html.push(h(4, `${g.label} · ${g.count}`));
-    const lines = g.top.map((i) => `${i.title} · ${i.body}`);
-    if (g.more > 0) lines.push(`and ${g.more} more`);
-    html.push(
-      `<ul style="font-size:13px;margin:0 0 12px;padding-left:18px">${lines
-        .map((l) => `<li>${escapeHtml(l)}</li>`)
-        .join("")}</ul>`,
-    );
-    text.push(`${g.label} · ${g.count}`, ...lines.map((l) => `- ${l}`));
-  }
+  for (const g of items ? itemGroups(items) : [])
+    lists.push({
+      title: `${g.label} · ${g.count}`,
+      items: g.top.map((i) => `${i.title} · ${i.body}`),
+      more: g.more,
+    });
   const coming = comingRows(p);
-  if (coming.length) {
-    html.push(h(4, "Coming up in 7 days"));
-    html.push(table(coming));
-    text.push("Coming up in 7 days", ...coming.map(([k, v]) => `${k}: ${v}`));
-  }
-  if (!figs.length && !needs && !coming.length && !items?.length) {
-    html.push(para("No activity."));
-    text.push("No activity.");
-  }
-  return { html: html.join(""), text: text.join("\n") };
+  if (coming.length)
+    lists.push({ title: "Coming up in 7 days", items: coming.map(([k, v]) => `${k}: ${v}`) });
+  if (!figs.length && !needs && !coming.length && !items?.length)
+    lists.push({ items: ["No activity."] });
+  return {
+    ...(named ? { heading: p.business.name } : {}),
+    facts: asFacts(figs, p.figures.failed.count),
+    lists,
+  };
 }
 
 export function renderMemberSummary(
   list: MemberPart[],
-  o: { period: Period; baseUrl: string | null; timezone: string; now: Date },
+  o: {
+    period: Period;
+    baseUrl: string | null;
+    timezone: string;
+    now: Date;
+    recipientName?: string | null;
+  },
 ) {
   const first = list[0]!.parts;
   const title = periodTitle(o.period, first);
@@ -266,29 +243,17 @@ export function renderMemberSummary(
   const sections = list.map((p) => businessSection(p.parts, p.items, named));
   const view = abs(list[0]!.url);
   const settings = abs("/account/notifications");
-  const footer = `You get this email because the ${o.period} summary is on in your notifications.`;
-  const html = wrap(
-    [
-      h(2, `Your ${o.period} summary`),
-      para(intro),
-      ...sections.map((s) => s.html),
-      view ? button("View the full summary", view) : "",
-      `<p style="font-size:12px;color:#666;margin:24px 0 0">${escapeHtml(footer)}${
-        settings
-          ? ` <a href="${escapeHtml(settings)}" style="color:#666">Change your notifications</a>`
-          : ""
-      }</p>`,
-    ].join(""),
-  );
-  const text = [
-    `Your ${o.period} summary`,
-    intro,
-    ...sections.map((s) => s.text),
-    view ? `View the full summary: ${view}` : null,
-    settings ? `${footer} Change your notifications: ${settings}` : footer,
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+  const { html, text } = renderOperatorEmail({
+    preheader: intro,
+    title: `Your ${o.period} summary`,
+    greeting: greet(o.recipientName),
+    paragraphs: [intro],
+    mutedLead: true,
+    sections,
+    action: view ? { label: "Open the dashboard", url: view } : null,
+    reason: `You get this email because the ${o.period} summary is on in your notifications.`,
+    reasonLink: settings ? { label: "Change your notifications", url: settings } : null,
+  });
   return {
     title,
     body,
@@ -305,20 +270,16 @@ export function renderDestinationSummary(
   const title = `${periodTitle(p.period, p)} · ${p.business.name}`;
   const needs = p.needs_action.reduce((s, n) => s + n.count, 0);
   const href = o.baseUrl ? `${o.baseUrl}${o.url}` : null;
-  const section = businessSection(p, null, false);
-  const footer =
-    "You get this email because an owner or admin of the organization turned on summaries for this address.";
-  const html = wrap(
-    [
-      h(2, title),
-      section.html,
-      href ? button("View the summary", href) : "",
-      para(footer, true),
-    ].join(""),
-  );
-  const text = [title, section.text, href ? `View the summary: ${href}` : null, footer]
-    .filter(Boolean)
-    .join("\n\n");
+  const { html, text } = renderOperatorEmail({
+    preheader: title,
+    title,
+    greeting: greet(null),
+    paragraphs: [],
+    sections: [businessSection(p, null, false)],
+    action: href ? { label: "Open the dashboard", url: href } : null,
+    reason:
+      "You get this email because an owner or admin of the organization turned on summaries for this address.",
+  });
 
   const rows: Array<[string, string]> = [];
   if (needs) rows.push(["Needs action", p.needs_action.map(needsText).join(" · ")]);

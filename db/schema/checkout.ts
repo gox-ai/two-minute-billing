@@ -165,6 +165,8 @@ export const checkoutSessions = pgTable(
      * the buyer's own submit is what writes the customer.
      */
     prefill: jsonb("prefill"),
+    /** Per-session checkout field overrides (partial map, laid over the business's config). */
+    fieldConfig: jsonb("field_config"),
     /**
      * Metadata to write onto the resulting subscription on completion. Deferred intent,
      * exactly like `couponCodes` and `replaceItemsList` above.
@@ -222,6 +224,8 @@ export const checkoutSessions = pgTable(
     firstViewedAt: timestamp("first_viewed_at", { withTimezone: true }),
     /** First time the buyer sent their details (0478). Set once. */
     detailsSubmittedAt: timestamp("details_submitted_at", { withTimezone: true }),
+    /** First time the buyer typed in the details form (0554). Set once. */
+    detailsStartedAt: timestamp("details_started_at", { withTimezone: true }),
     /** Completion attempts that reached the gateway, and how many of them failed (0478). */
     paymentAttemptCount: integer("payment_attempt_count").notNull().default(0),
     paymentFailureCount: integer("payment_failure_count").notNull().default(0),

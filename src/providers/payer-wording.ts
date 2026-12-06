@@ -74,9 +74,27 @@ export const CODE_MATCHED: readonly RegExp[] = [
   /did not tell us yet that this payment is complete/,
 ];
 
+/** The gateway sets up automatic payments only with the payer's phone number (`phone_required`). */
+export const PHONE_REQUIRED_TEXT = "Add your phone number. Then try again.";
+
+/**
+ * A rail only payers in some countries can complete (`countryBoundMethods`): a UPI id or a
+ * bank mandate needs a bank account there. Read by the buyer and the operator alike.
+ */
+export const USE_OTHER_PAYMENT_METHOD = "Use a different payment method.";
+export function notForPayerCountryText(methods: string, countries: string): string {
+  return `We could not set up ${methods}. It works only for a billing address in ${countries}. ${USE_OTHER_PAYMENT_METHOD}`;
+}
+
 /** The engine's refusal of a second completion while the first one still runs. */
 export const PAYMENT_ALREADY_IN_PROGRESS =
   "Your payment is already in progress. Wait a moment. Then refresh the page.";
+
+/** The engine's 402 `requires_action`: the payment waits on the buyer's authentication. */
+export const ACTION_REQUIRED_TEXT = {
+  payment: "This payment needs your authentication before we can complete it.",
+  subscription: "This payment needs your authentication before we can create the subscription.",
+} as const;
 
 /** The storefront's "not yet": the gateway's approval has not reached us yet. */
 export const NOT_YET_APPROVED_TEXT = {
@@ -108,6 +126,9 @@ export const PAYER_CLIENT_TEXTS: readonly string[] = [
   BUYER_GENERIC_REFUSAL,
   BUYER_GENERIC_FIELD_REASON,
   PAYMENT_ALREADY_IN_PROGRESS,
+  PHONE_REQUIRED_TEXT,
+  USE_OTHER_PAYMENT_METHOD,
   ...Object.values(NOT_YET_APPROVED_TEXT),
+  ...Object.values(ACTION_REQUIRED_TEXT),
   ...PAYER_INLINE_TEXTS,
 ];

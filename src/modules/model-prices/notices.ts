@@ -14,7 +14,7 @@ import { createLogger } from "@/platform/logger";
 import { emitEvent } from "@/modules/events/emit";
 import { effectivePermissions } from "@/modules/auth/permissions";
 import { resolveMailer } from "@/modules/emails/mailer-resolver";
-import { escapeHtml } from "@/modules/emails/sanitize";
+import { greet, renderOperatorEmail } from "@/modules/emails/templates";
 import { rowsOf } from "@/modules/metering/usage-sql";
 import type { PriceSnapshot } from "@/modules/catalog/pricing";
 import type { MeterPriceListMap } from "@/modules/metering/meters";
@@ -367,36 +367,25 @@ export function renderModelPriceNotice(changes: ChangeRecord[]): {
     effect: effectText(c),
   }));
   const base = config.DASHBOARD_BASE_URL?.replace(/\/$/, "");
-  const cell = 'style="padding:4px 12px 4px 0;vertical-align:top"';
-  const html = [
-    '<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:640px;margin:0 auto;color:#222">',
-    `<h2 style="font-size:18px;margin:0 0 16px">${escapeHtml(subject)}</h2>`,
-    `<p style="font-size:14px;line-height:1.6;margin:0 0 12px">${escapeHtml(intro)}</p>`,
-    '<table style="font-size:13px;line-height:1.5;border-collapse:collapse;margin:0 0 16px">',
-    `<tr>${["Model", "Token type", "Old price", "New price", "Starts", "Effect"]
-      .map((h) => `<th ${cell} align="left">${h}</th>`)
-      .join("")}</tr>`,
-    ...rows.map(
-      (r) =>
-        `<tr>${[r.model, r.token, r.old, r.now, r.starts, r.effect]
-          .map((v) => `<td ${cell}>${escapeHtml(v)}</td>`)
-          .join("")}</tr>`,
-    ),
-    "</table>",
-    base
-      ? `<p style="margin:24px 0"><a href="${escapeHtml(`${base}/settings/model-prices`)}" style="background:#111;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;display:inline-block">View model prices</a></p>`
-      : "",
-    "</div>",
-  ].join("");
-  const text = [
-    intro,
-    ...rows.map((r) =>
-      `${r.model}, ${r.token}: ${r.old} → ${r.now}. Starts ${r.starts}. ${r.effect}`.trim(),
-    ),
-    base ? `View model prices: ${base}/settings/model-prices` : null,
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+  const link = base ? `${base}/settings/model-prices` : null;
+  const { html, text } = renderOperatorEmail({
+    preheader: intro,
+    title: subject,
+    greeting: greet(null),
+    paragraphs: [intro],
+    sections: rows.map((r) => ({
+      heading: r.model,
+      facts: [
+        ...(r.token ? ([["Token type", r.token]] as Array<[string, string]>) : []),
+        ["Old price", r.old],
+        ["New price", r.now],
+        ["Starts", r.starts],
+        ...(r.effect ? ([["Effect", r.effect]] as Array<[string, string]>) : []),
+      ],
+    })),
+    action: link ? { label: "View model prices", url: link } : null,
+    reason: "You get this email because you can manage model prices in this organization.",
+  });
   return { subject, html, text };
 }
 

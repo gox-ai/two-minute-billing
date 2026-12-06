@@ -843,12 +843,15 @@ const checks: Array<[string, boolean]> = [];
       country: "GB",
       rateBps,
     });
-    const prod = await createProduct({ organizationId: orgId, businessId: b.id, name: "Plan" });
-    const mkPrice = (amountMinor: number, isTaxable = true) =>
+    // A product per price: a subscription takes one line per plan product.
+    let n = 0;
+    const mkPrice = async (amountMinor: number, isTaxable = true) =>
       createPrice({
         organizationId: orgId,
         businessId: b.id,
-        productId: prod.id,
+        productId: (
+          await createProduct({ organizationId: orgId, businessId: b.id, name: `Plan ${++n}` })
+        ).id,
         type: "recurring",
         model: "flat",
         currency: "USD",

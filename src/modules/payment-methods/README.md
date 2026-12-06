@@ -64,6 +64,10 @@ sweep. Collection falls back primary → backup on hard decline.
   `serializePaymentMethodWithGateway` so `gateway_account*` is populated too.
 
 ## Changelog
+- **2026-12-02** — `assertVaultPreconditions` refuses a named country-bound rail for a payer
+  billed elsewhere ("We could not set up Netbanking (eMandate). It works only for a billing
+  address in India. Use a different payment method.") and, with no rail named, asks the gateway
+  only for the ones the payer can complete, so Razorpay's UPI-first default cannot reach them.
 - **2026-11-26** — `storefront_config.fill_export_street` (opt-in, India Stripe only): a buyer abroad
   with no street is sent to Stripe with city + state as line 1 and is asked for the postal code
   instead (`GatewayAddressRules.streetFill`, `payment-methods/export-street.ts`).

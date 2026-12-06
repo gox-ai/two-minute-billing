@@ -393,12 +393,14 @@ export function SubscriptionFigures({
       <FigureTile
         label="Revenue"
         featured={state.revenue_billed_minor > 0}
-        value={money(state.revenue_billed_minor, currency)}
+        value={money(state.revenue_billed_minor, state.revenue_currency ?? currency)}
         note={
           <>
             <span className="block">Net billed revenue · before tax · credit notes deducted</span>
             <span className="block">
-              Cash collected {money(state.revenue_to_date_minor, currency)} · net of refunds
+              Cash collected{" "}
+              {money(state.revenue_to_date_minor, state.revenue_currency ?? currency)} · net of
+              refunds
             </span>
           </>
         }

@@ -124,6 +124,18 @@ describe("API reference pages", () => {
     expect(c.some((x) => /^#(docs|request|response)\b/m.test(x.body))).toBe(false);
     expect(c.some((x) => x.body.includes('"object": "invoice"'))).toBe(false);
   });
+  it("names the operation in every piece of a request body too long for one section", () => {
+    const rows = Array.from({ length: 60 }, (_, i) => `| \`field_${i}\` | \`string\` |`);
+    const long = page.replace("| `until` | `string` |", rows.join("\n"));
+    const lead = chunkMarkdown(long, {
+      source: "api",
+      path: "p",
+      url: "u",
+      fallbackTitle: "T",
+    }).filter((x) => x.heading === null);
+    expect(lead.length).toBeGreaterThan(1);
+    for (const x of lead) expect(x.body.startsWith("POST /v1/x/pause_dunning")).toBe(true);
+  });
 });
 
 describe("rescore", () => {

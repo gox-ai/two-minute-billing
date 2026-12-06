@@ -1,6 +1,6 @@
 "use server";
 
-import { getEmbeddingSettings, saveEmbeddingOrigins } from "@/lib/api/embedding";
+import { EMBED_SIZE_KEYS, getEmbeddingSettings, saveEmbeddingSettings } from "@/lib/api/embedding";
 import {
   DEFAULT_HEADROOM_BPS as DEFAULT_MANDATE_HEADROOM_BPS,
   DEFAULT_RAIL_CAP_MINOR as DEFAULT_MANDATE_RAIL_CAP_MINOR,
@@ -1745,24 +1745,53 @@ export async function saveCheckoutSettingsAction(
       return actionError("Correct the highlighted fields.", {
         errors: { embed_origins: "Enter 20 websites or fewer." },
       });
-    // The list lives on the business row, so writing it bumps resource_version. Write only a
-    // changed list, only when the page is current, and then expect exactly our own bump: a
+    // Pop-over sizes: one number per field, blank = the default.
+    const sizes: Partial<Record<(typeof EMBED_SIZE_KEYS)[number], number | null>> = {};
+    const sizeErrors: Record<string, string> = {};
+    for (const key of EMBED_SIZE_KEYS) {
+      const field = `embed_${key}`;
+      if (!fd.has(field)) continue;
+      const raw = String(fd.get(field)).trim();
+      if (!raw) {
+        sizes[key] = null;
+        continue;
+      }
+      const [lo, hi] = key.endsWith("width") ? [360, 1600] : [480, 1400];
+      const n = Number(raw);
+      if (!/^\d+$/.test(raw) || n < lo || n > hi)
+        sizeErrors[field] = `Enter a whole number from ${lo} to ${hi}, or leave it empty.`;
+      else sizes[key] = n;
+    }
+    if (Object.keys(sizeErrors).length)
+      return actionError("Correct the highlighted fields.", { errors: sizeErrors });
+    // The settings live on the business row, so writing them bumps resource_version. Write only
+    // what changed, only when the page is current, and then expect exactly our own bump: a
     // write by someone else in between still gets the conflict.
-    let now: { version?: number; origins: string[] };
+    let now: Awaited<ReturnType<typeof getEmbeddingSettings>>;
+    let version: number | undefined;
     try {
       const [b, e] = await Promise.all([getBusiness(biz), getEmbeddingSettings(biz)]);
-      now = { version: b?.resource_version, origins: e.origins };
+      version = b?.resource_version;
+      now = e;
     } catch {
       return actionError("We could not read the current settings. We saved nothing.");
     }
     const ev = num(fd, "expected_version");
-    const current = ev == null || ev <= 0 || now.version === ev;
-    if (current && origins.join("\n") !== now.origins.join("\n")) {
-      const saved = await saveEmbeddingOrigins(biz, origins);
-      if (!saved.ok)
+    const current = ev == null || ev <= 0 || version === ev;
+    const patchBody: Parameters<typeof saveEmbeddingSettings>[1] = {};
+    if (origins.join("\n") !== now.origins.join("\n")) patchBody.origins = origins;
+    for (const key of EMBED_SIZE_KEYS)
+      if (key in sizes && sizes[key] !== now[key]) patchBody[key] = sizes[key] ?? null;
+    if (current && Object.keys(patchBody).length) {
+      const saved = await saveEmbeddingSettings(biz, patchBody);
+      if (!saved.ok) {
+        const field = EMBED_SIZE_KEYS.find((k) => k === saved.param)
+          ? `embed_${saved.param}`
+          : "embed_origins";
         return actionError("Correct the highlighted fields.", {
-          errors: { embed_origins: saved.error ?? "We could not save the allowed websites." },
+          errors: { [field]: saved.error ?? "We could not save the embed settings." },
         });
+      }
       if (ev != null && ev > 0) fd.set("expected_version", String(ev + 1));
     }
   }
@@ -1791,6 +1820,7 @@ export async function saveCheckoutSettingsAction(
         privacy_url: strOrNull(fd, "privacy_url"),
         marketing_consent: bool(fd, "marketing_consent"),
         checkout_layout: str(fd, "checkout_layout") === "one_page" ? "one_page" : "steps",
+        payment_form_early: bool(fd, "payment_form_early"),
         bot_check_after_failures: ((n) =>
           n != null && Number.isInteger(n) && n >= 1 && n <= 20 ? n : null)(
           num(fd, "bot_check_after_failures"),

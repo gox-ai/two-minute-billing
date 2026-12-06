@@ -7,6 +7,7 @@ import { Field } from "@/components/form/field";
 import { ActionForm } from "@/components/form/action-form";
 import {
   AddressFields,
+  postalFilledAddressKeys,
   type AddressFieldKey,
   type AddressFieldState,
 } from "@/components/customers/address-fields";
@@ -33,7 +34,19 @@ const ALWAYS: readonly AddressFieldKey[] = [
  * show. Every other field posts its stored value, because a save replaces the whole address.
  * When the save succeeds the page refreshes, and the add-card row continues into the gateway form.
  */
-export function InlineBillingDetails({ me, countries }: { me: PortalMe; countries: Country[] }) {
+export function InlineBillingDetails({
+  me,
+  countries,
+  formRef,
+  hideSubmit = false,
+}: {
+  me: PortalMe;
+  countries: Country[];
+  /** `payment_form_early`: the add-card button submits this form itself. */
+  formRef?: React.RefObject<HTMLFormElement | null>;
+  /** The gateway's own button below saves the details, so this form has none. */
+  hideSubmit?: boolean;
+}) {
   const session = usePortalSession();
   const missing = new Set(me.customer.billing_details_missing ?? []);
   const base = portalFieldStates(me.field_config) ?? {};
@@ -74,13 +87,19 @@ export function InlineBillingDetails({ me, countries }: { me: PortalMe; countrie
         We need a few details before you can save a payment method. They also set the tax on your
         invoices.
       </p>
-      <ActionForm action={portalUpdateMeAction.bind(null, session)} className="flex flex-col gap-4">
+      <ActionForm
+        action={portalUpdateMeAction.bind(null, session)}
+        className="flex flex-col gap-4"
+        {...(formRef ? { formRef } : {})}
+      >
         <AddressFields
           countries={countries}
           value={prefilled(me)}
           requireContactName
-          contactHeading="Your name (printed on your invoices)"
+          headings={false}
+          collapseLine2
           fieldStates={fieldStates}
+          postalFilled={postalFilledAddressKeys(me.postal_filled_fields)}
         />
         {needsTaxId ? (
           <Field
@@ -98,9 +117,11 @@ export function InlineBillingDetails({ me, countries }: { me: PortalMe; countrie
             />
           </Field>
         ) : null}
-        <div className="flex justify-end">
-          <Button type="submit">Continue</Button>
-        </div>
+        {hideSubmit ? null : (
+          <div className="flex justify-end">
+            <Button type="submit">Continue</Button>
+          </div>
+        )}
       </ActionForm>
     </div>
   );

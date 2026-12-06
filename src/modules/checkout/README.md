@@ -111,6 +111,81 @@ updated, so the buyer cannot alter what they were sent to buy. A change session 
 - Changing to the price the plan is *already* on is a no-op success (a double-submit is harmless).
 
 ## Changelog
+- **2026-12-03** — Pay stays reachable: on wide screens a second Pay in the order column presses
+  the real one (or goes to the first missing field) and hides while the real one is on screen.
+  The one-page form is shorter: no purchase subtitle, no details-card description, no
+  name/address headings, line 2 behind a link, and the coupon under the order.
+- **2026-12-03** — Pay after a decline in the gateway's form starts a fresh charge.
+  `resumableChargeIntent` no longer resends a charge whose open attempt carries a refusal (the
+  decline webhook writes the reason and leaves the attempt open, since the gateway takes another
+  card on the same intent). Resending it left buyers on the 402 sentence with no form (production,
+  2026-12-02: three buyers after an in-form `do_not_honor`, each on the same intent).
+  A held authorization still completes through it. Cover: `verify:checkout-purchase`
+  "decline in form".
+- **2026-12-03** — Per-session field config: `checkout_sessions.field_config` (0555), the optional
+  `field_config` on `POST …/checkout_sessions` (partial map, strict keys, create and purchase only).
+  `sessionFieldConfig(biz, override)` lays it over the business matrix; the buyer view, the details
+  save, the PO-number check and the completion ship-to check all use it. Mint judges the merged
+  matrix with `addressFieldLockViolation`.
+- **2026-12-03** — `checkout_sessions.details_started_at` (0554), set once by `POST /checkout/v1/started`
+  (checkout-token auth, idempotent, best effort) on the buyer's first input in the details form. It
+  feeds the "Started entering details" funnel step. Not in OpenAPI, like `/viewed`.
+- **2026-12-03** — The 402 `requires_action` sentences are payer wording (`ACTION_REQUIRED_TEXT`,
+  listed for the leak check). A challenge the checkout page cannot run, or a second 402 after the
+  buyer authenticated, now reads "We could not take your payment. The authorization did not
+  finish. Try again, or use a different payment method." instead of the engine's sentence.
+- **2026-12-03** — `listOpenCheckoutSessions` + `GET …/subscriptions/:sub/checkout_sessions`: a
+  subscription's links a buyer can still complete (open, unexpired, unrevoked; ≤50, newest first),
+  each line with its price's currency, so a link minted before a currency change can be found and
+  revoked (`POST …/checkout_sessions/:id/revoke`). The subscription page lists them.
+- **2026-12-03** — `CheckoutView.customer_prefill`: true when `customer` holds the mint-time prefill
+  rather than a saved customer. The one-page page used to read any `customer` as saved ("Details
+  saved.", Pay open, no save); it now saves a complete prefill once on load and keeps Pay waiting
+  otherwise. Details that arrive complete scroll Payment into view once.
+- **2026-12-02** — City and state from the postal code: under the GST lock `billing.state_code`, and
+  under the street fill `billing.city`, may be stored `hide` when `billing.postal_code` is mandatory
+  (`postalFilledKeys`; `addressFieldLockViolation` allows it). They stay required in the effective
+  config; the view's `postal_filled_fields` lists them and `AddressFields` shows one only when the
+  postal lookup has no answer. `POST /checkout/v1/customer` fills them from `postal_codes` before
+  the requirement check, and the lookup's state replaces a sent one (`fillBodyAddressFromPostal`).
+  Opt-in by the stored `hide`: no other business's form changes.
+- **2026-12-02** — `storefront_config.payment_form_early` (default false). One-page purchases get
+  `early_payment` on the view (the routed gateway, and for Stripe its browser key): the storefront
+  mounts the Payment Element in deferred mode before the details are saved, and Pay runs
+  `elements.submit()`, `/complete` (402 with the intent), `confirmPayment` with that client secret,
+  then leg 2. Another gateway's Pay shows at once, disabled until the details are saved.
+  Subscriptions (create mode) are unchanged.
+- **2026-12-02** — A session minted with `embed_origin` returns a `url` with `?embed_w=&embed_h=` when the business set a pop-over size (embedding module). The storefront ignores them; only `embed.js` reads them.
+- **2026-12-02** — Storefront layout: the coupon box is its own card after the details, above
+  Payment (hidden on a wizard's details step and after completion); the header puts a wordmark's
+  line under it and, in an embedded overlay, shares the close button's row; the trust and contact
+  footer is left-aligned.
+- **2026-12-02** — A reactivating checkout (`reactivate: true`) may move the subscription to another
+  currency, as an operator reactivation can: only with `replace_items_list: true` (a merged list
+  would mix currencies), and only when `reactivationCurrency` finds nothing owed in the old one
+  (refused at mint; the engine checks again at completion). The dashboard's Reactivate screen
+  creates such a link ("Send restart link") from its lines and coupon.
+- **2026-12-02** — A gateway that sets up recurring payments only with a phone number
+  (`recurringNeedsPhone`, e.g. Razorpay) asks the buyer for it. `assertVaultPreconditions` throws
+  `PhoneRequiredError`; the checkout setup and complete routes answer 400 `phone_required`
+  (`missing: ["phone"]`, payer sentence `PHONE_REQUIRED_TEXT`), and the page opens "Your details"
+  with the phone field required. Before, the buyer read the operator's sentence "Add a phone
+  number to the customer" (production, a reactivation checkout). Cover: `verify:checkout` "phone".
+- **2026-12-02** — One charge per Pay. A repeat first post on a session that already waits on
+  a charge (`chargePaymentIntent`, same instrument and gateway account) reuses it:
+  `resumableChargeIntent` completes through it when the gateway already holds the money, or
+  answers the same 402 when the amount still matches; otherwise it mints. The storefront
+  sends one first post at a time (Pay shows busy) and remounts Stripe Elements per client
+  secret. Before, a second press minted a second charge: the buyer paid the first while leg 2
+  asked about the second, the paid one sat unbooked until its hold expired and was refunded
+  (production: 14 sessions with two charges 0.8–2 s apart in 30 days, 7 buyers charged twice).
+  Cover: `verify:checkout` "pay twice".
+- **2026-12-01** — A change or reactivation checkout asks for what the payment gateway needs
+  before it charges: `gateway_details_missing` on the view (`gatewayDetailsMissing`: Stripe India's
+  name + street for a buyer abroad) opens the page on "Your details", and `completeCheckout`
+  refuses with `CheckoutDetailsRequiredError` (400 `billing_details_required`, `missing`) before
+  any charge. A change link has no details step, so the card on file was charged and refused,
+  and the buyer retried it (production, 4 refusals in 12 minutes). Cover: `verify:checkout`.
 - **2026-11-28** — Payment links refuse two prices of one plan or add-on, and an item whose
   cadence does not fit the plan's cycle (`cadenceMismatch`), so the checkout cannot fail at Pay.
 - **2026-11-27** — A hidden `billing.line1` also hides `billing.line2`/`line3` on the buyer's page

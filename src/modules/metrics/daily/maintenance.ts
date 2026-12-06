@@ -46,9 +46,10 @@ export const LATE_LOOKBACK_DAYS = 30;
 export const MAX_LATE_DAYS = 60;
 
 /**
- * Days older than the trailing window that gained a dated row after they were stored: an
- * offline refund or payment with a past date, a backdated cancel or reactivation. Only the
- * two logs that carry both an event date and a write date can show this.
+ * Days older than the trailing window that changed after they were stored: an offline refund
+ * or payment with a past date, a backdated cancel or reactivation, or an invoice voided or
+ * closed from draft long after it was created. Invoice measures are dated by `created_at`, so
+ * a late void or close moves that day's billing. A write-off has no timestamp to look at.
  */
 export async function lateDays(b: CronBusiness, now: Date): Promise<string[]> {
   const oldestTrailing = shift(dayFor(b, now), -TRAILING_DAYS);
@@ -65,6 +66,16 @@ export async function lateDays(b: CronBusiness, now: Date): Promise<string[]> {
         select (occurred_at at time zone ${zone})::date, max(created_at)
         from mrr_movements
         where business_id = ${b.id} and created_at >= ${since}::timestamptz
+        group by 1
+        union all
+        select (created_at at time zone ${zone})::date, max(voided_at)
+        from invoices
+        where business_id = ${b.id} and voided_at >= ${since}::timestamptz
+        group by 1
+        union all
+        select (created_at at time zone ${zone})::date, max(finalized_at)
+        from invoices
+        where business_id = ${b.id} and finalized_at >= ${since}::timestamptz
         group by 1
       )
       select l.day::text as day
@@ -96,6 +107,7 @@ async function restateLateDays(b: CronBusiness, now: Date) {
     sliceDays: MAX_LATE_DAYS,
     maxCachedRows: MAX_CACHED_ROWS,
     timezone: b.timezone,
+    replaceComputed: true,
   });
   const coarse = await bulkFillCoarseGrains({
     organizationId: b.organizationId,
@@ -106,6 +118,7 @@ async function restateLateDays(b: CronBusiness, now: Date) {
     maxCachedRows: MAX_CACHED_ROWS,
     timezone: b.timezone,
     calendar: b.calendar,
+    replaceComputed: true,
   });
   log.info("metric_daily late days restated", {
     event: "metric_daily_late_restated",
@@ -143,6 +156,7 @@ export async function restateTrailingDays(
         sliceDays: TRAILING_DAYS,
         maxCachedRows: MAX_CACHED_ROWS,
         timezone: b.timezone,
+        replaceComputed: true,
       });
       const coarse = await bulkFillCoarseGrains({
         organizationId: b.organizationId,
@@ -153,6 +167,7 @@ export async function restateTrailingDays(
         maxCachedRows: MAX_CACHED_ROWS,
         timezone: b.timezone,
         calendar: b.calendar,
+        replaceComputed: true,
       });
       log.info("metric_daily trailing days restated", {
         event: "metric_daily_restated",

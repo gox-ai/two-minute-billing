@@ -1160,6 +1160,12 @@ Known live findings:
   UPI Autopay is scriptable (see `verify:razorpay-live`); only its *card* rail needs the merchant flag.
 
 ## Changelog
+- **2026-12-02** — Optional `PaymentProvider.browserPublishableKey()` (Stripe): the browser key for a
+  card form that mounts before an intent exists (`payment_form_early`).
+- **2026-12-02** — `countryBoundMethods` (catalogue) + `methodReachesPayer`: UPI, bank mandates
+  and wallets on Razorpay, Cashfree and PayU need a payer billed in India. `effectiveMethodTypes`
+  takes the payer's country (checkout, portal add-card, Pay now) and drops them elsewhere; an
+  unknown country hides nothing.
 - **2026-11-27** — `WEBHOOK_BASE_URL` removed. New registrations use `GATEWAY_WEBHOOK_BASE_URL`, else
   `ADVERTISED_API_URL`; an account's registered URL is always its stored `webhook_url` (the rebuild-from-old-base
   fallback is gone; prod checked: every registered account stores one).

@@ -656,6 +656,24 @@ export class Tmbilling {
           body: { origins },
           idempotencyKey: opts?.idempotencyKey,
         }),
+      /**
+       * The largest pop-over size, in px, for the checkout and the portal. null = the default
+       * (480x760 and 720x860); keys left out keep their value. Width 360-1600, height 480-1400.
+       */
+      setSizes: (
+        biz: string,
+        sizes: Pick<
+          S["EmbeddingSettingsUpdate"],
+          "checkout_max_width" | "checkout_max_height" | "portal_max_width" | "portal_max_height"
+        >,
+        opts?: { idempotencyKey?: string },
+      ) =>
+        this.request<S["EmbeddingSettings"]>({
+          method: "PUT",
+          path: `/v1/businesses/${biz}/settings/embedding`,
+          body: sizes,
+          idempotencyKey: opts?.idempotencyKey,
+        }),
     },
   };
 

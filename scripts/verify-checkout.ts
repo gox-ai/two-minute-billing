@@ -23,6 +23,9 @@
  *   pnpm verify:checkout
  */
 import { readFileSync } from "node:fs";
+import { GATEWAYS } from "@/providers/gateway-catalog";
+import { PHONE_REQUIRED_TEXT } from "@/providers/payer-wording";
+import { buyerTextLeaks } from "@/modules/ops/buyer-error-leak";
 import { eq, and, inArray, sql } from "drizzle-orm";
 import { buildApp } from "@/index";
 import { config } from "@/platform/config";
@@ -51,6 +54,7 @@ import {
   getCheckoutSession,
   addCheckoutCoupon,
   removeCheckoutCoupon,
+  CheckoutDetailsRequiredError,
 } from "@/modules/checkout/service";
 import { createCoupon } from "@/modules/coupons/service";
 import { createCustomer } from "@/modules/customers/service";
@@ -64,6 +68,7 @@ import { clearPublicRateLimits } from "./lib/rate-limit-reset";
 import type { CreateIntentInput, IntentRef } from "@/providers/types";
 import { PAYER_SAFE_INTERNAL_FAILURE } from "@/providers/decline-codes";
 import { TmtestProvider } from "@/providers/tmtest";
+import { loadGeoReference } from "@/platform/geo";
 import {
   listVaultGatewaysForBusiness,
   vaultPaymentMethod,
@@ -1043,6 +1048,62 @@ ok(
   (await planPriceOf(liveSub.id)) === price.publicId,
 );
 
+// ── A gateway that needs a street from a buyer abroad (Stripe India) ─────────
+// A change checkout has no details step, so without this the card on file was charged and
+// refused, and the buyer retried the same card. Now: the page opens on details, and the
+// engine refuses before any charge.
+{
+  const streetRule = TmtestProvider.prototype as {
+    streetAddressRequiredOutside?: () => Promise<string | null>;
+  };
+  const [before] = await withTenant(orgId, (tx) =>
+    tx.select().from(customers).where(eq(customers.id, cust1.id)).limit(1),
+  );
+  const setAddress = (line1: string | null, country: string | null) =>
+    withTenant(orgId, (tx) =>
+      tx.update(customers).set({ addressLine1: line1, country }).where(eq(customers.id, cust1.id)),
+    );
+  const paymentCount = async () =>
+    (
+      await withTenant(orgId, (tx) =>
+        tx.select({ id: payments.id }).from(payments).where(eq(payments.customerId, cust1.id)),
+      )
+    ).length;
+  // The API loads the country data at boot; the street rule reads it.
+  await loadGeoReference();
+  streetRule.streetAddressRequiredOutside = async () => "IN";
+  try {
+    await setAddress(null, "US");
+    const needView = await getCheckoutView(chgCtx!);
+    ok(
+      "street rule: a change checkout for a buyer abroad with no street asks for it",
+      needView?.gateway_details_missing.includes("line1") === true,
+    );
+    const paidBefore = await paymentCount();
+    const refused = await completeCheckout(chgCtx!, {}).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    ok(
+      "…and completing it is refused before any charge",
+      refused instanceof CheckoutDetailsRequiredError && refused.missing.includes("line1"),
+    );
+    ok("…no payment was booked", (await paymentCount()) === paidBefore);
+    ok(
+      "…and the session stays open for the buyer to finish",
+      (await resolveCheckoutSession(chg.token))?.status === "open",
+    );
+    await setAddress(null, "IN");
+    ok(
+      "street rule: a buyer at home is asked nothing",
+      (await getCheckoutView(chgCtx!))?.gateway_details_missing.length === 0,
+    );
+  } finally {
+    delete streetRule.streetAddressRequiredOutside;
+    await setAddress(before!.addressLine1, before!.country);
+  }
+}
+
 const chgResult = await completeCheckout(chgCtx!, {});
 ok("change completes without a new card token", chgResult.subscriptionId === liveSub.publicId);
 ok("change returns the pinned customer", chgResult.customerId === cust1.publicId);
@@ -1394,10 +1455,18 @@ await createCoupon({
   percentOffBps: 500,
   durationType: "forever",
 });
+// Its own add-on: a second price of "Seats" would repeat an add-on on the subscription,
+// which the engine refuses (one line per plan and add-on).
+const supportProduct = await createProduct({
+  organizationId: orgId,
+  businessId: biz.id,
+  name: "Priority support",
+  kind: "addon",
+});
 const seats2 = await createPrice({
   organizationId: orgId,
   businessId: biz.id,
-  productId: addonProduct.id,
+  productId: supportProduct.id,
   type: "recurring",
   model: "per_unit",
   currency: "USD",
@@ -2366,7 +2435,7 @@ ok(
     const extra = await createPrice({
       organizationId: orgId,
       businessId: biz.id,
-      productId: addonProduct.id,
+      productId: supportProduct.id,
       type: "recurring",
       model: "per_unit",
       currency: "USD",
@@ -3531,6 +3600,125 @@ ok(
         .where(eq(subscriptions.publicId, String(body(first).subscription_id))),
     );
     ok("F-45: …and the replay created no second subscription", replaySubs.length === 1);
+  }
+
+  // ═══ A GATEWAY THAT NEEDS A PHONE NUMBER ASKS THE BUYER FOR IT ══════════════
+  // The engine's sentence ("Add a phone number to the customer") is for an operator; a buyer
+  // read it in checkout and could not act on it. The route answers `phone_required` instead.
+  {
+    const tmtestDef = GATEWAYS.tmtest;
+    const before = tmtestDef.recurringNeedsPhone;
+    tmtestDef.recurringNeedsPhone = true;
+    try {
+      const phLink = await mintLink({ price: zPrice.publicId, quantity: 1 });
+      await call("/checkout/v1/customer", phLink.token, "POST", {
+        email: "needs-phone@acme.test",
+        address: usAddress("14 Redirect Road"),
+      });
+      const payload = {
+        return_url: "https://portal.test/done",
+        cancel_url: "https://portal.test/back",
+      };
+      const refused = await call("/checkout/v1/setup", phLink.token, "POST", payload);
+      ok(
+        "phone: a gateway that needs a phone answers phone_required in the buyer's words",
+        refused.statusCode === 400 &&
+          body(refused).error?.code === "phone_required" &&
+          JSON.stringify(body(refused).error?.missing) === JSON.stringify(["phone"]) &&
+          body(refused).error?.message === PHONE_REQUIRED_TEXT &&
+          !buyerTextLeaks(String(body(refused).error?.message)),
+      );
+      await call("/checkout/v1/customer", phLink.token, "POST", {
+        email: "needs-phone@acme.test",
+        address: { ...usAddress("14 Redirect Road"), phone: "+14155550123" },
+      });
+      const started = await call("/checkout/v1/setup", phLink.token, "POST", payload);
+      ok("phone: …and once the buyer adds one, the setup starts (201)", started.statusCode === 201);
+    } finally {
+      tmtestDef.recurringNeedsPhone = before;
+    }
+  }
+
+  // ═══ PAY PRESSED TWICE: ONE CHARGE ══════════════════════════════════════════
+  // A second first post minted a second charge; the buyer paid one while leg 2 asked about
+  // the other, and the paid one sat unbooked until its hold expired.
+  {
+    const CHALLENGE_TOKEN = "tok_4000000000003155";
+    const chargesOf = async (piPublicId: string) => {
+      const [pi] = await withTenant(zOrgId, (tx) =>
+        tx.select().from(paymentIntents).where(eq(paymentIntents.publicId, piPublicId)),
+      );
+      const all = pi?.customerId
+        ? await withTenant(zOrgId, (tx) =>
+            tx
+              .select({ id: paymentIntents.id })
+              .from(paymentIntents)
+              .where(
+                and(
+                  eq(paymentIntents.customerId, pi.customerId!),
+                  eq(paymentIntents.purpose, "payment"),
+                ),
+              ),
+          )
+        : [];
+      return { pi, count: all.length };
+    };
+
+    const twice = await mintLink({ price: zPrice.publicId, quantity: 1 });
+    await call("/checkout/v1/customer", twice.token, "POST", {
+      email: "pay-twice@acme.test",
+      address: usAddress("12 Redirect Road"),
+    });
+    const p1 = await call("/checkout/v1/complete", twice.token, "POST", { token: CHALLENGE_TOKEN });
+    const p2 = await call("/checkout/v1/complete", twice.token, "POST", { token: CHALLENGE_TOKEN });
+    const pi1 = String(body(p1).payment_intent?.id);
+    const first = await chargesOf(pi1);
+    ok(
+      "pay twice: the repeat first post answers 402 with the SAME intent and challenge",
+      p1.statusCode === 402 &&
+        p2.statusCode === 402 &&
+        body(p2).payment_intent?.id === pi1 &&
+        JSON.stringify(body(p2).next_action) === JSON.stringify(body(p1).next_action),
+    );
+    ok("pay twice: …and the customer holds one charge, not two", first.count === 1);
+
+    // The buyer paid that one at the gateway; the page posts the first leg again.
+    await TmtestProvider.resolveChallenge(first.pi!.intentAtGateway!, true);
+    const p3 = await call("/checkout/v1/complete", twice.token, "POST", { token: CHALLENGE_TOKEN });
+    const [sub] = await withTenant(zOrgId, (tx) =>
+      tx
+        .select({ id: subscriptions.id, status: subscriptions.status })
+        .from(subscriptions)
+        .where(eq(subscriptions.publicId, String(body(p3).subscription_id))),
+    );
+    const subInvoices = sub
+      ? await withTenant(zOrgId, (tx) =>
+          tx.select().from(invoices).where(eq(invoices.subscriptionId, sub.id)),
+        )
+      : [];
+    const after = await chargesOf(pi1);
+    ok(
+      "pay twice: a repeat after the gateway authorized completes THROUGH that charge",
+      p3.statusCode === 201 &&
+        sub?.status === "active" &&
+        subInvoices.length === 1 &&
+        subInvoices[0]!.status === "paid" &&
+        after.pi?.status === "consumed" &&
+        after.count === 1,
+    );
+
+    // A different card is a new payment, not a repeat.
+    const other = await mintLink({ price: zPrice.publicId, quantity: 1 });
+    await call("/checkout/v1/customer", other.token, "POST", {
+      email: "pay-other-card@acme.test",
+      address: usAddress("13 Redirect Road"),
+    });
+    const o1 = await call("/checkout/v1/complete", other.token, "POST", { token: CHALLENGE_TOKEN });
+    const o2 = await call("/checkout/v1/complete", other.token, "POST", { token: "tok_4242" });
+    ok(
+      "pay twice: …another card after the challenge is charged on its own (201)",
+      o1.statusCode === 402 && o2.statusCode === 201,
+    );
   }
 
   // ═══ LOST WEBHOOK ON THE FIRST CHARGE: LEG 2 ASKS THE GATEWAY ═══════════════

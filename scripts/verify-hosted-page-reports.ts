@@ -266,10 +266,10 @@ ok(
   ct,
 );
 const steps = c.json.funnel.map((s: { sessions: number }) => s.sessions).join(",");
-ok("funnel = 6, 5, 4, 3", steps === "6,5,4,3", c.json.funnel);
+ok("funnel = 6, 5, 5, 4, 3", steps === "6,5,5,4,3", c.json.funnel);
 ok(
   "median from opened to details = 60 s",
-  c.json.funnel[1].median_seconds_from_previous === 60,
+  c.json.funnel[2].median_seconds_from_previous === 60,
   c.json.funnel,
 );
 ok(

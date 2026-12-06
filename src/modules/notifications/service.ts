@@ -26,7 +26,7 @@ import { encryptSecret } from "@/platform/secrets";
 import { createLogger } from "@/platform/logger";
 import { effectivePermissions } from "@/modules/auth/permissions";
 import { resolveMailer } from "@/modules/emails/mailer-resolver";
-import { escapeHtml } from "@/modules/emails/sanitize";
+import { greet, renderOperatorEmail } from "@/modules/emails/templates";
 import { isTeamAddress } from "@/modules/emails/test-mode";
 import {
   hadTeamAlertOn,
@@ -1140,20 +1140,23 @@ async function sendConfirmation(organizationId: string, id: string): Promise<voi
   const link = `${base}/notifications/confirm/s/${token}`;
   const subject = `Confirm that you want billing notifications from ${sent.orgName}`;
   const intro = `Someone added this email address to the billing notifications of ${sent.orgName}. We do not send notifications to this address until you confirm it. If you do not want these notifications, ignore this email.`;
+  const note = "The link works one time and expires in 7 days.";
+  const { html, text } = renderOperatorEmail({
+    preheader: intro,
+    title: subject,
+    greeting: greet(null),
+    paragraphs: [intro, note],
+    action: { label: "Confirm email address", url: link },
+    linkFallback: true,
+    reason: `You get this email because someone added this address to the billing notifications of ${sent.orgName}.`,
+  });
   await resolveMailer(null).send({
     to: sent.email,
     from: config.MAIL_FROM,
     fromName: config.MAIL_FROM_NAME,
     subject,
-    html: [
-      '<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:640px;margin:0 auto;color:#222">',
-      `<h2 style="font-size:18px;margin:0 0 16px">${escapeHtml(subject)}</h2>`,
-      `<p style="font-size:14px;line-height:1.6;margin:0 0 12px">${escapeHtml(intro)}</p>`,
-      `<p style="margin:24px 0"><a href="${escapeHtml(link)}" style="background:#111;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;display:inline-block">Confirm email address</a></p>`,
-      '<p style="font-size:12px;color:#666;margin:0">The link works one time and expires in 7 days.</p>',
-      "</div>",
-    ].join(""),
-    text: `${intro}\n\nConfirm email address: ${link}\n\nThe link works one time and expires in 7 days.`,
+    html,
+    text,
     idempotencyKey: `notification_destination_confirm:${hashToken(token)}`,
   });
 }

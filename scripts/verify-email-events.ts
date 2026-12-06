@@ -39,6 +39,7 @@ import { issueAdjustmentCreditNote } from "@/modules/credit-notes/service";
 import { emitEvent } from "@/modules/events/emit";
 import { buildEventData } from "@/modules/events/registry";
 import { deliverPendingEmails } from "@/modules/emails/outbox";
+import { runWithClockScope } from "@/platform/clock";
 import { DEFAULT_TEMPLATES, TEMPLATE_VARS, renderEmail } from "@/modules/emails/templates";
 import type { EmailType } from "@/modules/emails/config";
 import { formatDateInTz } from "@/modules/invoicing/document";
@@ -712,8 +713,11 @@ ok(
   of("subscription_canceled").length,
 );
 
-// The rows are deliverable (same path verify:emails proves end-to-end).
-const delivery = await deliverPendingEmails(new Date());
+// The rows are deliverable (same path verify:emails proves end-to-end). Scoped to this
+// business: mail other suites left in a shared database would otherwise fill the scan.
+const delivery = await runWithClockScope({ onlyBusinessId: bizId }, () =>
+  deliverPendingEmails(new Date()),
+);
 ok(
   "deliverPendingEmails sent the queue with no failures",
   delivery.sent >= 1 && delivery.failed === 0,

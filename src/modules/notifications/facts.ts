@@ -490,10 +490,13 @@ export async function loadFacts(
 const outcomeOf = (status: string): "won" | "lost" | null =>
   status === "won" ? "won" : status === "lost" ? "lost" : null;
 
-/** The plan product's name; else any product on the subscription. */
+/** The plan product's display name (its external name, else its name); else any product's. */
 async function planName(tx: Tx, subscriptionId: string): Promise<string | null> {
   const rows = await tx
-    .select({ name: products.name, kind: products.kind })
+    .select({
+      name: sql<string>`coalesce(${products.externalName}, ${products.name})`,
+      kind: products.kind,
+    })
     .from(subscriptionItems)
     .innerJoin(prices, eq(subscriptionItems.priceId, prices.id))
     .innerJoin(products, eq(prices.productId, products.id))

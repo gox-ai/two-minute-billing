@@ -28,6 +28,13 @@ Each business has a **live mode and a test mode**: two business ids, created tog
 | `GET` | [`/v1/businesses/{biz}/currencies/{currency}`](/help/developers/api-reference/businesses/get-one-currency) | Get one currency |
 | `PUT` | [`/v1/businesses/{biz}/currencies/{currency}`](/help/developers/api-reference/businesses/set-one-currency-s-exchange-rate-source) | Set one currency's exchange-rate source |
 | `DELETE` | [`/v1/businesses/{biz}/currencies/{currency}`](/help/developers/api-reference/businesses/stop-transacting-in-a-currency) | Stop transacting in a currency |
+| `GET` | [`/v1/businesses/{biz}/exports`](/help/developers/api-reference/businesses/list-exports) | List exports |
+| `POST` | [`/v1/businesses/{biz}/exports`](/help/developers/api-reference/businesses/start-an-export) | Start an export |
+| `GET` | [`/v1/businesses/{biz}/exports/{id}`](/help/developers/api-reference/businesses/retrieve-an-export) | Retrieve an export |
+| `POST` | [`/v1/businesses/{biz}/exports/{id}/delete`](/help/developers/api-reference/businesses/delete-an-export-s-files) | Delete an export's files |
+| `GET` | [`/v1/businesses/{biz}/exports/{id}/file`](/help/developers/api-reference/businesses/download-an-export) | Download an export |
+| `GET` | [`/v1/businesses/{biz}/exports/{id}/files/{entity}`](/help/developers/api-reference/businesses/download-one-file-of-an-export) | Download one file of an export |
+| `POST` | [`/v1/businesses/{biz}/exports/preview`](/help/developers/api-reference/businesses/preview-an-export) | Preview an export |
 | `GET` | [`/v1/businesses/{biz}/imports`](/help/developers/api-reference/businesses/list-imports) | List imports |
 | `POST` | [`/v1/businesses/{biz}/imports`](/help/developers/api-reference/businesses/upload-files-to-import) | Upload files to import |
 | `GET` | [`/v1/businesses/{biz}/imports/{id}`](/help/developers/api-reference/businesses/retrieve-an-import) | Retrieve an import |

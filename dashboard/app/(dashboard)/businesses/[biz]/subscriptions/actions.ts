@@ -1049,6 +1049,70 @@ export async function applySubscriptionReactivationAction(
   );
 }
 
+const saveCancelledSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        price: z.string().trim().min(1).max(64),
+        quantity: z.number().int().positive().max(1_000_000),
+        unit_price_minor: z.number().int().nonnegative().optional(),
+      }),
+    )
+    .min(1, "Add a plan line before you save."),
+  settings: z
+    .object({
+      auto_collection: z.enum(["on", "off", ""]).optional(),
+      po_number: z.string().max(100).optional(),
+      invoice_notes: z.string().max(2000).optional(),
+    })
+    .optional(),
+});
+export type SaveCancelledInput = z.infer<typeof saveCancelledSchema>;
+
+/**
+ * Save a cancelled subscription's lines (and currency) and billing info without
+ * reactivating it. Nothing is billed; the next reactivation or restart link bills these.
+ */
+export async function saveCancelledSubscriptionAction(
+  biz: string,
+  sub: string,
+  input: SaveCancelledInput,
+): Promise<ActionResult> {
+  await requirePermission("subscriptions:manage", "manager");
+  if (!biz || !sub) return actionError("The subscription ID is missing. Reload the page.");
+  const parsed = saveCancelledSchema.safeParse(input);
+  if (!parsed.success)
+    return actionError(parsed.error.issues[0]?.message ?? "Correct the line items.");
+  const { items, settings } = parsed.data;
+  const back = subUrl(biz, sub);
+
+  const res = await apiPost(`/v1/businesses/${biz}/subscriptions/${sub}/edit_cancelled`, {
+    items,
+  });
+  revalidatePath(back);
+  if (!res.ok) return refused(res, res.error ?? "We could not save the subscription.");
+
+  if (settings && Object.keys(settings).length > 0) {
+    const set = await apiPatch(`/v1/businesses/${biz}/subscriptions/${sub}`, {
+      ...("auto_collection" in settings
+        ? { auto_collection: settings.auto_collection === "" ? null : settings.auto_collection }
+        : {}),
+      ...("po_number" in settings
+        ? { po_number: settings.po_number === "" ? null : settings.po_number }
+        : {}),
+      ...("invoice_notes" in settings
+        ? { invoice_notes: settings.invoice_notes === "" ? null : settings.invoice_notes }
+        : {}),
+    });
+    if (!set.ok)
+      return refused(
+        set,
+        `We saved the line items, but we could not change the billing info: ${set.error}.`,
+      );
+  }
+  return actionOk("Subscription saved.", back);
+}
+
 // ─── Richer scheduled change: cancel supports at-date via schedule ───────────
 
 /** Reactivate wrapper returning ActionResult (frozen action redirects instead). */
@@ -1112,12 +1176,38 @@ export async function createRestartLinkAction(
     price === "current"
       ? (s.items ?? []).map((i) => ({ price: i.price, quantity: i.quantity }))
       : [];
-  const res = await apiWrite(`/v1/businesses/${biz}/checkout_sessions`, {
+  return mintRestartLink(biz, {
     mode: "change",
     subscription: sub,
     reactivate: true,
     ...(items.length > 0 ? { items } : {}),
   });
+}
+
+const checkoutIdSchema = z
+  .string()
+  .trim()
+  .regex(/^cosess_[A-Za-z0-9]+$/, "The link ID is not valid.");
+
+/** Revoke an open checkout link: the buyer can no longer pay on it. */
+export async function revokeCheckoutLinkAction(
+  biz: string,
+  sub: string,
+  id: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  await requirePermission("checkout_sessions:manage", "ops");
+  const parsed = checkoutIdSchema.safeParse(id);
+  if (!biz || !sub || !parsed.success)
+    return { ok: false, error: "The link ID is missing. Reload the page." };
+  const res = await apiWrite(`/v1/businesses/${biz}/checkout_sessions/${parsed.data}/revoke`, {});
+  revalidatePath(subUrl(biz, sub));
+  return res.ok ? { ok: true } : { ok: false, error: res.error ?? "We could not revoke the link." };
+}
+
+type RestartLinkResult = { ok: true; url: string; label: string } | { ok: false; error: string };
+
+async function mintRestartLink(biz: string, body: object): Promise<RestartLinkResult> {
+  const res = await apiWrite(`/v1/businesses/${biz}/checkout_sessions`, body);
   if (!res.ok) return { ok: false, error: res.error ?? "We could not create the restart link." };
   const data = res.data as { id: string; token: string; url?: string; expires_at: string };
   if (!data.url)
@@ -1127,4 +1217,45 @@ export async function createRestartLinkAction(
     url: data.url,
     label: `Restart link (${data.id}). It works until ${fmtDateTime(data.expires_at, await businessTz(biz))}.`,
   };
+}
+
+const restartSelectionSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        price: z.string().trim().min(1).max(64),
+        quantity: z.number().int().positive().max(1_000_000),
+      }),
+    )
+    .min(1, "Add a plan line before you create the link."),
+  coupons: z.array(z.string().trim().min(1).max(100)).max(20),
+  /** The subscription's current coupons are removed when the buyer pays. */
+  replace_coupons: z.boolean(),
+});
+export type RestartSelection = z.infer<typeof restartSelectionSchema>;
+
+/**
+ * A restart link built from the Reactivate screen: exactly these lines (and so their
+ * currency) and these coupons. Nothing changes until the buyer pays.
+ */
+export async function createRestartLinkFromSelectionAction(
+  biz: string,
+  sub: string,
+  selection: RestartSelection,
+): Promise<RestartLinkResult> {
+  await requirePermission("checkout_sessions:manage", "ops");
+  if (!biz || !sub) return { ok: false, error: "The subscription ID is missing. Reload the page." };
+  const parsed = restartSelectionSchema.safeParse(selection);
+  if (!parsed.success)
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Correct the line items." };
+  const { items, coupons, replace_coupons } = parsed.data;
+  return mintRestartLink(biz, {
+    mode: "change",
+    subscription: sub,
+    reactivate: true,
+    items,
+    replace_items_list: true,
+    ...(coupons.length > 0 ? { coupons } : {}),
+    ...(replace_coupons ? { replace_coupon_list: true } : {}),
+  });
 }

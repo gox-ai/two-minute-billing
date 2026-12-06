@@ -4,6 +4,7 @@ import { gatewayDisplayName, getGatewayCatalogOrEmpty } from "@/lib/api/gateways
 import { allows, requirePermission } from "@/lib/session";
 import { PageHeader } from "@/components/page-header";
 import { DisputesTable } from "@/components/disputes/disputes-table";
+import { ListStream } from "@/components/patterns/list-stream";
 import { ErrorState } from "@/components/states";
 import { Alert } from "@/components/ui/alert";
 
@@ -12,8 +13,41 @@ export const dynamic = "force-dynamic";
 export default async function DisputesPage({ params }: { params: Promise<{ biz: string }> }) {
   const { biz } = await params;
   const user = await requirePermission("payments:view", "ops");
+  // `cache`d: the business layout already read it, so the chrome waits on nothing new.
+  const bizRow = await listBusinesses()
+    .then((r) => r.data.find((b) => b.id === biz))
+    .catch(() => undefined);
 
-  let businesses, disputes, catalog;
+  const chrome = {
+    page: {
+      title: "Disputes",
+      breadcrumbs: [
+        { label: bizRow?.name ?? biz, href: `/businesses/${biz}` },
+        { label: "Disputes" },
+      ],
+    },
+    biz,
+    canManage: allows(user, "payments:refund", "manager"),
+    livemode: bizRow?.livemode ?? null,
+  };
+
+  // The list chrome stays visible at zero rows — the table owns its empty state.
+  return (
+    <ListStream fallback={<DisputesTable {...chrome} rows={[]} />}>
+      <DisputesRows chrome={chrome} />
+    </ListStream>
+  );
+}
+
+/** The table props the chrome needs: drawn by the fallback and by the rows alike. */
+type Chrome = Pick<
+  React.ComponentProps<typeof DisputesTable>,
+  "page" | "biz" | "canManage" | "livemode"
+> & { page: { breadcrumbs: { label: string; href?: string }[] } };
+
+async function DisputesRows({ chrome }: { chrome: Chrome }) {
+  const { biz } = chrome;
+  let disputes, catalog;
   try {
     /**
      * `limit: 200` — the engine's own maximum — plus an honest notice below when even that
@@ -30,22 +64,20 @@ export default async function DisputesPage({ params }: { params: Promise<{ biz: 
      * where the whole point of the screen is slicing a small set by reason and gateway.
      * Bounded-list reasoning, per the `ui` skill § 6. Past 200 that trade has to be revisited.
      */
-    [businesses, disputes, catalog] = await Promise.all([
-      listBusinesses(),
+    [disputes, catalog] = await Promise.all([
       listDisputes(biz, { limit: 200 }),
       getGatewayCatalogOrEmpty(),
     ]);
   } catch (e) {
     return (
       <>
-        <PageHeader title="Disputes" />
+        <PageHeader title="Disputes" breadcrumbs={chrome.page.breadcrumbs} entrance={false} />
         <ErrorState
           description={<span className="font-mono text-xs">{(e as Error).message}</span>}
         />
       </>
     );
   }
-  const name = businesses.data.find((b) => b.id === biz)?.name ?? biz;
   const gatewayNames = Object.fromEntries(
     [...new Set(disputes.data.map((d) => d.provider_key))].map((k) => [
       k,
@@ -54,33 +86,23 @@ export default async function DisputesPage({ params }: { params: Promise<{ biz: 
   );
 
   return (
-    <>
-      {/* Say so rather than showing a partial list as if it were the whole one — the failure
-          this screen shipped with. `total` is the real filtered count from the engine. */}
-      {/* The list chrome stays visible at zero rows — the table owns its empty state. */}
-      <DisputesTable
-        page={{
-          title: "Disputes",
-          breadcrumbs: [{ label: name, href: `/businesses/${biz}` }, { label: "Disputes" }],
-          notice: (
-            <>
-              {disputes.has_more ? (
-                <Alert tone="warning" title="Showing the most recent 200 disputes" className="mb-4">
-                  This business has {disputes.total ?? "more"} in total. This screen does not show
-                  older disputes yet. To get them, use the API parameter{" "}
-                  <code className="font-mono">starting_after</code>.
-                </Alert>
-              ) : null}
-            </>
-          ),
-        }}
-        biz={biz}
-        rows={disputes.data}
-        canManage={allows(user, "payments:refund", "manager")}
-        gatewayNames={gatewayNames}
-        gatewayCatalog={catalog}
-        livemode={businesses.data.find((b) => b.id === biz)?.livemode ?? null}
-      />
-    </>
+    <DisputesTable
+      {...chrome}
+      page={{
+        ...chrome.page,
+        // Say so rather than showing a partial list as if it were the whole one — the failure
+        // this screen shipped with. `total` is the real filtered count from the engine.
+        notice: disputes.has_more ? (
+          <Alert tone="warning" title="Showing the most recent 200 disputes" className="mb-4">
+            This business has {disputes.total ?? "more"} in total. This screen does not show older
+            disputes yet. To get them, use the API parameter{" "}
+            <code className="font-mono">starting_after</code>.
+          </Alert>
+        ) : null,
+      }}
+      rows={disputes.data}
+      gatewayNames={gatewayNames}
+      gatewayCatalog={catalog}
+    />
   );
 }

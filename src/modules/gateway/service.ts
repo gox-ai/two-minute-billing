@@ -20,6 +20,7 @@ import {
   GATEWAY_KEYS,
   GATEWAYS,
   gatewayDefinition,
+  methodReachesPayer,
   gatewayTakesCurrency,
   serializeDashboardLinks,
 } from "@/providers/gateway-catalog";
@@ -941,6 +942,8 @@ export function effectiveMethodTypes(
   currency?: string | null,
   purpose?: IntentPurpose,
   pending: PendingMethods = liveProofPending(),
+  /** The payer's billing country: drops rails they cannot complete (`methodReachesPayer`). */
+  payerCountry?: string | null,
 ): string[] {
   const can = ADVERTISED_METHODS[row.gatewayKey] ?? ["card"];
   /**
@@ -962,7 +965,10 @@ export function effectiveMethodTypes(
         : [];
   // A method not proven live is never offered; one already saved still charges.
   const base = (row.methodTypes ? row.methodTypes.filter((m) => can.includes(m)) : can).filter(
-    (m) => !notForPurpose.includes(m) && methodOffered(row.gatewayKey, m, pending),
+    (m) =>
+      !notForPurpose.includes(m) &&
+      methodOffered(row.gatewayKey, m, pending) &&
+      methodReachesPayer(row.gatewayKey, m, payerCountry),
   );
   const want = currency?.toUpperCase();
   const boundTo = (m: string): string | null => {

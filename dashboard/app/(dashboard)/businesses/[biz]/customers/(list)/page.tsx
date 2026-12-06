@@ -4,10 +4,11 @@ import { listCustomFieldDefinitions, type CustomFieldDefinition } from "@/lib/ap
 import { allows, requirePermission } from "@/lib/session";
 import { PageHeader } from "@/components/page-header";
 import { CustomersTable } from "@/components/customers/customers-table";
+import { ListStream } from "@/components/patterns/list-stream";
 import { ErrorState } from "@/components/states";
 import { Alert } from "@/components/ui/alert";
 import { TestLimitNotice } from "@/components/test-limits";
-import { urlFilters } from "@/lib/list-source";
+import { PENDING_PAGE, urlFilters } from "@/lib/list-source";
 import { getCountries } from "@/lib/api/geo";
 
 export const dynamic = "force-dynamic";
@@ -26,6 +27,10 @@ export default async function CustomersPage({
   const msg = typeof search.msg === "string" ? search.msg : undefined;
   const error = typeof search.error === "string" ? search.error : undefined;
   const user = await requirePermission("customers:view", "manager");
+  // `cache`d: the business layout already read it, so the chrome waits on nothing new.
+  const bizRow = await listBusinesses()
+    .then((r) => r.data.find((b) => b.id === biz))
+    .catch(() => undefined);
 
   // Deep links from Business Home's signup counts arrive as
   // `?created_at[on]=…` / `?created_at[after]=…&created_at[before]=…`, in the
@@ -34,36 +39,88 @@ export default async function CustomersPage({
   // rows the clicked figure counted.
   const initialFilters = urlFilters(search, { created_at: true });
 
-  // Custom fields are admin-defined and per-business, so the filter builder can only
-  // learn them at runtime. Archived ones are included deliberately: archiving rejects
-  // new values but existing ones still read, so a retired field is exactly the one an
-  // operator filters on to find the rows that still carry it.
-  //
-  // Started here so it overlaps the list reads, and its rejection is handled in place
-  // rather than by the try/catch below — losing a few filter rows must not cost the
-  // operator the whole page.
-  // The Country filters need the WHOLE reference, not the countries on the loaded page —
-  // see `lib/filter-options.ts`. `getCountries` is `cache`d, so this is one fetch shared
-  // with anything else on the request that wants it.
-  const countriesPromise = getCountries().catch(
-    () => [] as Awaited<ReturnType<typeof getCountries>>,
+  const alerts = (
+    <>
+      {msg ? (
+        <Alert tone="info" className="mb-6">
+          {msg}
+        </Alert>
+      ) : null}
+      {error ? <ErrorState className="mb-6" description={error} /> : null}
+    </>
   );
+  const chrome = {
+    page: {
+      title: "Customers",
+      breadcrumbs: [
+        { label: bizRow?.name ?? biz, href: `/businesses/${biz}` },
+        { label: "Customers" },
+      ],
+      notice: alerts,
+    },
+    biz,
+    canImport: allows(user, "imports:manage", "admin"),
+    initialFilters,
+  };
 
-  const customFieldsPromise = listCustomFieldDefinitions(biz, {
-    entityType: "customer",
-    includeArchived: true,
-  }).then(
-    (r) => r.data,
-    () => [] as CustomFieldDefinition[],
+  // The header, toolbar and column heads draw at once; the rows stream in. The list
+  // chrome (Create/Import, segments, filters) stays visible even with zero customers —
+  // CustomersTable renders its own empty state.
+  return (
+    <ListStream
+      fallback={
+        <CustomersTable
+          {...chrome}
+          {...PENDING_PAGE}
+          subsByCustomer={{}}
+          gatewayCatalog={[]}
+          customFields={[]}
+          countries={[]}
+        />
+      }
+    >
+      <CustomersRows chrome={chrome} livemode={bizRow?.livemode} alerts={alerts} />
+    </ListStream>
   );
+}
 
+/** The table props the chrome needs: drawn by the fallback and by the rows alike. */
+type Chrome = Pick<
+  React.ComponentProps<typeof CustomersTable>,
+  "page" | "biz" | "canImport" | "initialFilters"
+> & { page: { breadcrumbs: { label: string; href?: string }[] } };
+
+async function CustomersRows({
+  chrome,
+  livemode,
+  alerts,
+}: {
+  chrome: Chrome;
+  livemode: string | undefined;
+  alerts: React.ReactNode;
+}) {
+  const { biz } = chrome;
   // First page only — the list is paginated server-side (50/page) and later pages
   // stream in through /api/lists/customers. Subscription Info is hydrated for just
   // this page's customers, so neither query grows with the business.
-  let businesses, customers, subs;
+  //
+  // Custom fields, countries and gateways feed only the filter builder, so a failure
+  // there costs a few filter rows, never the page. Custom fields are admin-defined and
+  // per-business; archived ones are included deliberately, because a retired field is
+  // exactly the one an operator filters on to find the rows that still carry it. The
+  // Country filters need the WHOLE reference, not the countries on the loaded page —
+  // see `lib/filter-options.ts`.
+  let customers, subs, customFields, countries, gatewayCatalog;
   try {
-    businesses = await listBusinesses();
-    customers = await listCustomers(biz, { limit: PAGE_SIZE });
+    [customers, customFields, countries, gatewayCatalog] = await Promise.all([
+      listCustomers(biz, { limit: PAGE_SIZE }),
+      listCustomFieldDefinitions(biz, { entityType: "customer", includeArchived: true }).then(
+        (r) => r.data,
+        () => [] as CustomFieldDefinition[],
+      ),
+      getCountries().catch(() => [] as Awaited<ReturnType<typeof getCountries>>),
+      getGatewayCatalogOrEmpty(),
+    ]);
     subs = customers.data.length
       ? await listSubscriptions(
           biz,
@@ -73,17 +130,13 @@ export default async function CustomersPage({
   } catch (e) {
     return (
       <>
-        <PageHeader title="Customers" />
+        <PageHeader title="Customers" breadcrumbs={chrome.page.breadcrumbs} entrance={false} />
         <ErrorState
           description={<span className="font-mono text-xs">{(e as Error).message}</span>}
         />
       </>
     );
   }
-  const customFields = await customFieldsPromise;
-  const countries = await countriesPromise;
-  const bizRow = businesses.data.find((b) => b.id === biz);
-  const name = bizRow?.name ?? biz;
   // Newest-first subs per customer for the Subscription Info column.
   const subsByCustomer: Record<string, Subscription[]> = {};
   for (const s of subs.data) {
@@ -91,39 +144,26 @@ export default async function CustomersPage({
     (subsByCustomer[s.customer] ??= []).push(s);
   }
 
-  const gatewayCatalog = await getGatewayCatalogOrEmpty();
   return (
-    <>
-      {/* The list chrome (Create/Import, segments, filters) stays visible even
-          with zero customers — CustomersTable renders its own empty state. */}
-      <CustomersTable
-        page={{
-          title: "Customers",
-          breadcrumbs: [{ label: name, href: `/businesses/${biz}` }, { label: "Customers" }],
-          notice: (
-            <>
-              <TestLimitNotice biz={biz} kind="customers" livemode={bizRow?.livemode} />
-              {msg ? (
-                <Alert tone="info" className="mb-6">
-                  {msg}
-                </Alert>
-              ) : null}
-              {error ? <ErrorState className="mb-6" description={error} /> : null}
-            </>
-          ),
-        }}
-        gatewayCatalog={gatewayCatalog}
-        biz={biz}
-        canImport={allows(user, "imports:manage", "admin")}
-        rows={customers.data}
-        subsByCustomer={subsByCustomer}
-        total={customers.total ?? customers.data.length}
-        hasMore={customers.has_more}
-        nextCursor={customers.next_cursor}
-        initialFilters={initialFilters}
-        customFields={customFields}
-        countries={countries}
-      />
-    </>
+    <CustomersTable
+      {...chrome}
+      page={{
+        ...chrome.page,
+        notice: (
+          <>
+            <TestLimitNotice biz={biz} kind="customers" livemode={livemode} />
+            {alerts}
+          </>
+        ),
+      }}
+      gatewayCatalog={gatewayCatalog}
+      rows={customers.data}
+      subsByCustomer={subsByCustomer}
+      total={customers.total ?? customers.data.length}
+      hasMore={customers.has_more}
+      nextCursor={customers.next_cursor}
+      customFields={customFields}
+      countries={countries}
+    />
   );
 }

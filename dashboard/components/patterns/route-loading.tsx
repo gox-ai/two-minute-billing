@@ -1,5 +1,7 @@
 import * as React from "react";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PhoneRowBones } from "@/components/patterns/list-bones";
+import { LoadingBizCrumb, LoadingRecordCrumbs } from "@/components/patterns/loading-crumbs";
 
 /**
  * Route-level loading states, one per PAGE ARCHETYPE.
@@ -16,13 +18,52 @@ import { Skeleton } from "@/components/ui/skeleton";
  * These are `aria-busy` regions, not decoration — screen readers announce them.
  */
 
-/** The page opener every archetype shares: crumb, title, optional actions. */
-function HeaderBones({ actions = 0 }: { actions?: number }) {
+/**
+ * The page opener every archetype shares: crumb, title, optional actions. With `title`
+ * the heading and the static crumbs are the page's own words, so a list route shows its
+ * real heading at once. A leading business crumb stays a bone: only the page knows its name.
+ */
+function HeaderBones({
+  actions = 0,
+  title,
+  crumbs,
+  bizCrumb = true,
+}: {
+  actions?: number;
+  title?: string;
+  /** The crumb labels after the business, last one included. Default: the title. */
+  crumbs?: string[];
+  bizCrumb?: boolean;
+}) {
+  const trail = crumbs ?? (title ? [title] : []);
   return (
     <div className="mb-8 space-y-2.5">
-      <Skeleton className="h-3 w-32" />
+      {title ? (
+        // PageHeader's crumb line: 12px text, so a bone in it keeps the same line height.
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-foreground/70">
+          {bizCrumb ? <LoadingBizCrumb /> : null}
+          {trail.map((label, i) => (
+            <React.Fragment key={i}>
+              {bizCrumb || i > 0 ? (
+                <span aria-hidden className="text-muted-foreground/80">
+                  /
+                </span>
+              ) : null}
+              <span className={i === trail.length - 1 ? "text-foreground/80" : undefined}>
+                {label}
+              </span>
+            </React.Fragment>
+          ))}
+        </div>
+      ) : (
+        <Skeleton className="h-3 w-32" />
+      )}
       <div className="flex items-start justify-between gap-4">
-        <Skeleton className="h-7 w-64" />
+        {title ? (
+          <h1 className="text-2xl font-semibold tracking-[-0.02em]">{title}</h1>
+        ) : (
+          <Skeleton className="h-7 w-64" />
+        )}
         {actions > 0 ? (
           <div className="flex gap-2">
             {Array.from({ length: actions }).map((_, i) => (
@@ -39,6 +80,7 @@ function HeaderBones({ actions = 0 }: { actions?: number }) {
  * A table on its own surface — the same `rounded-xl border bg-card` the real
  * DataTable uses, so the shimmer occupies exactly the box the data will. It is
  * `@container/list` too, so it stacks by the list's own rule (`list-narrow`).
+ * The toolbar row sits INSIDE the card, as the real one does.
  */
 function TableBones({ rows = 8, cols = 5 }: { rows?: number; cols?: number }) {
   return (
@@ -49,9 +91,22 @@ function TableBones({ rows = 8, cols = 5 }: { rows?: number; cols?: number }) {
   );
 }
 
+/** The toolbar row inside a list card at desktop width: views, filter, search, then the end group. */
+function ToolbarBones() {
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-b px-3.5 py-3">
+      <Skeleton className="h-8 w-36" />
+      <Skeleton className="h-8 w-24" />
+      <Skeleton className="h-8 w-72" />
+      <Skeleton className="ms-auto h-8 w-40" />
+    </div>
+  );
+}
+
 function DesktopTableBones({ rows, cols }: { rows: number; cols: number }) {
   return (
     <div className="overflow-hidden rounded-xl border bg-card list-narrow:hidden">
+      <ToolbarBones />
       {/* The list's own geometry: a 44px head, then 56px two-line rows. */}
       <div className="flex h-11 items-center gap-6 border-b px-4">
         {Array.from({ length: cols }).map((_, c) => (
@@ -92,22 +147,7 @@ function PhoneListBones({ rows }: { rows: number }) {
       </div>
       {Array.from({ length: rows }).map((_, r) => (
         <div key={r} className="space-y-2 border-b px-3.5 py-3 last:border-0">
-          <div className="flex items-center justify-between gap-3">
-            <Skeleton className="h-3.5 w-2/5" />
-            <Skeleton className="h-3.5 w-16" />
-          </div>
-          <div className="flex items-center justify-between gap-3">
-            <Skeleton className="h-2.5 w-1/3" />
-            <Skeleton className="h-4 w-14 rounded-full" />
-          </div>
-          <div className="flex items-center gap-3 pt-1">
-            <Skeleton className="h-2.5 w-14" />
-            <Skeleton className="h-3 w-1/3" />
-          </div>
-          <div className="flex items-center gap-3">
-            <Skeleton className="h-2.5 w-14" />
-            <Skeleton className="h-3 w-2/5" />
-          </div>
+          <PhoneRowBones />
         </div>
       ))}
     </div>
@@ -132,37 +172,41 @@ function KpiBones({ count = 5 }: { count?: number }) {
 }
 
 /**
- * List archetype: toolbar, then a table. `stats` adds a KPI row above it.
+ * List archetype: header, then one card holding the toolbar and the table. `stats` adds a
+ * KPI row above it.
  *
  * `actions` is the number of buttons the page's header really has (Refresh, Create, …).
  * It defaults to none: every list used to promise two, including the read-only logs.
+ *
+ * `title` is the page's heading. A streamed list (`ListStream`) draws its real chrome a
+ * moment later with row bones under it; with the title here too, the heading never changes
+ * between the two.
  */
 export function ListLoading({
   cols = 5,
   rows = 8,
   stats = 0,
   actions = 0,
+  title,
+  crumbs,
+  bizCrumb,
 }: {
   cols?: number;
   rows?: number;
   stats?: number;
   actions?: number;
+  /** The page's heading; also the last crumb unless `crumbs` says otherwise. */
+  title?: string;
+  /** The page's crumb labels after the business crumb (static words only). */
+  crumbs?: string[];
+  /** The crumb trail starts with the business name (a bone here). Default: yes. */
+  bizCrumb?: boolean;
 }) {
   return (
     <div aria-busy="true" aria-label="Loading list">
-      <HeaderBones actions={actions} />
+      <HeaderBones actions={actions} title={title} crumbs={crumbs} bizCrumb={bizCrumb} />
       {stats > 0 ? <KpiBones count={stats} /> : null}
-      {/* As wide as the list card, so the bones stack where the list will. */}
-      <div className="@container/list">
-        {/* The stacked shape draws its toolbar inside the card, as the list does. */}
-        <div className="mb-3 flex flex-wrap items-center gap-2 list-narrow:hidden">
-          <Skeleton className="h-8 w-36" />
-          <Skeleton className="h-8 w-24" />
-          <Skeleton className="h-8 w-72" />
-          <Skeleton className="ms-auto h-8 w-40" />
-        </div>
-        <TableBones rows={rows} cols={cols} />
-      </div>
+      <TableBones rows={rows} cols={cols} />
     </div>
   );
 }
@@ -302,13 +346,40 @@ function CardBones({
   );
 }
 
-/** A `Zone`: its small heading, then its rows. */
-function ZoneBones({ children }: { children: React.ReactNode }) {
-  return (
+/** A `Zone`: its heading (real when the page's zone title is fixed), then its rows. */
+function ZoneBones({ title, children }: { title?: string; children: React.ReactNode }) {
+  return title ? (
+    // `Zone`'s own markup, so the heading does not move when the page arrives.
+    <div className="mt-4 flex flex-col gap-3">
+      <h2 className="text-lg font-medium tracking-[-0.01em]">{title}</h2>
+      <div className="flex flex-col gap-4">{children}</div>
+    </div>
+  ) : (
     <div className="mt-4 flex flex-col gap-3.5">
       <Skeleton className="h-4 w-20" />
       <div className="flex flex-col gap-4">{children}</div>
     </div>
+  );
+}
+
+/** The fixed parts of a record page a skeleton can draw for real. */
+export interface RecordFixedParts {
+  /** The trail's section link: business / section / record. */
+  crumb?: { section: string; path: string; fromCustomer?: boolean };
+  /** Zone titles in page order, where the page's zones are fixed. */
+  zones?: string[];
+}
+
+/** The crumb row: real crumbs when the route names them, else one bone. */
+function CrumbRowBones({ crumb }: { crumb?: RecordFixedParts["crumb"] }) {
+  const bone = <Skeleton className="h-3.5 w-56" />;
+  // Suspense: the trail reads the search params (`?from=customer`).
+  return crumb ? (
+    <React.Suspense fallback={bone}>
+      <LoadingRecordCrumbs {...crumb} />
+    </React.Suspense>
+  ) : (
+    bone
   );
 }
 
@@ -320,16 +391,18 @@ function ZoneBones({ children }: { children: React.ReactNode }) {
  */
 export function RecordLoading({
   variant,
+  crumb,
+  zones,
 }: {
   variant: "customer" | "subscription" | "invoice" | "credit_note" | "transaction";
-}) {
+} & RecordFixedParts) {
   if (variant === "invoice" || variant === "credit_note" || variant === "transaction") {
-    return <DocumentRecordBones variant={variant} />;
+    return <DocumentRecordBones variant={variant} crumb={crumb} zones={zones} />;
   }
   return (
     <div aria-busy="true" aria-label="Loading" className="flex flex-col gap-4">
       <div className="flex items-center gap-3">
-        <Skeleton className="h-3.5 w-56" />
+        <CrumbRowBones crumb={crumb} />
         <Skeleton className="ml-auto h-8 w-24" />
       </div>
       <div className="flex flex-col gap-4 rounded-xl border bg-card px-6 py-5 lg:flex-row lg:items-center">
@@ -357,7 +430,7 @@ export function RecordLoading({
           </div>
         ))}
       </div>
-      <ZoneBones>
+      <ZoneBones title={zones?.[0]}>
         <div className="grid grid-cols-1 gap-4 @min-[56.875rem]/main:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
           <CardBones table rows={variant === "customer" ? 3 : 2} />
           {variant === "customer" ? (
@@ -377,14 +450,14 @@ export function RecordLoading({
         ) : null}
       </ZoneBones>
       {variant === "subscription" ? (
-        <ZoneBones>
+        <ZoneBones title={zones?.[1]}>
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <CardBones table rows={2} />
             <CardBones table rows={2} />
           </div>
         </ZoneBones>
       ) : null}
-      <ZoneBones>
+      <ZoneBones title={zones?.[variant === "subscription" ? 2 : 1]}>
         <div className="overflow-hidden rounded-xl border bg-card">
           <div className="border-b px-5 py-3.5">
             <Skeleton className="h-4 w-20" />
@@ -426,11 +499,19 @@ export function RecordLoading({
 }
 
 /** Crumbs with Refresh, then a record header card without an avatar. */
-function RecordTopBones({ tiles = 0, actions = 0 }: { tiles?: number; actions?: number }) {
+function RecordTopBones({
+  tiles = 0,
+  actions = 0,
+  crumb,
+}: {
+  tiles?: number;
+  actions?: number;
+  crumb?: RecordFixedParts["crumb"];
+}) {
   return (
     <>
       <div className="flex items-center gap-3">
-        <Skeleton className="h-3.5 w-56" />
+        <CrumbRowBones crumb={crumb} />
         <Skeleton className="ml-auto h-8 w-24" />
       </div>
       <div className="flex flex-col gap-4 rounded-xl border bg-card px-6 py-5 lg:flex-row lg:items-center">
@@ -757,13 +838,17 @@ export function RouteLoading() {
  * Invoice, credit note and transaction pages: crumbs, a header without an avatar, the
  * record's zones, then Activity | Comments (not on a transaction).
  */
-function DocumentRecordBones({ variant }: { variant: "invoice" | "credit_note" | "transaction" }) {
+function DocumentRecordBones({
+  variant,
+  crumb,
+  zones,
+}: { variant: "invoice" | "credit_note" | "transaction" } & RecordFixedParts) {
   const split =
     "grid grid-cols-1 gap-4 @min-[56.875rem]/main:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]";
   return (
     <div aria-busy="true" aria-label="Loading" className="flex flex-col gap-4">
-      <RecordTopBones actions={variant === "transaction" ? 0 : 2} />
-      <ZoneBones>
+      <RecordTopBones actions={variant === "transaction" ? 0 : 2} crumb={crumb} />
+      <ZoneBones title={zones?.[0]}>
         <div className={split}>
           <CardBones table={variant !== "transaction"} rows={variant === "transaction" ? 6 : 3} />
           {/* A transaction's right cell is its Timeline. */}
@@ -779,7 +864,7 @@ function DocumentRecordBones({ variant }: { variant: "invoice" | "credit_note" |
         )}
       </ZoneBones>
       {variant === "invoice" ? (
-        <ZoneBones>
+        <ZoneBones title={zones?.[1]}>
           <div className={split}>
             <CardBones rows={3} />
             <CardBones rows={3} />
@@ -788,7 +873,7 @@ function DocumentRecordBones({ variant }: { variant: "invoice" | "credit_note" |
         </ZoneBones>
       ) : null}
       {variant !== "transaction" ? (
-        <ZoneBones>
+        <ZoneBones title={zones?.[variant === "invoice" ? 2 : 1]}>
           <div className={split}>
             <CardBones rows={4} />
             <CardBones rows={2} />

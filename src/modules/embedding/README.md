@@ -16,6 +16,9 @@ that use it: when a session is minted, and before every framed storefront page l
 ## Data model
 - `businesses.embed_origins text[]` (0551). Origins only: scheme + host + port, exact match.
   `usage_widget_origins` is written in step until a later migration drops it.
+- `businesses.embed_checkout_max_width/height`, `embed_portal_max_width/height` (0553): optional
+  pop-over ceilings in px, null = default (checkout 480x760, portal 720x860). Bounds: width
+  360-1600, height 480-1400 (`EMBED_SIZE` in `service.ts`).
 - `checkout_sessions.embed_origin`, `portal_sessions.embed_origin` (0551). Null = hosted only.
 
 ## Public surface (service entry points)
@@ -32,7 +35,7 @@ that use it: when a session is minted, and before every framed storefront page l
 | Method · Path | Purpose |
 |---|---|
 | `GET /v1/businesses/:biz/settings/embedding` | The list (`settings:view`). |
-| `PUT /v1/businesses/:biz/settings/embedding` | Replace the list (`settings:manage`). |
+| `PUT /v1/businesses/:biz/settings/embedding` | Partial update: `origins` (replaces the list) and/or the four `*_max_*` sizes (`null` clears). At least one field (`settings:manage`). |
 | `GET /storefront/v1/frame_ancestor?credential=` | Public; the storefront proxy asks before a framed page load. |
 | `GET /js/v1/embed.js` | Public loader: `TMB.checkout.open({ url })` (overlay), `TMB.checkout.mount(el, { url })` (inline). |
 
@@ -65,6 +68,14 @@ None.
   redirects, gateway form posts) open in a new tab with the Continue panel.
 
 ## Changelog
+- **2026-12-02** — Pop-over size per business (0553): four optional ceilings on the embedding
+  settings (same GET/PUT, partial update). `embed.js` is changed IN PLACE (no v2), so
+  `EMBED_SCRIPT_INTEGRITY` changed; a site that pinned the old hash must paste the new tag. The
+  size rides on the session link (`?embed_w=&embed_h=`, built by `embedSizeQuery` when a session
+  has `embed_origin`); the loader parses it as untrusted input (whole numbers, clamped to the
+  bounds, else the default) and sets `--w/--h` on the panel before it paints. `open({ maxWidth,
+  maxHeight })` overrides the link. The storefront ignores the parameters; `mount` is unchanged.
+  Dashboard: four number inputs in "Embed on your website" and a note to paste the tag again.
 - **2026-11-27** — `script_url` is built from `ADVERTISED_API_URL` (this API's one public URL); `WEBHOOK_BASE_URL` is gone.
 - **2026-11-26** — Phases 3–4: `TMB.portal.open({ url })` (a 720px overlay; same close button, phone
   sheet and fallback). The portal posts `subscription_changed`, `payment_method_changed`,

@@ -14,8 +14,12 @@ const WHAT: Record<Instrument, string> = {
  * The one sentence about who never sees the instrument, used by the footer and every
  * gateway dialog. No possessive: a business name can end in "s".
  */
-export function privacyText(business: string, instrument: Instrument = "card"): string {
-  return `${WHAT[instrument]} go directly to the payment provider. ${business || "The business"} never sees them.`;
+export function privacyText(
+  business: string,
+  instrument: Instrument = "card",
+  provider?: string | null,
+): string {
+  return `${WHAT[instrument]} go directly to ${provider || "the payment provider"}. ${business || "The business"} never sees them.`;
 }
 
 /** A gateway SDK's decimal amount (`"29.00"`, `"USD"`) in the page's money format (`$29.00`). */

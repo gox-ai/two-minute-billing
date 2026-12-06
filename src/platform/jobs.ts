@@ -2123,6 +2123,9 @@ export async function startWorker(
     // `collect` runs only the stranded-lock sweep here; its concurrency goes to the pump lanes.
     // Idle slots are not free: every job insert wakes each one into a job lookup.
     concurrency: role === "collect" ? 1 : WORKER_CONCURRENCY,
+    // The runner's own pool (default 10): below concurrency, busy slots wait for a connection
+    // to fetch or finish a job. Opened on demand, so a quiet worker holds no more.
+    maxPoolSize: Math.max(10, (role === "collect" ? 1 : WORKER_CONCURRENCY) + 2),
     pollInterval: config.WORKER_POLL_INTERVAL_MS,
     taskList: taskListFor(role),
     // Route graphile-worker's own logging through pino instead of its console

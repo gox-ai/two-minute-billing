@@ -107,6 +107,8 @@ export interface CheckoutReport {
   countries: Array<{ country: string; completed: number }>;
   time_to_complete: Array<{ band: string; label: string; completed: number }>;
   tracking: CheckoutTracking;
+  /** First recorded "Started entering details"; null before any. */
+  started_since: string | null;
 }
 
 /** First-party visit tracking (storefront-analytics). */

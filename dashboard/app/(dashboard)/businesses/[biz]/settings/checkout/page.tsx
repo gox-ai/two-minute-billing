@@ -57,6 +57,7 @@ export default async function CheckoutSettings({ params }: { params: Promise<{ b
     privacyUrl: sc?.privacy_url ?? "",
     marketingConsent: sc?.marketing_consent === true,
     checkoutLayout: sc?.checkout_layout === "one_page" ? "one_page" : "steps",
+    paymentFormEarly: sc?.payment_form_early === true,
     botCheckAfterFailures: sc?.bot_check_after_failures ?? null,
   };
 
@@ -96,7 +97,10 @@ function summaryItems(d: CheckoutDefaults, embedSites: number | null) {
         ? "Payment method not saved"
         : "The customer selects";
   return [
-    { label: "Layout", value: d.checkoutLayout === "one_page" ? "One page" : "Steps" },
+    {
+      label: "Layout",
+      value: `${d.checkoutLayout === "one_page" ? "One page" : "Steps"}${d.paymentFormEarly ? " · Payment form at once" : ""}`,
+    },
     {
       label: "Consent",
       value:

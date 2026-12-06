@@ -2484,6 +2484,40 @@ const openapiSpec = {
                       phone: { type: "string", maxLength: 50 },
                     },
                   },
+                  field_config: {
+                    type: "object",
+                    additionalProperties: false,
+                    example: { "billing.line1": "mandatory" },
+                    description:
+                      "mode='create' and 'purchase' only. Field states for this checkout only. Each key you send replaces the business's checkout field setting for that field; keys you omit keep the business setting. Use it to ask for a street address on one kind of order and not on another. The same locks apply as for the business setting (for example, the state stays required while GST is set up), so a state that breaks a lock is refused with 400. Unknown keys and states are refused.",
+                    properties: {
+                      "customer.first_name": {
+                        type: "string",
+                        enum: ["show", "hide", "mandatory"],
+                      },
+                      "customer.last_name": { type: "string", enum: ["show", "hide", "mandatory"] },
+                      "customer.email": { type: "string", enum: ["show", "hide", "mandatory"] },
+                      "customer.phone": { type: "string", enum: ["show", "hide", "mandatory"] },
+                      "customer.company": { type: "string", enum: ["show", "hide", "mandatory"] },
+                      "customer.tax_registration_number": {
+                        type: "string",
+                        enum: ["show", "hide", "mandatory"],
+                      },
+                      "billing.line1": { type: "string", enum: ["show", "hide", "mandatory"] },
+                      "billing.line2": { type: "string", enum: ["show", "hide", "mandatory"] },
+                      "billing.line3": { type: "string", enum: ["show", "hide", "mandatory"] },
+                      "billing.city": { type: "string", enum: ["show", "hide", "mandatory"] },
+                      "billing.state": { type: "string", enum: ["show", "hide", "mandatory"] },
+                      "billing.state_code": { type: "string", enum: ["show", "hide", "mandatory"] },
+                      "billing.postal_code": {
+                        type: "string",
+                        enum: ["show", "hide", "mandatory"],
+                      },
+                      "billing.country": { type: "string", enum: ["show", "hide", "mandatory"] },
+                      "invoice.po_number": { type: "string", enum: ["show", "hide", "mandatory"] },
+                      "shipping.address": { type: "string", enum: ["show", "hide", "mandatory"] },
+                    },
+                  },
                 },
               },
             },
@@ -13672,6 +13706,107 @@ const openapiSpec = {
         },
       },
     },
+    "/v1/businesses/{biz}/subscriptions/{sub}/checkout_sessions": {
+      get: {
+        tags: ["Checkout"],
+        summary: "List a subscription's open checkout links",
+        description:
+          "The subscription's checkout sessions a buyer can still complete: open, not expired and not revoked, newest first, at most 50. Each item carries its price's currency, so a link minted before a currency change shows it. Revoke one with POST /v1/businesses/{biz}/checkout_sessions/{id}/revoke.",
+        parameters: [bizParam, subParam],
+        responses: {
+          "200": {
+            description: "Open checkout sessions",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    object: { type: "string", enum: ["list"] },
+                    has_more: { type: "boolean" },
+                    data: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        properties: {
+                          object: { type: "string", enum: ["checkout_session"] },
+                          id: { type: "string" },
+                          mode: { type: "string", enum: ["create", "change", "purchase"] },
+                          status: { type: "string", enum: ["open"] },
+                          reactivate: { type: "boolean" },
+                          items: {
+                            type: "array",
+                            items: {
+                              type: "object",
+                              properties: {
+                                price: { type: "string" },
+                                quantity: { type: "integer" },
+                                currency: { type: "string" },
+                              },
+                            },
+                          },
+                          coupons: { type: "array", items: { type: "string" } },
+                          created_at: { type: "string", format: "date-time" },
+                          expires_at: { type: "string", format: "date-time" },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          "404": errResp("No such subscription"),
+        },
+      },
+    },
+    "/v1/businesses/{biz}/subscriptions/{sub}/edit_cancelled": {
+      post: {
+        tags: ["Subscriptions"],
+        summary: "Change a cancelled subscription's items without reactivating it",
+        description:
+          "Replaces the line items of a cancelled subscription. Nothing is billed and the subscription stays cancelled. The next reactivation, restart checkout or portal restart bills these items. Items in another currency move the subscription to that currency; this is refused while unbilled charges, an unpaid invoice or a fixed-amount coupon remain in the old currency.",
+        parameters: [bizParam, subParam, idempotencyHeader],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["items"],
+                properties: {
+                  items: {
+                    type: "array",
+                    description: "The full item list: a recurring plan price and any add-ons.",
+                    items: {
+                      type: "object",
+                      required: ["price"],
+                      properties: {
+                        price: { type: "string", description: "Price id" },
+                        quantity: { type: "integer", minimum: 1 },
+                        unit_price_minor: {
+                          type: "integer",
+                          nullable: true,
+                          description: "Custom unit price in minor units (flat or per-unit prices)",
+                        },
+                        free_quantity: { type: "integer", nullable: true },
+                        billing_cycles: { type: "integer", nullable: true },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          "200": ok("Subscription"),
+          "400": errResp(
+            "Not cancelled, an unknown price, mixed currencies, or money still owed in the old currency",
+          ),
+          "404": errResp("No such subscription"),
+        },
+      },
+    },
     "/v1/businesses/{biz}/subscriptions/{sub}/manual_discount": {
       post: {
         tags: ["Subscriptions"],
@@ -16399,7 +16534,7 @@ const openapiSpec = {
                     type: "object",
                     nullable: true,
                     description:
-                      "Which checkout fields show, hide, or are required. Absent keys resolve to defaults that are not uniform: billing.line1, billing.city, billing.state_code, billing.postal_code and billing.country are mandatory, everything else shows, and invoice.po_number is hidden (and still gated by storefront_config.collect_po_number). A mandatory region or postal code applies only where the country has one. billing.country may be hide: the checkout then asks for no postal code, city or state either, and with customer.first_name also hide it asks for the email only. While the business has a live tax region, billing.country must stay mandatory, and while it has a GST region billing.state_code must too (400 otherwise; see `address_field_locks`). Making billing.postal_code mandatory is also the AVS/ZIP-verification control, since AVS is checked gateway-side. When the business takes payments through a Stripe account in India, billing.country must stay mandatory, customer.first_name and billing.line1 cannot be hide, and a buyer outside India must give billing.line1 whatever this config says: Stripe refuses a foreign card without the buyer's name and street address (see `address_field_locks.gateway_address`). With storefront_config.fill_export_street on, billing.line1 may be hide and billing.postal_code and billing.city cannot (see `address_field_locks.gateway_street_fill`). With billing.line1 hide, the buyer's page also hides billing.line2 and billing.line3; their stored values are kept.",
+                      "Which checkout fields show, hide, or are required. Absent keys resolve to defaults that are not uniform: billing.line1, billing.city, billing.state_code, billing.postal_code and billing.country are mandatory, everything else shows, and invoice.po_number is hidden (and still gated by storefront_config.collect_po_number). A mandatory region or postal code applies only where the country has one. billing.country may be hide: the checkout then asks for no postal code, city or state either, and with customer.first_name also hide it asks for the email only. While the business has a live tax region, billing.country must stay mandatory, and while it has a GST region billing.state_code must too (400 otherwise; see `address_field_locks`). Making billing.postal_code mandatory is also the AVS/ZIP-verification control, since AVS is checked gateway-side. When the business takes payments through a Stripe account in India, billing.country must stay mandatory, customer.first_name and billing.line1 cannot be hide, and a buyer outside India must give billing.line1 whatever this config says: Stripe refuses a foreign card without the buyer's name and street address (see `address_field_locks.gateway_address`). With storefront_config.fill_export_street on, billing.line1 may be hide and billing.postal_code and billing.city cannot (see `address_field_locks.gateway_street_fill`). With billing.line1 hide, the buyer's page also hides billing.line2 and billing.line3; their stored values are kept. Under the GST lock, billing.state_code may be hide, and under the street fill billing.city may be hide, when billing.postal_code is mandatory: the save fills them from the postal code (the postal code's state wins over a sent one), and the buyer's page asks for them only when the postal code is not in the postal data.",
                     properties: {
                       "customer.first_name": {
                         type: "string",
@@ -16437,7 +16572,7 @@ const openapiSpec = {
                     type: "object",
                     nullable: true,
                     description:
-                      "Which billing-detail fields the buyer portal shows, hides, requires, or shows read-only. Absent keys resolve to defaults: customer.first_name, billing.state_code, billing.postal_code and billing.country are mandatory, everything else shows. A portal save keeps the stored value of every hide or read_only key; billing.state and billing.state_code are one region, kept only when both are hide or read_only. A hidden customer.first_name means no billing name is required. The tax and gateway rules of checkout_field_config apply here too. With billing.line1 hide, the buyer's page also hides billing.line2 and billing.line3; their stored values are kept.",
+                      "Which billing-detail fields the buyer portal shows, hides, requires, or shows read-only. Absent keys resolve to defaults: customer.first_name, billing.state_code, billing.postal_code and billing.country are mandatory, everything else shows. A portal save keeps the stored value of every hide or read_only key; billing.state and billing.state_code are one region, kept only when both are hide or read_only. A hidden customer.first_name means no billing name is required. The tax and gateway rules of checkout_field_config apply here too. With billing.line1 hide, the buyer's page also hides billing.line2 and billing.line3; their stored values are kept. Under the GST lock, billing.state_code may be hide, and under the street fill billing.city may be hide, when billing.postal_code is mandatory: the save fills them from the postal code (the postal code's state wins over a sent one), and the buyer's page asks for them only when the postal code is not in the postal data.",
                     properties: {
                       "customer.first_name": { $ref: "#/components/schemas/PortalFieldState" },
                       "customer.last_name": { $ref: "#/components/schemas/PortalFieldState" },
@@ -16506,7 +16641,12 @@ const openapiSpec = {
                       fill_export_street: {
                         type: "boolean",
                         description:
-                          "India Stripe accounts only. When true, a buyer outside India who leaves billing.line1 empty is sent to Stripe with their city and state as line 1, so Stripe does not refuse the foreign card for a missing street. The business accepts that this is the address Stripe reports for the export. billing.line1 may then be hidden; billing.postal_code and billing.city must stay visible (`address_field_locks.gateway_street_fill`). Default false.",
+                          "India Stripe accounts only. When true, a buyer outside India who leaves billing.line1 empty is sent to Stripe with their city and state as line 1, so Stripe does not refuse the foreign card for a missing street. The business accepts that this is the address Stripe reports for the export. billing.line1 may then be hidden; billing.postal_code and billing.city must stay visible (`address_field_locks.gateway_street_fill`), except that billing.city may be hide while billing.postal_code is mandatory, when it is filled from the postal code. Default false.",
+                      },
+                      payment_form_early: {
+                        type: "boolean",
+                        description:
+                          "When true, the one-page checkout and the portal's add-card form show the payment form at once, before the buyer's details are saved. Stripe's card fields take the card while the buyer fills the details; the payment intent is made at Pay with the final amount. A gateway with its own payment window shows its Pay button, disabled until the details are saved. Default false.",
                       },
                       default_return_url: { type: "string", format: "uri", nullable: true },
                       default_cancel_url: { type: "string", format: "uri", nullable: true },
@@ -19460,7 +19600,11 @@ const openapiSpec = {
         required: ["country", "state_code", "gateway_address", "gateway_street_fill"],
         properties: {
           country: { type: "boolean", description: "The business has a live tax region." },
-          state_code: { type: "boolean", description: "The business has a live GST region." },
+          state_code: {
+            type: "boolean",
+            description:
+              "The business has a live GST region. billing.state_code stays mandatory, or hide while billing.postal_code is mandatory: the state is then filled from the postal code.",
+          },
           gateway_address: {
             type: "boolean",
             description:
@@ -19469,7 +19613,7 @@ const openapiSpec = {
           gateway_street_fill: {
             type: "boolean",
             description:
-              "With gateway_address: the business turned on storefront_config.fill_export_street, so the street sent to Stripe is built from the buyer's city and state (or postal code). billing.line1 may then be hide, and customer.first_name, billing.postal_code and billing.city cannot be hide, or read_only in the portal.",
+              "With gateway_address: the business turned on storefront_config.fill_export_street, so the street sent to Stripe is built from the buyer's city and state (or postal code). billing.line1 may then be hide, and customer.first_name, billing.postal_code and billing.city cannot be hide, or read_only in the portal. billing.city may be hide while billing.postal_code is mandatory: it is then filled from the postal code.",
           },
         },
       },
@@ -21509,6 +21653,12 @@ const openapiSpec = {
             readOnly: true,
             description:
               "DERIVED, read-only: this subscription's lifetime net billed revenue in its currency. Before tax, less discounts, promotional and plan credits, usage paid by a credit pack at its cost, and credit notes. Credit notes are deducted on their own issue date, so the total can be negative. Emitted by GET (detail) only.",
+          },
+          revenue_currency: {
+            type: "string",
+            readOnly: true,
+            description:
+              "DERIVED, read-only: the currency of `revenue_billed_minor` and `revenue_to_date_minor`. The subscription's currency, or, when it has no revenue in that currency, the currency its past revenue is in (a cancelled subscription can move to another currency). Emitted by GET (detail) only.",
           },
           revenue_to_date_minor: {
             type: "integer",
@@ -27253,6 +27403,10 @@ const FIELD_RULES: Array<[string, string]> = [
     "Whether an India Stripe account sends the city and state as address line 1 when a buyer abroad gives no street.",
   ],
   [
+    "OP PATCH / storefront_config.payment_form_early",
+    "Whether the checkout and the portal's add-card form show the payment form before the details are saved.",
+  ],
+  [
     "OP PATCH / storefront_config.collect_po_number",
     "Whether checkout asks for a purchase order number.",
   ],
@@ -28446,6 +28600,13 @@ const RESPONSE_COMPONENTS: Record<string, unknown> = {
       embed_origin: str("The one website that may frame this checkout. Present only when set.", {
         example: "https://app.example.com",
       }),
+      field_config: {
+        type: "object",
+        nullable: true,
+        additionalProperties: { type: "string", enum: ["show", "hide", "mandatory"] },
+        example: { "billing.line1": "mandatory" },
+        description: "The field states you set for this checkout, as sent, or null.",
+      },
       token: str("The bearer token for the checkout link. We never store it, so save it now.", {
         example: "cstk_XXXXXXXXXXXXXXXXXXXXXXXX",
       }),
@@ -28512,6 +28673,13 @@ const RESPONSE_COMPONENTS: Record<string, unknown> = {
         nullable: true,
         additionalProperties: true,
         description: "Your key-value data.",
+      },
+      field_config: {
+        type: "object",
+        nullable: true,
+        additionalProperties: { type: "string", enum: ["show", "hide", "mandatory"] },
+        example: { "billing.line1": "mandatory" },
+        description: "The field states set for this checkout, or null.",
       },
       customer_prefill: obj("The customer fields that the session pre-fills.", {
         email: nstr("The pre-filled email.", { example: "buyer@example.com" }),
@@ -29253,6 +29421,10 @@ const RESPONSE_COMPONENTS: Record<string, unknown> = {
       time_to_complete: arrOf(
         obj("Completed sessions in one time band.", {}),
         "Time from opened to paid.",
+      ),
+      started_since: str(
+        "The first time any checkout of the business recorded the funnel step Started entering details; null before any did. Sessions opened earlier count at that step only when they entered details.",
+        { nullable: true, example: "2026-12-03T00:00:00.000Z" },
       ),
       tracking: obj(
         "First-party visit tracking over the window (sessions whose page ran in a browser).",

@@ -510,9 +510,11 @@ async function mkSub(email: string) {
     now: new Date(),
     invoiceImmediately: true,
   });
+  // Its own product: a subscription takes one line per add-on product.
+  const otherProduct = await createProduct({ ...ctx, name: "Storage", kind: "addon" });
   const otherSeat = await createPrice({
     ...ctx,
-    productId: addonProduct.id,
+    productId: otherProduct.id,
     name: "Seats B",
     type: "recurring",
     model: "per_unit",
@@ -1017,10 +1019,11 @@ async function mkSub(email: string) {
     ],
   );
 
-  // Explicit true still invoices, on the same subscription.
+  // Explicit true still invoices, on the same subscription (another add-on product: a
+  // subscription takes one line per add-on product).
   const seat2 = await createPrice({
     ...c,
-    productId: addonProd.id,
+    productId: (await createProduct({ ...c, name: "Storage", kind: "addon" })).id,
     type: "recurring",
     model: "per_unit",
     currency: "USD",
@@ -1044,7 +1047,7 @@ async function mkSub(email: string) {
   // POST …/items agree. The column ships false, so a bare add defers.
   const seat3 = await createPrice({
     ...c,
-    productId: addonProd.id,
+    productId: (await createProduct({ ...c, name: "Backups", kind: "addon" })).id,
     type: "recurring",
     model: "per_unit",
     currency: "USD",

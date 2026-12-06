@@ -1429,13 +1429,20 @@ export function blocksFor(
  * because no business sent it. Tables and inline styles only, so Outlook keeps the card and
  * the button.
  */
-interface AccountLayout {
+export interface AccountLayout {
   /** The line an inbox shows under the subject. */
   preheader: string;
   title: string;
   greeting: string;
   paragraphs: string[];
-  facts?: Array<[string, string]>;
+  /** Key, value and an optional "alert" tone (red value). */
+  facts?: LayoutFact[];
+  /** Blocks after the text and before the button: one per business, list or group. */
+  sections?: LayoutSection[];
+  /** Set the first paragraph apart as a muted subtitle (a period, a scope). */
+  mutedLead?: boolean;
+  /** A link beside the reason line, for example "Change your notifications". */
+  reasonLink?: { label: string; url: string } | null;
   /** "Did you not do this?" — set apart so it is not lost in the text. */
   callout?: string;
   action?: { label: string; url: string } | null;
@@ -1446,6 +1453,20 @@ interface AccountLayout {
   alert?: boolean;
   /** Why the person got this email. */
   reason: string;
+}
+
+export type LayoutFact = [string, string] | [string, string, "alert"];
+
+/** A heading, a facts panel and short lists. A thin rule separates one section from the one before. */
+export interface LayoutSection {
+  heading?: string;
+  facts?: LayoutFact[];
+  lists?: Array<{
+    title?: string;
+    items: Array<string | { text: string; href?: string | null }>;
+    /** "and N more" after the items. */
+    more?: number;
+  }>;
 }
 
 const BRAND_HUE = "#4E4EDA";
@@ -1459,6 +1480,26 @@ function calloutHtml(text: string): string {
     : escapeHtml(text);
 }
 
+function sectionText(sec: LayoutSection): string {
+  const lines: string[] = [];
+  if (sec.heading) lines.push(sec.heading.toUpperCase());
+  for (const [k, v] of sec.facts ?? []) lines.push(`${k}: ${v}`);
+  for (const list of sec.lists ?? []) {
+    if (list.title) lines.push("", list.title);
+    for (const it of list.items) lines.push(`- ${typeof it === "string" ? it : it.text}`);
+    if (list.more && list.more > 0) lines.push(`and ${list.more} more`);
+  }
+  return lines.join("\n").trim();
+}
+
+/** The branded layout for the emails we send operators and team members (not customers). */
+export function renderOperatorEmail(
+  l: AccountLayout,
+  brand: AccountBrand = accountBrand(),
+): { html: string; text: string } {
+  return renderAccountLayout(l, brand);
+}
+
 function renderAccountLayout(
   l: AccountLayout,
   brand: AccountBrand,
@@ -1468,14 +1509,42 @@ function renderAccountLayout(
   const logo = brand.logoUrl
     ? `<img src="${escapeHtml(brand.logoUrl)}" width="108" height="36" alt="${escapeHtml(brand.name)}" style="display:block;border:0;width:108px;height:36px">`
     : `<span style="font-size:16px;font-weight:700;color:#18181B">${escapeHtml(brand.name)}</span>`;
-  const facts = l.facts?.length
-    ? `<table role="presentation" width="100%" style="margin:4px 0 20px;background:#F7F7F9;border-radius:8px;border-collapse:separate"><tr><td style="padding:12px 16px"><table role="presentation">${l.facts
-        .map(
-          ([k, v]) =>
-            `<tr><td style="padding:4px 16px 4px 0;font-size:13px;color:#71717A;white-space:nowrap;vertical-align:top">${escapeHtml(k)}</td><td style="padding:4px 0;font-size:13px;color:#18181B">${escapeHtml(v)}</td></tr>`,
-        )
-        .join("")}</table></td></tr></table>`
-    : "";
+  const factsTable = (rows: LayoutFact[], margin: string) =>
+    rows.length
+      ? `<table role="presentation" width="100%" style="margin:${margin};background:#F7F7F9;border-radius:8px;border-collapse:separate"><tr><td style="padding:12px 16px"><table role="presentation">${rows
+          .map(
+            ([k, v, tone]) =>
+              `<tr><td style="padding:4px 16px 4px 0;font-size:13px;color:#71717A;white-space:nowrap;vertical-align:top">${escapeHtml(k)}</td><td style="padding:4px 0;font-size:13px;color:${tone === "alert" ? "#B42318" : "#18181B"}">${escapeHtml(v)}</td></tr>`,
+          )
+          .join("")}</table></td></tr></table>`
+      : "";
+  const facts = factsTable(l.facts ?? [], "4px 0 20px");
+  const sections = (l.sections ?? [])
+    .map((sec, i) => {
+      const parts: string[] = [];
+      if (sec.heading)
+        parts.push(
+          `<h2 style="margin:0 0 10px;${i > 0 ? "padding-top:20px;border-top:1px solid #ECECEF;" : ""}font-size:16px;font-weight:600;color:#18181B">${escapeHtml(sec.heading)}</h2>`,
+        );
+      parts.push(factsTable(sec.facts ?? [], "0 0 16px"));
+      for (const list of sec.lists ?? []) {
+        if (list.title)
+          parts.push(
+            `<p style="margin:0 0 6px;font-size:14px;font-weight:600;color:#18181B">${escapeHtml(list.title)}</p>`,
+          );
+        const lis = list.items.map((it) => {
+          const t = typeof it === "string" ? { text: it, href: null } : it;
+          return `<li>${t.href ? `<a href="${escapeHtml(t.href)}" style="color:${BRAND_HUE}">${escapeHtml(t.text)}</a>` : escapeHtml(t.text)}</li>`;
+        });
+        if (list.more && list.more > 0)
+          lis.push(`<li style="color:#71717A">and ${list.more} more</li>`);
+        parts.push(
+          `<ul style="margin:0 0 16px;padding-left:18px;font-size:13px;line-height:1.7;color:#3F3F46">${lis.join("")}</ul>`,
+        );
+      }
+      return parts.join("");
+    })
+    .join("");
   const callout = l.callout
     ? `<table role="presentation" width="100%" style="margin:0 0 20px;border-collapse:collapse"><tr><td style="padding:12px 16px;border-left:3px solid ${l.alert ? "#D92D20" : BRAND_HUE};background:${l.alert ? "#FEF3F2" : "#F4F4FD"};font-size:14px;line-height:1.55;color:#3F3F46">${calloutHtml(l.callout)}</td></tr></table>`
     : "";
@@ -1489,6 +1558,9 @@ function renderAccountLayout(
     l.linkFallback && l.action
       ? `<p style="margin:20px 0 0;font-size:12px;line-height:1.5;color:#71717A">If the button does not work, copy this link into your browser:<br><a href="${escapeHtml(l.action.url)}" style="color:${BRAND_HUE};word-break:break-all">${escapeHtml(l.action.url)}</a></p>`
       : "";
+  const reasonLink = l.reasonLink
+    ? ` <a href="${escapeHtml(l.reasonLink.url)}" style="color:#71717A">${escapeHtml(l.reasonLink.label)}</a>`
+    : "";
   const help = brand.supportEmail
     ? ` · Help: <a href="mailto:${escapeHtml(brand.supportEmail)}" style="color:#71717A">${escapeHtml(brand.supportEmail)}</a>`
     : "";
@@ -1505,15 +1577,20 @@ function renderAccountLayout(
     `<tr><td style="padding:0 32px 32px">`,
     `<h1 style="margin:28px 0 16px;font-size:20px;line-height:1.3;font-weight:600;color:#18181B">${escapeHtml(l.title)}</h1>`,
     p(l.greeting),
-    p(l.paragraphs[0] ?? ""),
+    !l.paragraphs[0]
+      ? ""
+      : l.mutedLead
+        ? `<p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#71717A">${escapeHtml(l.paragraphs[0])}</p>`
+        : p(l.paragraphs[0]),
     facts,
     ...l.paragraphs.slice(1).map(p),
+    sections,
     callout,
     button,
     secondary,
     fallback,
     `</td></tr></table>`,
-    `<p style="max-width:560px;margin:20px auto 0;padding:0 8px;font-size:12px;line-height:1.6;color:#71717A;text-align:center">${escapeHtml(l.reason)}<br>${escapeHtml(brand.name)}${help}</p>`,
+    `<p style="max-width:560px;margin:20px auto 0;padding:0 8px;font-size:12px;line-height:1.6;color:#71717A;text-align:center">${escapeHtml(l.reason)}${reasonLink}<br>${escapeHtml(brand.name)}${help}</p>`,
     `</div>`,
   ].join("");
 
@@ -1522,17 +1599,18 @@ function renderAccountLayout(
     l.paragraphs[0],
     l.facts?.map(([k, v]) => `${k}: ${v}`).join("\n"),
     ...l.paragraphs.slice(1),
+    ...(l.sections ?? []).map(sectionText),
     l.callout,
     l.action ? `${l.action.label}: ${l.action.url}` : null,
     l.secondary ? `${l.secondary.label}: ${l.secondary.url}` : null,
-    `${l.reason}\n${brand.name}${brand.supportEmail ? ` · Help: ${brand.supportEmail}` : ""}`,
+    `${l.reason}${l.reasonLink ? ` ${l.reasonLink.label}: ${l.reasonLink.url}` : ""}\n${brand.name}${brand.supportEmail ? ` · Help: ${brand.supportEmail}` : ""}`,
   ]
     .filter(Boolean)
     .join("\n\n");
   return { html, text };
 }
 
-const greet = (name?: string | null) => (name ? `Hi ${name},` : "Hi,");
+export const greet = (name?: string | null) => (name ? `Hi ${name},` : "Hi,");
 
 /** "Asha Rao (asha@example.com)", or the address alone. */
 function inviterLabel(i: { name?: string | null; email: string }): string {

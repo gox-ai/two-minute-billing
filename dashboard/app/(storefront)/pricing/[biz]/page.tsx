@@ -101,7 +101,6 @@ export default async function PricingPage({ params }: { params: Promise<{ biz: s
           business={page.business.name}
           supportEmail={page.business.support_email}
           website={page.business.website}
-          secure={!empty}
         />
       </div>
     </BrandTheme>

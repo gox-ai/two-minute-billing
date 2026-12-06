@@ -377,6 +377,8 @@ export function serializeSubscription(
     revenue?: { amount_minor: number; paid_invoices_count: number; first_paid_at: Date | null };
     /** Net billed revenue less credit notes, before tax; detail GET only. */
     revenueBilled?: number;
+    /** The currency both revenue figures are in; detail GET only. */
+    revenueCurrency?: string;
     /** `computeRecurringAmount` (service.ts); omitted when the caller did not load it. */
     recurring_amount_minor?: bigint | null;
     /** `renewalSkipViews`; omitted when the subscription has no scheduled skip. */
@@ -512,6 +514,7 @@ export function serializeSubscription(
         }
       : {}),
     ...(extra?.revenueBilled !== undefined ? { revenue_billed_minor: extra.revenueBilled } : {}),
+    ...(extra?.revenueCurrency !== undefined ? { revenue_currency: extra.revenueCurrency } : {}),
     ...(extra?.revenue
       ? {
           revenue_to_date_minor: extra.revenue.amount_minor,

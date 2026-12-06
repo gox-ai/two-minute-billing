@@ -7,6 +7,11 @@ export interface ItemSetLine {
   kind: string | null | undefined;
   /** The price the line uses, named in the refusal. */
   pricePublicId: string;
+  /**
+   * A metered price (`isMeteredPrice`): it bills measured usage, not a fee, so it may sit
+   * beside the plan's or add-on's own price on the same product (base fee + usage).
+   */
+  metered?: boolean;
 }
 
 /**
@@ -14,17 +19,20 @@ export interface ItemSetLine {
  * did, else null. A second price of the same add-on (its yearly and its monthly price) is a
  * second charge for the same thing; the caller changes the existing line's price or
  * quantity instead. Comparing with `before` keeps a subscription that already holds a
- * repeat (an import) editable.
+ * repeat (an import) editable. Metered lines are not counted, on either side.
  */
 export function repeatedProduct(
   after: readonly ItemSetLine[],
-  before: readonly Pick<ItemSetLine, "productId">[] = [],
+  before: readonly Pick<ItemSetLine, "productId" | "metered">[] = [],
 ): ItemSetLine | null {
   const had = new Map<string, number>();
-  for (const l of before) had.set(l.productId, (had.get(l.productId) ?? 0) + 1);
+  for (const l of before) {
+    if (l.metered) continue;
+    had.set(l.productId, (had.get(l.productId) ?? 0) + 1);
+  }
   const seen = new Map<string, number>();
   for (const l of after) {
-    if (!l.kind || !ONCE_KINDS.has(l.kind)) continue;
+    if (l.metered || !l.kind || !ONCE_KINDS.has(l.kind)) continue;
     const n = (seen.get(l.productId) ?? 0) + 1;
     seen.set(l.productId, n);
     if (n > 1 && n > (had.get(l.productId) ?? 0)) return l;

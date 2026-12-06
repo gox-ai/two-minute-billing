@@ -13,7 +13,7 @@ import { Alert } from "@/components/ui/alert";
 import { Input } from "@/components/ui/input";
 import type { Country } from "@/lib/api/geo";
 import { InlineBillingDetails } from "./inline-billing-details";
-import { portalBeginSetupAction, portalCompleteVaultAction } from "./actions";
+import { portalBeginSetupAction, portalCompleteVaultAction, portalUpdateMeAction } from "./actions";
 import { usePortalSession } from "./portal-session-context";
 import { withPortalSession } from "@/lib/portal-path";
 import { AddMethodResult } from "./add-method-result";
@@ -32,6 +32,7 @@ import {
 } from "@/lib/gateway-sdk";
 import type { PortalMe, PortalVaultSetup, PortalGateway } from "@/lib/portal-api";
 import { accountHolderName } from "@/lib/names";
+import type { BillingDetailsLike } from "@/lib/stripe-confirm";
 import { clearActiveIntent, setActiveIntent } from "@/lib/buyer-error-report";
 import { RadioGroup, RadioOption } from "@/components/ui/radio-group";
 import { Landmark } from "lucide-react";
@@ -41,6 +42,8 @@ import { useReportInstrument } from "../../storefront-footer";
 import { CommitBar } from "../../chrome";
 import { AchAuthorization } from "../../ach-authorization";
 import {
+  DeferredStripeForm,
+  type DeferredStripeApi,
   PaymentDialog,
   PaymentDialogFooter,
   PaymentPrivacyNote,
@@ -139,7 +142,17 @@ export function AddCard({
   currency,
   routes,
   countries,
+  early = false,
+  setupCurrency,
 }: {
+  /**
+   * `storefront_config.payment_form_early`: with details missing, the gateway's form shows
+   * with them (Stripe's card fields in deferred mode; another gateway's button, disabled until
+   * the details are saved), instead of after them.
+   */
+  early?: boolean;
+  /** The currency the gateway list is for: the deferred Stripe form mounts in it. */
+  setupCurrency?: string | null;
   /** For the inline billing details form, shown while details are missing. */
   countries: Country[];
   /** The server's rail → account routing (order, business routing, customer override). */
@@ -244,16 +257,57 @@ export function AddCard({
   const beginRef = React.useRef<((inlineFor?: string) => Promise<void>) | null>(null);
   /** Details missing: the buyer fills them in first, then this row starts its setup. */
   const complete = me.customer.billing_details_complete;
+  /** Latched: a save that completes the details does not switch flows mid-way. */
+  const [earlyLatched, setEarlyLatched] = React.useState(false);
+  if (early && !complete && !earlyLatched) setEarlyLatched(true);
+  const earlyForm = earlyLatched || (early && !complete);
+  /** The Stripe card row in deferred mode: its form is on the page before any setup exists. */
+  const deferredSig =
+    earlyForm &&
+    selectedRow?.formHere &&
+    selectedGw?.gateway_key === "stripe" &&
+    selectedGw.publishable_key &&
+    activeMethodType === "card"
+      ? selectedRow.key
+      : null;
+  const stripeApi = React.useRef<DeferredStripeApi | null>(null);
+  const [stripeReady, setStripeReady] = React.useState(false);
+  const onStripeApi = React.useCallback((api: DeferredStripeApi | null) => {
+    stripeApi.current = api;
+    setStripeReady(api != null);
+  }, []);
+  const detailsForm = React.useRef<HTMLFormElement | null>(null);
+  /**
+   * Save the inline details through the form's own action. Called directly, not through the
+   * form's submit: the save completes the details, the refresh then removes the form, and a
+   * callback from it would never run. Returns the refusal, or null.
+   */
+  const saveDetails = async (): Promise<string | null> => {
+    const form = detailsForm.current;
+    if (!form) return null;
+    if (!form.reportValidity()) return "Correct the highlighted fields.";
+    const res = await portalUpdateMeAction(session, null, new FormData(form)).catch(() => ({
+      ok: false as const,
+      message: "We could not save your details. The request did not finish. Try again.",
+      errors: undefined,
+    }));
+    if (res.ok) {
+      router.refresh();
+      return null;
+    }
+    const fields = Object.values(res.errors ?? {});
+    return [res.message ?? "We could not save your details.", ...fields].join(" ");
+  };
   React.useEffect(() => {
     setRefusal(null);
     setSetup(null);
     setSetupInline(false);
-    if (!inlineSig || !complete) return void setInlineKey(null);
+    if (!inlineSig || !complete || inlineSig === deferredSig) return void setInlineKey(null);
     setInlineKey(inlineSig);
     // After the row's host element is in the DOM.
     const t = setTimeout(() => void beginRef.current?.(inlineSig), 0);
     return () => clearTimeout(t);
-  }, [inlineSig, complete]);
+  }, [inlineSig, complete, deferredSig]);
 
   /**
    * Finish a setup that was authorized on our own page (a Stripe `pm_…`, a RazorPay
@@ -518,6 +572,67 @@ export function AddCard({
     beginRef.current = begin;
   });
 
+  /**
+   * Save card in deferred mode: Stripe checks the card fields, the details are saved, the
+   * SetupIntent is made, and the card in the form confirms it. Every refusal shows in the row.
+   */
+  const deferredSave = async () => {
+    const api = stripeApi.current;
+    if (!api || !selected) return;
+    setRefusal(null);
+    setStarting(true);
+    try {
+      const fault = await api.submit("We could not save your payment method.");
+      if (fault) return void setRefusal(fault);
+      const billing = billingFrom(me, detailsForm.current);
+      if (!complete) {
+        const refused = await saveDetails();
+        if (refused) return void setRefusal(refused);
+      }
+      const res = await portalBeginSetupAction(
+        session,
+        window.location.origin,
+        selected,
+        "card",
+      ).catch(() => ({
+        ok: false as const,
+        error: "We could not start adding your payment method. The request did not finish.",
+      }));
+      if (!res.ok) return void refuse(res.error);
+      const s = res.setup;
+      if (s.mode !== "client_secret" || !s.client_secret)
+        return void refuse("The payment provider did not open the card form. Try again.");
+      setActiveIntent(s.payment_intent);
+      // A method that redirects leaves this tab; `SetupReturn` completes it.
+      savePendingVaultSetup(scope, {
+        setupToken: s.setup_token,
+        provider: s.provider,
+        gateway: selected,
+        ...(s.payment_intent ? { paymentIntent: s.payment_intent } : {}),
+      });
+      const out = await api.confirm(
+        "setup",
+        s.client_secret,
+        `${window.location.origin}${withPortalSession("/portal?setup=return", session)}`,
+        "We could not save your payment method.",
+        billing,
+      );
+      if (!out.ok) {
+        clearPendingVaultSetup(scope);
+        return void setRefusal(out.error);
+      }
+      setSaving(true);
+      const refused = await completeVault(out.providerToken, s.payment_intent);
+      clearPendingVaultSetup(scope);
+      if (refused) refuse(refused);
+    } finally {
+      setStarting(false);
+      setSaving(false);
+    }
+  };
+  /** Early mode, another gateway: its button waits for the saved details. */
+  const waitingForDetails = earlyForm && !complete;
+
   // Card networks (and Indian gateways in particular — export regulations) need a billing name
   // and the address fields this portal requires before an instrument can be vaulted.
   //
@@ -525,7 +640,7 @@ export function AddCard({
   // `portalUpdateMeAction` and the same engine check (`billing_details_missing`) as the Billing
   // details editor, so what this refuses and what that form collects cannot disagree. A save
   // refreshes `me`; `complete` flips and the effect above continues into the gateway form.
-  if (!complete) {
+  if (!complete && !earlyForm) {
     return <InlineBillingDetails me={me} countries={countries} />;
   }
 
@@ -687,6 +802,15 @@ export function AddCard({
   return (
     <>
       <div className="flex flex-col gap-5">
+        {waitingForDetails ? (
+          <InlineBillingDetails
+            me={me}
+            countries={countries}
+            formRef={detailsForm}
+            // The Stripe row's Save card saves the details too; another gateway waits for them.
+            hideSubmit={deferredSig != null}
+          />
+        ) : null}
         {/* One list (the payment element pattern): every way to pay is a row with its logos,
             the selected row opens in place with what the buyer must read before the
             gateway's step; one button below. */}
@@ -752,6 +876,27 @@ export function AddCard({
                         onAcceptedChange={setAchAccepted}
                       />
                     ) : null}
+                    {deferredSig === r.key ? (
+                      <>
+                        <DeferredStripeForm
+                          publishableKey={selectedGw!.publishable_key!}
+                          brandColor={me.business.brand_color}
+                          mode="setup"
+                          currency={(setupCurrency ?? currency ?? "usd").toLowerCase()}
+                          paymentMethodTypes={["card"]}
+                          billingFromPage
+                          onApi={onStripeApi}
+                        />
+                        <RefusalAlert message={refusal} gateway="stripe" step="add_method" />
+                        <Button
+                          onClick={() => void deferredSave()}
+                          disabled={!stripeReady || starting || saving}
+                          className="self-start"
+                        >
+                          {starting || saving ? "Saving…" : "Save card"}
+                        </Button>
+                      </>
+                    ) : null}
                     {r.formHere && inlineKey === r.key ? (
                       <>
                         <RefusalAlert message={refusal} step="add_method" />
@@ -792,11 +937,22 @@ export function AddCard({
 
         {/* The commit bar — shared with the checkout's card step, see `CommitBar`. A row
             that draws its form in place has that form's own button instead. */}
+        {waitingForDetails && !selectedRow?.formHere ? (
+          <p className="text-sm text-muted-foreground">
+            Enter your details above and select Continue. Then you can add the payment method.
+          </p>
+        ) : null}
         {selectedRow?.formHere ? null : (
           <CommitBar>
             <Button
               onClick={() => void begin()}
-              disabled={starting || saving || !selected || (achText != null && !achAccepted)}
+              disabled={
+                starting ||
+                saving ||
+                !selected ||
+                (achText != null && !achAccepted) ||
+                waitingForDetails
+              }
               className="sm:shrink-0"
             >
               {starting
@@ -908,4 +1064,27 @@ function TokenSetup({
       </PaymentDialogFooter>
     </div>
   );
+}
+
+/** The billing details for Stripe's confirm, from the details form when it is on the page. */
+function billingFrom(me: PortalMe, form: HTMLFormElement | null): BillingDetailsLike {
+  const fd = form ? new FormData(form) : null;
+  const a = me.customer.address;
+  const get = (k: "country" | "postal_code" | "city" | "state" | "line1" | "first_name") =>
+    String(fd?.get(k) ?? "").trim() || (a[k] ?? "");
+  const name =
+    [get("first_name"), fd ? String(fd.get("last_name") ?? "").trim() : (a.last_name ?? "")]
+      .filter(Boolean)
+      .join(" ") || accountHolderName(me.customer);
+  return {
+    ...(name ? { name } : {}),
+    ...(me.customer.email ? { email: me.customer.email } : {}),
+    address: {
+      country: get("country"),
+      postal_code: get("postal_code"),
+      ...(get("city") ? { city: get("city") } : {}),
+      ...(get("state") ? { state: get("state") } : {}),
+      ...(get("line1") ? { line1: get("line1") } : {}),
+    },
+  };
 }

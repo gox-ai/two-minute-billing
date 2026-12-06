@@ -41,6 +41,7 @@ import {
   addressFieldLockViolation,
   resolvePortalFieldConfig,
   withAddressFieldLocks,
+  postalFilledKeys,
   NO_ADDRESS_FIELD_LOCKS,
   type AddressFieldLocks,
 } from "@/modules/checkout/address-field-rules";
@@ -1159,6 +1160,7 @@ export const updateBusinessBody = z.object({
       hide_zero_value_lines: z.boolean().optional(),
       collect_po_number: z.boolean().optional(),
       fill_export_street: z.boolean().optional(),
+      payment_form_early: z.boolean().optional(),
       // Scheme-restricted: zod 4's `.url()` accepts `javascript:` and `data:` (verified),
       // and while the providers reject those themselves — these are handed to Stripe /
       // PayPal / RazorPay, never navigated by us — a clear 400 here beats an opaque
@@ -1707,8 +1709,16 @@ function serializeBusiness(
     storefront_config: b.storefrontConfig ?? null,
     chargeback_config: b.chargebackConfig ?? null,
     checkout_field_config: b.checkoutFieldConfig ?? null,
-    /** Resolved (every key), with tax-locked keys already `mandatory`. */
-    portal_field_config: withAddressFieldLocks(resolvePortalFieldConfig(b), locks),
+    /**
+     * Resolved (every key), with tax-locked keys already `mandatory`, except a locked key
+     * stored `hide` that the postal code fills (`postalFilledKeys`): it stays `hide`.
+     */
+    portal_field_config: {
+      ...withAddressFieldLocks(resolvePortalFieldConfig(b), locks),
+      ...Object.fromEntries(
+        postalFilledKeys(resolvePortalFieldConfig(b), locks).map((k) => [k, "hide"]),
+      ),
+    },
     /** Keys the live tax setup forces to `mandatory` on both matrices. */
     address_field_locks: locks,
     anchor_granularity: b.anchorGranularity,

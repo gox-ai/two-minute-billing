@@ -19,6 +19,8 @@ const OUR_SHAPES: readonly RegExp[] = [
   /^(?:If the problem continues, c|C)ontact .{1,120}\.$/,
   /^Select .{1,80} to try again(?:, or use a different payment method)?\.$/,
   /^The payment setup of .{1,120} is not complete\.$/,
+  // `notForPayerCountryText`: the country names vary.
+  /^It works only for a billing address in [A-Z][\w ,'-]{1,120}\.$/,
   ...CODE_MATCHED,
 ];
 

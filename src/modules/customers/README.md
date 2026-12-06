@@ -61,6 +61,9 @@ stored columns.
 - Multi-currency collect is limited to the primary due currency (collect body has no currency field — nit).
 
 ## Changelog
+- **2026-12-02** — `fillAddressFromPostal(address, override)`: the fields in `override` take the
+  lookup's answer even when set (a business that fills city or state from the postal code);
+  `fillBodyAddressFromPostal` does the same for a snake_case request address.
 - **2026-11-22** — Detail route returns `created_through`.
 - **2026-11-20 (feat/detail-revenue-metrics)** — Customer detail adds `revenue_billed[]`: lifetime
   net billed revenue per currency, before tax and less credit notes, from

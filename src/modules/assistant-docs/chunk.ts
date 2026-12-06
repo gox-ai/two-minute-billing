@@ -109,6 +109,8 @@ export function chunkMarkdown(
   const firstH1 = /^#\s+(.+)$/m.exec(text)?.[1]?.trim();
   const title = meta.title || firstH1 || opts.fallbackTitle;
   const chunks: DocChunk[] = [];
+  // A long request body splits off the lead; each piece keeps the operation line.
+  const opLine = api?.lead?.split("\n")[0] ?? null;
   const push = (heading: string | null, sectionBody: string) => {
     const clean = sectionBody.replace(/^#\s+.+$/m, "").trim();
     if (!clean && !heading) return;
@@ -119,7 +121,7 @@ export function chunkMarkdown(
         url: opts.url && heading ? `${opts.url}#${headingAnchor(heading)}` : opts.url,
         title,
         heading,
-        body: piece,
+        body: opLine && !heading && !piece.startsWith(opLine) ? `${opLine}\n${piece}` : piece,
       });
     }
   };

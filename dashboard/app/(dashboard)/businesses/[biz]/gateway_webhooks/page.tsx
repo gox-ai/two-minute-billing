@@ -4,8 +4,9 @@ import { listGatewayWebhooks } from "@/lib/api/payments";
 import { requirePermission } from "@/lib/session";
 import { PageHeader } from "@/components/page-header";
 import { GatewayWebhooksTable } from "@/components/payments/gateway-webhooks-table";
+import { ListStream } from "@/components/patterns/list-stream";
 import { ErrorState } from "@/components/states";
-import { urlFilters } from "@/lib/list-source";
+import { PENDING_PAGE, urlFilters } from "@/lib/list-source";
 import { todayInTz } from "@/lib/tz";
 import type { ListServerFilter } from "@/components/patterns/list-page";
 
@@ -32,25 +33,10 @@ export default async function GatewayWebhooksPage({
 }) {
   const [{ biz }, search] = await Promise.all([params, searchParams]);
   await requirePermission("gateways:view", "ops");
-
-  let businesses, webhooks;
-  try {
-    [businesses, webhooks] = await Promise.all([
-      listBusinesses(),
-      listGatewayWebhooks(biz, { limit: PAGE_SIZE }),
-    ]);
-  } catch (e) {
-    return (
-      <>
-        <PageHeader title="Gateway webhooks" />
-        <ErrorState
-          description={<span className="font-mono text-xs">{(e as Error).message}</span>}
-        />
-      </>
-    );
-  }
-  const business = businesses.data.find((b) => b.id === biz);
-  const name = business?.name ?? biz;
+  // `cache`d: the business layout already read it, so the chrome waits on nothing new.
+  const business = await listBusinesses()
+    .then((r) => r.data.find((b) => b.id === biz))
+    .catch(() => undefined);
 
   // This log opens scoped to "This day". On ALL TIME the first screen of a busy gateway
   // was arbitrary history and an operator debugging today's callbacks had to scroll past
@@ -75,23 +61,65 @@ export default async function GatewayWebhooksPage({
       ? fromUrl
       : [{ field: "received_at", op: "on", value: todayInTz(business?.timezone) }];
 
-  const gatewayCatalog = await getGatewayCatalogOrEmpty();
+  const chrome = {
+    page: {
+      title: "Gateway webhooks",
+      breadcrumbs: [
+        { label: business?.name ?? biz, href: `/businesses/${biz}` },
+        { label: "Gateway webhooks" },
+      ],
+    },
+    biz,
+    initialFilters,
+  };
+
+  // The list chrome stays visible at zero rows — the table owns its empty state.
   return (
-    <>
-      {/* The list chrome stays visible at zero rows — the table owns its empty state. */}
-      <GatewayWebhooksTable
-        page={{
-          title: "Gateway webhooks",
-          breadcrumbs: [{ label: name, href: `/businesses/${biz}` }, { label: "Gateway webhooks" }],
-        }}
-        gatewayCatalog={gatewayCatalog}
-        biz={biz}
-        rows={webhooks.data}
-        total={webhooks.total ?? webhooks.data.length}
-        hasMore={webhooks.has_more}
-        nextCursor={webhooks.next_cursor}
-        initialFilters={initialFilters}
-      />
-    </>
+    <ListStream
+      fallback={<GatewayWebhooksTable {...chrome} {...PENDING_PAGE} gatewayCatalog={[]} />}
+    >
+      <GatewayWebhooksRows chrome={chrome} />
+    </ListStream>
+  );
+}
+
+/** The table props the chrome needs: drawn by the fallback and by the rows alike. */
+type Chrome = Pick<
+  React.ComponentProps<typeof GatewayWebhooksTable>,
+  "page" | "biz" | "initialFilters"
+> & { page: { breadcrumbs: { label: string; href?: string }[] } };
+
+async function GatewayWebhooksRows({ chrome }: { chrome: Chrome }) {
+  const { biz } = chrome;
+  let webhooks, gatewayCatalog;
+  try {
+    [webhooks, gatewayCatalog] = await Promise.all([
+      listGatewayWebhooks(biz, { limit: PAGE_SIZE }),
+      getGatewayCatalogOrEmpty(),
+    ]);
+  } catch (e) {
+    return (
+      <>
+        <PageHeader
+          title="Gateway webhooks"
+          breadcrumbs={chrome.page.breadcrumbs}
+          entrance={false}
+        />
+        <ErrorState
+          description={<span className="font-mono text-xs">{(e as Error).message}</span>}
+        />
+      </>
+    );
+  }
+
+  return (
+    <GatewayWebhooksTable
+      {...chrome}
+      gatewayCatalog={gatewayCatalog}
+      rows={webhooks.data}
+      total={webhooks.total ?? webhooks.data.length}
+      hasMore={webhooks.has_more}
+      nextCursor={webhooks.next_cursor}
+    />
   );
 }

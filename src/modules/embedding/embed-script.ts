@@ -6,7 +6,13 @@
  *   const c = TMB.checkout.open({ url });          // overlay
  *   TMB.checkout.mount("#checkout", { url });      // inline
  *   TMB.portal.open({ url });                      // the customer portal, as an overlay
+ *   TMB.checkout.open({ url, maxWidth: 640, maxHeight: 860 });  // this page's own size
  *   c.on("success", (e) => …); c.close();
+ *
+ * Pop-over size: the largest size the business set (Settings → Checkout) arrives on the session
+ * link as `embed_w` and `embed_h`; `maxWidth` and `maxHeight` in the call win over it. Both are
+ * untrusted input: whole numbers only, clamped to the bounds below, else the default. The panel
+ * is never larger than the visitor's screen, and a phone screen shows it full screen.
  *
  * Text the buyer reads follows ASD-STE100. If the frame does not load (a browser that refuses
  * the partitioned session cookie, or a blocked frame), the panel offers the same link in a new tab.
@@ -17,13 +23,15 @@ export const EMBED_SCRIPT = String.raw`(function () {
   "use strict";
   if (window.TMB && window.TMB.checkout && window.TMB.portal) return;
   var LOAD_TIMEOUT_MS = 12000;
+  // Keep in step with EMBED_SIZE in src/modules/embedding/service.ts.
+  var W = [360, 1600], H = [480, 1400];
+  var DEFAULT_SIZE = { checkout: [480, 760], portal: [720, 860] };
   var CSS = [
     ":host{all:initial}",
-    ".scrim{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(15,18,32,.55);font:14px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;opacity:0;transition:opacity .2s cubic-bezier(.32,.72,0,1)}",
+    ".scrim{box-sizing:border-box;position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(15,18,32,.55);font:14px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;opacity:0;transition:opacity .2s cubic-bezier(.32,.72,0,1)}",
     ".scrim.on{opacity:1}",
-    ".panel{position:relative;width:min(480px,100%);height:min(760px,100%);border-radius:14px;overflow:hidden;background:#fff;box-shadow:0 24px 64px rgba(0,0,0,.28);transform:translateY(12px) scale(.98);transition:transform .26s cubic-bezier(.32,.72,0,1)}",
+    ".panel{box-sizing:border-box;position:relative;width:min(var(--w,480px),100%);height:min(var(--h,760px),100%);border-radius:14px;overflow:hidden;background:#fff;box-shadow:0 24px 64px rgba(0,0,0,.28);transform:translateY(12px) scale(.98);transition:transform .26s cubic-bezier(.32,.72,0,1)}",
     ".scrim.on .panel{transform:none}",
-    ".panel.portal{width:min(720px,100%);height:min(860px,100%)}",
     "@media (max-width:599px){.scrim{padding:0}.panel{width:100%;height:100%;border-radius:0}}",
     "iframe{display:block;width:100%;height:100%;border:0;background:#fff}",
     ".state{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;color:#1b1b2b;background:#fff}",
@@ -35,6 +43,25 @@ export const EMBED_SCRIPT = String.raw`(function () {
     ".x:hover{background:#f4f4f8}.x:focus-visible{outline:3px solid #4e4eda;outline-offset:2px}",
     "@media (prefers-reduced-motion:reduce){.scrim,.panel{transition:none}.spin{animation-duration:2s}}"
   ].join("");
+
+  /** A whole number clamped to [lo, hi], or null when the value is anything else. */
+  function clampInt(v, range) {
+    var n = typeof v === "number" ? v : typeof v === "string" && /^[0-9]{1,5}$/.test(v) ? parseInt(v, 10) : NaN;
+    if (!isFinite(n) || Math.floor(n) !== n) return null;
+    return Math.min(range[1], Math.max(range[0], n));
+  }
+
+  /** The panel size in px: the call's option, else the link's parameter, else the default. */
+  function panelSize(url, opts, kind) {
+    var q = null;
+    try { q = new URL(url).searchParams; } catch (e) {}
+    var d = DEFAULT_SIZE[kind];
+    var w = clampInt(opts.maxWidth, W);
+    if (w === null && q) w = clampInt(q.get("embed_w"), W);
+    var h = clampInt(opts.maxHeight, H);
+    if (h === null && q) h = clampInt(q.get("embed_h"), H);
+    return [w === null ? d[0] : w, h === null ? d[1] : h];
+  }
 
   function Handle(url) {
     this.url = url;
@@ -107,6 +134,9 @@ export const EMBED_SCRIPT = String.raw`(function () {
     scrim.setAttribute("aria-label", kind === "portal" ? "Billing" : "Checkout");
     var panel = document.createElement("div");
     panel.className = kind === "portal" ? "panel portal" : "panel";
+    var size = panelSize(opts.url, opts, kind);
+    panel.style.setProperty("--w", size[0] + "px");
+    panel.style.setProperty("--h", size[1] + "px");
     var loading = document.createElement("div");
     loading.className = "state";
     loading.innerHTML = '<div class="spin" aria-hidden="true"></div>';

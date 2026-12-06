@@ -1,3 +1,4 @@
+import * as React from "react";
 import Link from "next/link";
 import { listBusinesses } from "@/lib/api";
 import {
@@ -10,6 +11,8 @@ import { gatewayEntry } from "@/components/gateways/gateway-meta";
 import { allows, requirePermission } from "@/lib/session";
 import { buildRoutingGroups, routingCurrencies } from "@/lib/payment-routing";
 import { ErrorState } from "@/components/states";
+import { Skeleton } from "@/components/ui/skeleton";
+import { AttentionCard } from "@/components/patterns/record-page";
 import { buttonVariants } from "@/components/ui/button";
 import { SettingsPage, type AttentionItem } from "@/components/settings/settings-layout";
 import { GatewaysTable } from "@/components/gateways/gateways-table";
@@ -26,6 +29,35 @@ export default async function GatewaysPage({ params }: { params: Promise<{ biz: 
     { label: "Settings", href: `/businesses/${biz}/settings` },
     { label: "Payment gateways" },
   ];
+  // Header draws at once; the accounts stream in under it.
+  return (
+    <SettingsPage
+      title="Payment gateways"
+      crumbs={crumbs}
+      description="Gateway accounts charge cards and keep saved payment methods for this business."
+    >
+      <React.Suspense fallback={<GatewayBones />}>
+        <GatewayRows biz={biz} canManage={allows(me, "settings:manage", "admin")} />
+      </React.Suspense>
+    </SettingsPage>
+  );
+}
+
+function GatewayBones() {
+  return (
+    <div
+      className="flex flex-col gap-3 rounded-xl border bg-card p-5"
+      aria-busy="true"
+      aria-label="Loading payment gateways"
+    >
+      {Array.from({ length: 3 }).map((_, i) => (
+        <Skeleton key={i} className="h-12 w-full" />
+      ))}
+    </div>
+  );
+}
+
+async function GatewayRows({ biz, canManage }: { biz: string; canManage: boolean }) {
   let businesses, accounts, catalog;
   try {
     [businesses, accounts, catalog] = await Promise.all([
@@ -35,11 +67,7 @@ export default async function GatewaysPage({ params }: { params: Promise<{ biz: 
     ]);
   } catch (e) {
     return (
-      <SettingsPage title="Payment gateways" crumbs={crumbs}>
-        <ErrorState
-          description={<span className="font-mono text-xs">{(e as Error).message}</span>}
-        />
-      </SettingsPage>
+      <ErrorState description={<span className="font-mono text-xs">{(e as Error).message}</span>} />
     );
   }
   const b = businesses.data.find((x) => x.id === biz);
@@ -53,20 +81,17 @@ export default async function GatewaysPage({ params }: { params: Promise<{ biz: 
   });
 
   // Gate removed 2026-09-02 on our user's instruction (was a step-up, audit M3.3) — see PROGRESS.
+  const attention = ambiguity(
+    biz,
+    accounts.data,
+    defaultId,
+    b?.livemode === "live",
+    b?.currencies,
+    catalog,
+  );
   return (
-    <SettingsPage
-      title="Payment gateways"
-      crumbs={crumbs}
-      description="Gateway accounts charge cards and keep saved payment methods for this business."
-      attention={ambiguity(
-        biz,
-        accounts.data,
-        defaultId,
-        b?.livemode === "live",
-        b?.currencies,
-        catalog,
-      )}
-    >
+    <>
+      {attention.length ? <AttentionCard items={attention} /> : null}
       <GatewaysTable
         biz={biz}
         rows={accounts.data}
@@ -79,10 +104,10 @@ export default async function GatewaysPage({ params }: { params: Promise<{ biz: 
           biz={biz}
           version={b?.resource_version}
           groups={routing}
-          canManage={allows(me, "settings:manage", "admin")}
+          canManage={canManage}
         />
       ) : null}
-    </SettingsPage>
+    </>
   );
 }
 

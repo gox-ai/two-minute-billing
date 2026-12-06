@@ -57,6 +57,7 @@ import {
   getSubscriptionDetail,
   updateSubscriptionSettings,
   SubscriptionError,
+  editCancelledSubscription,
   type SubscriptionItemInput,
 } from "@/modules/subscriptions/service";
 import {
@@ -1990,8 +1991,19 @@ export async function registerSubscriptionRoutes(app: FastifyInstance) {
         }),
         skipViewOf(req.organization!.id, detail.subscription),
       ]);
-      // One currency per subscription, so at most one row; none = nothing collected yet.
-      const collected = cash.find((r) => r.currency === detail.subscription.currency);
+      // The subscription's own currency, unless all its revenue is in another one: a
+      // cancelled subscription can move currency (edit_cancelled, a reactivation), and its
+      // history then stays in the old one.
+      const cur = detail.subscription.currency;
+      const revenueCurrency =
+        billedRevenue.some((r) => r.currency === cur) || cash.some((r) => r.currency === cur)
+          ? cur
+          : ([...billedRevenue].sort(
+              (a, b) => Math.abs(b.amount_minor) - Math.abs(a.amount_minor),
+            )[0]?.currency ??
+            cash[0]?.currency ??
+            cur);
+      const collected = cash.find((r) => r.currency === revenueCurrency);
       return {
         ...serializeSubscription(detail.subscription, business, {
           items: detail.items,
@@ -2003,8 +2015,8 @@ export async function registerSubscriptionRoutes(app: FastifyInstance) {
           dues,
           recurring_amount_minor: recurring,
           revenueBilled:
-            billedRevenue.find((r) => r.currency === detail.subscription.currency)?.amount_minor ??
-            0,
+            billedRevenue.find((r) => r.currency === revenueCurrency)?.amount_minor ?? 0,
+          revenueCurrency,
           revenue: collected ?? { amount_minor: 0, paid_invoices_count: 0, first_paid_at: null },
           renewalSkips: skips,
         }),
@@ -4277,6 +4289,66 @@ export async function registerSubscriptionRoutes(app: FastifyInstance) {
       const row = await cancelScheduledChange(req.organization!.id, business.id, sch);
       if (!row) return badRequest(reply, `No pending scheduled change: ${sch}`);
       return serializeScheduledChange(row);
+    },
+  );
+
+  // A cancelled subscription's lines (and so its currency), saved without restarting it.
+  // Nothing is billed; the next reactivation or restart link bills these lines.
+  app.post(
+    "/v1/businesses/:biz/subscriptions/:sub/edit_cancelled",
+    {
+      preHandler: [authenticate, requirePerm("subscriptions:manage"), idempotency],
+      onSend: idempotencyOnSend,
+    },
+    async (req, reply) => {
+      const business = await resolveBusiness(req, reply);
+      if (!business) return;
+      const subId = (req.params as { sub: string }).sub;
+      const sub = await getSubscriptionByPublicId(req.organization!.id, business.id, subId);
+      if (!sub)
+        return reply.code(404).send({
+          error: {
+            type: "invalid_request_error",
+            message: `We could not find the subscription ${subId}.`,
+          },
+        });
+      const p = parseRequest(
+        z.object({
+          items: z
+            .array(
+              z.object({
+                price: z.string().max(LIMITS.id).min(1),
+                quantity: z.number().int().positive().max(LIMITS.quantity).optional(),
+                unit_price_minor: z.number().int().nonnegative().nullish(),
+                free_quantity: z.number().int().nonnegative().nullish(),
+                billing_cycles: z.number().int().positive().nullish(),
+              }),
+            )
+            .min(1)
+            .max(LIMITS.lineItems),
+        }),
+        req.body ?? {},
+      );
+      if (!p.success) return badRequest(reply, p.error.issues[0]?.message ?? "Invalid body");
+      let subscription;
+      try {
+        ({ subscription } = await editCancelledSubscription({
+          organizationId: req.organization!.id,
+          businessId: business.id,
+          subscriptionId: sub.id,
+          items: p.data.items.map((i) => ({
+            price: i.price,
+            quantity: i.quantity,
+            unitPriceMinor: i.unit_price_minor ?? null,
+            freeQuantity: i.free_quantity ?? null,
+            billingCycles: i.billing_cycles ?? null,
+          })),
+        }));
+      } catch (e) {
+        if (e instanceof SubscriptionError) return badRequest(reply, e.message);
+        throw e;
+      }
+      return reply.code(200).send(serializeSubscription(subscription, business));
     },
   );
 

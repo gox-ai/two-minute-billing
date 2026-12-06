@@ -45,7 +45,7 @@ const createBody = z.object({
       z.object({
         entity: z.union([entity, z.literal("json")]),
         filename: z.string().trim().min(1).max(255),
-        content: z.string().min(1),
+        content: z.string().min(1).max(BODY_LIMIT),
       }),
     )
     .min(1)

@@ -7,7 +7,7 @@ import { Combobox } from "@/components/ui/combobox";
 import { Button } from "@/components/ui/button";
 import { PhoneField } from "@/components/ui/phone-field";
 import { useSubdivisions } from "@/lib/use-subdivisions";
-import { usePostalLookup } from "@/lib/use-postal-lookup";
+import { usePostalLookupResult } from "@/lib/use-postal-lookup";
 import { useDefaultState } from "@/lib/use-default-state";
 import { cn } from "@/lib/utils";
 import {
@@ -42,6 +42,13 @@ export type AddressFieldKey =
   | "state_code"
   | "postal_code"
   | "country";
+
+/** `postal_filled_fields` from the engine (`billing.city`) → this component's keys (`city`). */
+export function postalFilledAddressKeys(keys: readonly string[] | null | undefined) {
+  return (keys ?? []).flatMap((k): AddressFieldKey[] =>
+    k === "billing.city" ? ["city"] : k === "billing.state_code" ? ["state_code"] : [],
+  );
+}
 
 /** The region is one control that writes both columns, so it takes the stronger state. */
 function regionStateOf(
@@ -123,11 +130,20 @@ export function AddressFields({
   requireRest = requireCore,
   requireContactName = false,
   contactHeading = "Contact (shown on invoices)",
+  headings = true,
+  collapseLine2 = false,
   fieldStates,
   layout = "stack",
   autoCompleteSection = "billing",
   postalAutofill = true,
+  postalFilled,
 }: {
+  /**
+   * Required fields the business fills from the postal code (`postal_filled_fields`, as
+   * `city` / `state_code`). Hidden while the postal code answers them; shown when the lookup
+   * has no answer for the code, or the country has no postal codes.
+   */
+  postalFilled?: readonly AddressFieldKey[];
   /** Fill the state, and the city when one place matches, from the postal code. */
   postalAutofill?: boolean;
   /** The browser-autofill section: a ship-to block fills from the shipping address. */
@@ -155,6 +171,16 @@ export function AddressFields({
   /** Heading over the contact block. Buyer surfaces retitle it — see above. */
   contactHeading?: string;
   /**
+   * The contact and "Address" headings. Checkout turns them off: its field labels say the
+   * same, and every line saved there keeps its Pay button nearer the first screen.
+   */
+  headings?: boolean;
+  /**
+   * An empty, optional line 2 starts as a "+ Add apartment, suite or unit" link (checkout:
+   * most buyers have none, and the field pushed Pay below a pop-over's edge).
+   */
+  collapseLine2?: boolean;
+  /**
    * Per-field state from the business's matrix; a field with no entry keeps the defaults
    * above. The save replaces the whole address, so `hide` and `read_only` both post the
    * stored value in a hidden input; `read_only` also shows it, disabled. Country ignores
@@ -172,7 +198,7 @@ export function AddressFields({
   const SPAN = rows ? undefined : "@xl:col-span-2";
   const n = (k: string) => `${prefix}${k}`;
   const ac = autoCompleteSection;
-  const st = (k: AddressFieldKey) => fieldStates?.[k];
+  const given = (k: AddressFieldKey) => fieldStates?.[k];
   /** The field's own state decides; with none, the caller's default does. */
   const req = (k: AddressFieldKey, fallback: boolean) => {
     const s = st(k);
@@ -223,7 +249,12 @@ export function AddressFields({
   const [countryCode, setCountryCode] = useDefaultState((a.country ?? "").toUpperCase());
   const [postal, setPostal] = useDefaultState(a.postal_code ?? "");
   const [city, setCity] = useDefaultState(a.city ?? "");
-  const [showLine3, setShowLine3] = React.useState(Boolean(a.line3) || st("line3") === "mandatory");
+  const [showLine3, setShowLine3] = React.useState(
+    Boolean(a.line3) || given("line3") === "mandatory",
+  );
+  const [showLine2, setShowLine2] = React.useState(
+    !collapseLine2 || Boolean(a.line2) || given("line2") === "mandatory",
+  );
   // A hidden region or postal code is kept only for the stored country; it is wrong for another.
   const countryKept = countryCode === (a.country ?? "").toUpperCase();
 
@@ -254,9 +285,6 @@ export function AddressFields({
     reload: reloadSubs,
   } = useSubdivisions(countryCode);
   const hasSubdivisions = Boolean(country?.has_subdivisions);
-  const regionState = regionStateOf(st("state_code"), st("state"));
-  const regionRequired =
-    regionState === undefined || regionState === "hide" ? requireRest : regionState === "mandatory";
 
   // The stored code, folded through the aliases the API sent — an imported customer
   // may hold `OD` where our canonical code is `OR`, and without the fold the picker
@@ -337,11 +365,33 @@ export function AddressFields({
   // is filled while it is empty or still holds the last autofill. Once the buyer edits the postal
   // code, the code wins until they edit that field again: a code belongs to one state.
   // Several places: the buyer picks one from the list under City.
-  const lookup = usePostalLookup(
+  const { value: lookup, settled: lookupSettled } = usePostalLookupResult(
     countryCode,
     postal,
-    postalAutofill && showPostal && Boolean(country) && postal.trim().length >= 3 && !postalError,
+    (postalAutofill || Boolean(postalFilled?.length)) &&
+      showPostal &&
+      Boolean(country) &&
+      postal.trim().length >= 3 &&
+      !postalError,
   );
+  /** A field the postal code fills stays hidden until the lookup misses (see `postalFilled`). */
+  const filledByPostal = (k: AddressFieldKey) => {
+    const listed = postalFilled?.includes(k === "state" ? "state_code" : k) ?? false;
+    if (!listed) return false;
+    // No country yet: the postal code that fills it is not asked yet either.
+    if (!country) return true;
+    if (!showPostal) return false;
+    if (!postal.trim() || postalError || !lookupSettled) return true;
+    if (!lookup) return false;
+    return k === "city"
+      ? lookup.cities.length === 1
+      : !hasSubdivisions || Boolean(lookup.state_code);
+  };
+  const st = (k: AddressFieldKey): AddressFieldState | undefined =>
+    filledByPostal(k) ? "hide" : given(k);
+  const regionState = regionStateOf(st("state_code"), st("state"));
+  const regionRequired =
+    regionState === undefined || regionState === "hide" ? requireRest : regionState === "mandatory";
   const autoFilled = React.useRef({ region: "", city: "" });
   const followPostal = React.useRef({ region: false, city: false });
   // A hidden City or State cannot be edited, so after a postal edit it posts what the new code
@@ -483,7 +533,13 @@ export function AddressFields({
 
   return (
     <FieldLayout value={rows ? "row" : "stack"}>
-      <div className={rows ? "divide-y divide-border" : "@container flex flex-col gap-6"}>
+      <div
+        className={
+          rows
+            ? "divide-y divide-border"
+            : cn("@container flex flex-col", headings ? "gap-6" : "gap-4")
+        }
+      >
         {includeContact ? (
           // All four hidden (the buyer's inline form): only the stored values post.
           <section
@@ -494,7 +550,7 @@ export function AddressFields({
               ) && "hidden",
             )}
           >
-            <h3 className="text-sm font-semibold">{contactHeading}</h3>
+            {headings ? <h3 className="text-sm font-semibold">{contactHeading}</h3> : null}
             <div className={GRID}>
               {/* Only FIRST name is ever required. Last name stays optional even under
                 `requireContactName`: mononyms are common in India, our largest launch
@@ -533,7 +589,9 @@ export function AddressFields({
         <section
           className={cn(rows ? "divide-y divide-border" : GRID, addressAllHidden && "hidden")}
         >
-          {rows ? null : <h3 className={cn("text-sm font-semibold", SPAN)}>Address</h3>}
+          {rows || !headings ? null : (
+            <h3 className={cn("text-sm font-semibold", SPAN)}>Address</h3>
+          )}
 
           {/* Country leads: it decides the region control, the postal label and its
             format, so asking for it first means the rest of the form is already
@@ -612,18 +670,20 @@ export function AddressFields({
                 type="hidden"
                 name={n("state_code")}
                 value={
-                  !countryKept || !hasSubdivisions
+                  !hasSubdivisions
                     ? ""
                     : postalEdited
                       ? (lookup?.state_code ?? "")
-                      : (a.state_code ?? "")
+                      : countryKept
+                        ? (a.state_code ?? "")
+                        : ""
                 }
               />
               <input
                 type="hidden"
                 name={n("state")}
                 value={
-                  !countryKept ? "" : postalEdited ? (lookup?.state_name ?? "") : (a.state ?? "")
+                  postalEdited ? (lookup?.state_name ?? "") : countryKept ? (a.state ?? "") : ""
                 }
               />
             </>
@@ -730,16 +790,32 @@ export function AddressFields({
             SPAN,
           )}
 
-          {text(
-            "line2",
-            "Address line 2",
-            false,
-            {
-              maxLength: 200,
-              autoComplete: `${ac} address-line2`,
-              placeholder: "Apartment, suite, unit",
-            },
-            SPAN,
+          {/* Collapsed, it still posts the stored (empty) value: saving REPLACES the address. */}
+          {showLine2 || st("line2") === "hide" || st("line2") === "read_only" ? (
+            text(
+              "line2",
+              "Address line 2",
+              false,
+              {
+                maxLength: 200,
+                autoComplete: `${ac} address-line2`,
+                placeholder: "Apartment, suite, unit",
+              },
+              SPAN,
+            )
+          ) : (
+            <div className={rows ? "px-5 py-3" : SPAN}>
+              {keep("line2")}
+              <Button
+                type="button"
+                variant="link"
+                size="sm"
+                className="h-auto p-0"
+                onClick={() => setShowLine2(true)}
+              >
+                + Add apartment, suite or unit
+              </Button>
+            </div>
           )}
 
           {/* Line 3 is real (the engine stores it) but rarely used, so it starts

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Mail, ShieldCheck } from "lucide-react";
+import { LockKeyhole, Mail } from "lucide-react";
 import { privacyText, supportEmail, websiteLink, type Instrument } from "./storefront-text";
 
 const BANK_ACCOUNT_TYPES = new Set([
@@ -21,14 +21,47 @@ const InstrumentContext = React.createContext<React.Dispatch<
   React.SetStateAction<Instrument>
 > | null>(null);
 const InstrumentValue = React.createContext<Instrument>("card");
+const ProviderContext = React.createContext<React.Dispatch<
+  React.SetStateAction<string | null>
+> | null>(null);
+const ProviderValue = React.createContext<string | null>(null);
 
 export function StorefrontInstrumentProvider({ children }: { children: React.ReactNode }) {
   const [instrument, setInstrument] = React.useState<Instrument>("card");
+  const [provider, setProvider] = React.useState<string | null>(null);
   return (
     <InstrumentContext.Provider value={setInstrument}>
-      <InstrumentValue.Provider value={instrument}>{children}</InstrumentValue.Provider>
+      <InstrumentValue.Provider value={instrument}>
+        <ProviderContext.Provider value={setProvider}>
+          <ProviderValue.Provider value={provider}>{children}</ProviderValue.Provider>
+        </ProviderContext.Provider>
+      </InstrumentValue.Provider>
     </InstrumentContext.Provider>
   );
+}
+
+/** Names a buyer recognises. A gateway not listed here (the test gateway) is not named. */
+const PROVIDER_NAMES: Record<string, string> = {
+  stripe: "Stripe",
+  razorpay: "Razorpay",
+  paypal: "PayPal",
+  payu: "PayU",
+  gocardless: "GoCardless",
+  mollie: "Mollie",
+  adyen: "Adyen",
+  braintree: "Braintree",
+  cashfree: "Cashfree",
+};
+
+/** The payment step reports the gateway that takes the payment, so the footer can name it. */
+export function useReportProvider(gatewayKey: string | null | undefined) {
+  const set = React.useContext(ProviderContext);
+  const name = gatewayKey ? (PROVIDER_NAMES[gatewayKey] ?? null) : null;
+  React.useEffect(() => {
+    if (!set) return;
+    set(name);
+    return () => set(null);
+  }, [set, name]);
 }
 
 /** A method chooser reports the selected method type; it resets to card when it unmounts. */
@@ -44,61 +77,67 @@ export function useReportInstrument(methodType: string) {
 }
 
 /**
- * The page footer: who never sees the buyer's payment details, and how to reach the business.
- * `secure={false}` on a page where nothing is entered or bought. Contact lines render only
- * when the business has set them.
+ * The secure-payment line under a Payment heading, where the buyer types the card. Names the
+ * provider once the payment step reports it.
  */
+export function SecurePaymentNote({ business }: { business: string }) {
+  const instrument = React.useContext(InstrumentValue);
+  const provider = React.useContext(ProviderValue);
+  return (
+    <span className="flex items-start gap-1.5 text-xs">
+      <LockKeyhole className="mt-px size-3.5 shrink-0" aria-hidden />
+      <span className="min-w-0">
+        Secure and encrypted. {privacyText(business, instrument, provider)}
+      </span>
+    </span>
+  );
+}
+
+/** The page footer: one quiet line on how to reach the business, when it has set one. */
 export function StorefrontFooter({
   business,
   supportEmail: email,
   website,
-  secure = true,
 }: {
   business: string;
   supportEmail?: string | null;
   website?: string | null;
-  secure?: boolean;
 }) {
-  const instrument = React.useContext(InstrumentValue);
   const mail = supportEmail(email);
   const site = websiteLink(website);
-  if (!secure && !mail && !site) return null;
+  if (!mail && !site) return null;
   return (
-    <footer className="flex flex-col items-center gap-1.5 px-4 pb-2 text-center text-xs text-muted-foreground">
-      {secure ? (
-        <p className="flex items-start justify-center gap-2">
-          <ShieldCheck className="mt-px size-3.5 shrink-0" aria-hidden />
-          <span>{privacyText(business, instrument)}</span>
-        </p>
-      ) : null}
-      {mail || site ? (
-        <p className="flex flex-col items-center gap-1 sm:flex-row sm:flex-wrap sm:justify-center sm:gap-x-2">
-          <span className="flex items-center gap-2">
-            <Mail className="size-3.5 shrink-0" aria-hidden />
-            Contact {business}:
-          </span>
+    <footer className="text-left text-xs text-muted-foreground">
+      <p className="flex items-start gap-2 px-3">
+        <Mail className="mt-px size-3.5 shrink-0" aria-hidden />
+        <span className="min-w-0 wrap-anywhere">
+          Questions? Contact {business}
           {mail ? (
-            <a href={`mailto:${mail}`} className="text-primary hover:underline">
-              {mail}
-            </a>
-          ) : null}
-          {mail && site ? (
-            <span aria-hidden className="hidden sm:inline">
-              ·
-            </span>
+            <>
+              {" at "}
+              <a
+                href={`mailto:${mail}`}
+                className="text-foreground underline-offset-2 hover:underline"
+              >
+                {mail}
+              </a>
+            </>
           ) : null}
           {site ? (
-            <a
-              href={site.href}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-primary hover:underline"
-            >
-              {site.label}
-            </a>
+            <>
+              {mail ? " · " : " at "}
+              <a
+                href={site.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-foreground underline-offset-2 hover:underline"
+              >
+                {site.label}
+              </a>
+            </>
           ) : null}
-        </p>
-      ) : null}
+        </span>
+      </p>
     </footer>
   );
 }

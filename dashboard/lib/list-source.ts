@@ -119,3 +119,14 @@ export function makeListSource<T>(
     };
   };
 }
+
+/**
+ * The first-page props of a list whose rows are still loading (`ListStream`'s fallback):
+ * spread over a table's own props, so the fallback and the real table share the rest.
+ */
+export const PENDING_PAGE = {
+  rows: [] as never[],
+  total: 0,
+  hasMore: false,
+  nextCursor: null as string | null,
+};

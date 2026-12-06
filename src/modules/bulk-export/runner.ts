@@ -361,36 +361,40 @@ async function notifyExport(run: ExportRunRow) {
   );
   if (!claimed.length) return;
   const [u] = await systemDb
-    .select({ email: users.email })
+    .select({ email: users.email, name: users.name })
     .from(users)
     .where(eq(users.id, run.createdByUserId));
   const [biz] = await systemDb.select().from(businesses).where(eq(businesses.id, run.businessId));
   if (!u?.email || !biz) return;
   const { resolveMailer } = await import("@/modules/emails/mailer-resolver");
-  const { escapeHtml } = await import("@/modules/emails/sanitize");
+  const { greet, renderOperatorEmail } = await import("@/modules/emails/templates");
   const base = (config.DASHBOARD_BASE_URL ?? "").replace(/\/$/, "");
   const url = `${base}/businesses/${biz.publicId}/imports?tab=export&export=${run.id}`;
   const ok = run.status === "succeeded";
   const rows = (run.files as ExportFileMeta[]).reduce((n, f) => n + f.rows, 0);
   const subject = ok ? `The export of ${biz.name} is ready` : `The export of ${biz.name} failed`;
-  const lines = ok
+  const paragraphs = ok
     ? [
         `The export of ${biz.name} is ready: ${rows} rows in ${(run.files as ExportFileMeta[]).length} files.`,
-        `To download it, open: ${url}`,
         `We delete the files after ${EXPORT_KEEP_DAYS} days.`,
       ]
-    : [
-        `The export of ${biz.name} failed. ${run.error ?? ""}`.trim(),
-        `To export again, open: ${url}`,
-      ];
+    : [`The export of ${biz.name} failed. ${run.error ?? ""}`.trim()];
+  const { html, text } = renderOperatorEmail({
+    preheader: paragraphs[0]!,
+    title: ok ? "Your export is ready" : "Your export failed",
+    greeting: greet(u.name),
+    paragraphs,
+    action: { label: ok ? "View the export" : "Export again", url },
+    reason: "You get this email because you started this export.",
+  });
   await resolveMailer(null).send({
     to: u.email,
     cc: null,
     from: config.MAIL_FROM,
     fromName: config.MAIL_FROM_NAME,
     subject,
-    text: lines.join("\n\n"),
-    html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join(""),
+    text,
+    html,
     idempotencyKey: `export_done:${run.id}`,
   });
 }

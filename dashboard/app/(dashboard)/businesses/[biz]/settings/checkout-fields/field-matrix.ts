@@ -72,8 +72,21 @@ export function lockedBy(locks: AddressFieldLocks | null | undefined, k: string)
     return "Tax is set up, so country must stay required.";
   if (k === "billing.country" && locks?.gateway_address)
     return "A Stripe account in India takes your payments. It needs the buyer's country, so country must stay required.";
+  return null;
+}
+
+/**
+ * A lock needs this field, but the business may hide it: we then fill it from the postal code
+ * and ask for it only when the postal code is not in our data. Needs a required postal code.
+ */
+export function postalFillableBy(
+  locks: AddressFieldLocks | null | undefined,
+  k: string,
+): string | null {
   if (k === "billing.state_code" && locks?.state_code)
-    return "GST is set up, so state must stay required.";
+    return "GST is set up, so we need the state. Keep it required, or select From postal code: we fill the state from the postal code and ask for it only when the postal code is not in our data. From postal code needs a required postal code.";
+  if (k === "billing.city" && locks?.gateway_street_fill)
+    return "A Stripe account in India takes your payments, and we make the street for buyers outside India from their city and state. Select From postal code to fill the city from the postal code: we ask for it only when the postal code is not in our data. From postal code needs a required postal code.";
   return null;
 }
 
@@ -86,8 +99,8 @@ export function keptVisibleBy(
   if (locks.gateway_street_fill) {
     if (k === NAME_KEY)
       return "A Stripe account in India takes your payments. Buyers outside India must give their name, so this field cannot be hidden.";
-    if (k === "billing.postal_code" || k === "billing.city")
-      return "A Stripe account in India takes your payments. We make the street for buyers outside India from their city and state, so this field cannot be hidden.";
+    if (k === "billing.postal_code")
+      return "A Stripe account in India takes your payments. We make the street for buyers outside India from their city and state, which the postal code fills, so this field cannot be hidden.";
     return null;
   }
   if (k === "billing.line1" || k === NAME_KEY)
@@ -96,6 +109,17 @@ export function keptVisibleBy(
 }
 
 const keptOut = (state: string | undefined) => state === "hide" || state === "read_only";
+
+/** Under `postalFillableBy`: hidden (filled from the postal code) or asked; GST state is required. */
+function postalFilledState<S extends string>(
+  locks: AddressFieldLocks | null | undefined,
+  k: string,
+  v: S,
+): S | "mandatory" | "show" {
+  if (!postalFillableBy(locks, k) || v === "hide") return v;
+  if (k === "billing.state_code") return "mandatory";
+  return v === "read_only" ? "show" : v;
+}
 
 /** Only an explicit valid value opts out of the default; a lock wins over both. */
 export function resolveCheckout(
@@ -107,7 +131,7 @@ export function resolveCheckout(
       const raw = cfg?.[k];
       const ok = raw !== undefined && CHECKOUT_STATES.includes(raw);
       const v = lockedBy(locks, k) ? "mandatory" : ok ? raw : CHECKOUT_DEFAULTS[k];
-      const kept = keptVisibleBy(locks, k) && keptOut(v) ? "show" : v;
+      const kept = keptVisibleBy(locks, k) && keptOut(v) ? "show" : postalFilledState(locks, k, v);
       return [k, k === NAME_KEY && kept === "show" ? "mandatory" : kept];
     }),
   ) as Record<CheckoutFieldKey, CheckoutFieldState>;
@@ -122,7 +146,7 @@ export function resolvePortal(
       const raw = cfg?.[k];
       const ok = raw !== undefined && PORTAL_STATES.includes(raw);
       const v = lockedBy(locks, k) ? "mandatory" : ok ? raw : PORTAL_DEFAULTS[k];
-      return [k, keptVisibleBy(locks, k) && keptOut(v) ? "show" : v];
+      return [k, keptVisibleBy(locks, k) && keptOut(v) ? "show" : postalFilledState(locks, k, v)];
     }),
   ) as Record<PortalFieldKey, PortalFieldState>;
 }

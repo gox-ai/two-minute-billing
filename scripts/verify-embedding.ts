@@ -281,6 +281,50 @@ const plainCtx = await resolveCheckoutSession(coPlain.body.token);
 const plainView = plainCtx ? await getCheckoutView(plainCtx) : null;
 check("a hosted-only view has none", plainView?.embed_origin === null, plainView?.embed_origin);
 
+// ── Pop-over size ─────────────────────────────────────────────────────────────
+console.log("pop-over size");
+await op(A.org.secret, "PUT", settings(A), { origins: [SITE] });
+const sz = await op(A.org.secret, "PUT", settings(A), {
+  checkout_max_width: 640,
+  checkout_max_height: 860,
+});
+check(
+  "a size saves without the list, and the list is kept",
+  sz.status === 200 && sz.body.checkout_max_width === 640 && sz.body.origins?.[0] === SITE,
+  sz,
+);
+check(
+  "an unset size reads null",
+  sz.body.portal_max_width === null && sz.body.portal_max_height === null,
+);
+const tooSmall = await op(A.org.secret, "PUT", settings(A), { portal_max_width: 100 });
+check(
+  "an out-of-range size is refused with its param (400)",
+  tooSmall.status === 400 && tooSmall.body?.error?.param === "portal_max_width",
+  tooSmall,
+);
+check(
+  "an empty update is refused (400)",
+  (await op(A.org.secret, "PUT", settings(A), {})).status === 400,
+);
+const sized = await createCheckoutSession({
+  ...A.ids,
+  priceId: A.price.publicId,
+  embedOrigin: SITE,
+});
+check(
+  "an embedded session link carries the size",
+  !sized.url || /\?embed_w=640&embed_h=860$/.test(sized.url),
+  sized.url,
+);
+const hostedOnly = await createCheckoutSession({ ...A.ids, priceId: A.price.publicId });
+check("a hosted session link carries none", !hostedOnly.url?.includes("embed_"), hostedOnly.url);
+const cleared = await op(A.org.secret, "PUT", settings(A), {
+  checkout_max_width: null,
+  checkout_max_height: null,
+});
+check("null clears a size", cleared.body?.checkout_max_width === null, cleared);
+
 await app.close();
 console.log("");
 console.log(fails.length === 0 ? "✅ EMBEDDING: PASS" : `❌ EMBEDDING: FAIL (${fails.join(", ")})`);
