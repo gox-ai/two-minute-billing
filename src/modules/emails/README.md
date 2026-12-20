@@ -372,6 +372,9 @@ Beyond the log (`GET /emails`, `GET /emails/:id`, `POST /emails/:id/resend`):
   path. It is what caught the unescaped-template-body hole.
 
 ## Changelog
+- **2026-12-14** — A business's SMTP relay must be a public address: `saveSmtpSettings` refuses a private, loopback or link-local host (`assertPublicHost`), and every dial of a tenant relay goes through `guardedSmtpSocket` (`guardEgress`), so a stored or re-pointed name is refused too. Test-connection returns a fixed sentence per stage, never the server's reply. `ALLOW_PRIVATE_OUTBOUND_URLS=TRUE` lifts both for self-hosting.
+- **2026-12-14** — `enqueueEmails` reads only the 7 business columns it uses (email config and branding), not the full row; it runs once per event.
+- **2026-12-12** — `winback_offer`, the first PROMOTIONAL type (`unsubscribe.ts`): opt-in, sent by the win-back sweep (`retention/winback-email.ts`). Promotional mail carries a footer link (`/unsubscribe/<token>` on the portal origin, a confirm page) and `List-Unsubscribe` + `List-Unsubscribe-Post` (RFC 8058) to `POST /e/u/<token>`; the token is signed over the email row id (tracking kind `u`). An unsubscribe (`email_unsubscribes`, 0579) is per business and `offers` only: the outbox skips promotional rows to that address; billing mail still goes. `GET /v1/businesses/:biz/emails/unsubscribes` lists them (read only). The mailer takes extra `headers`. Cover: `verify:winback-email`.
 - **2026-12-02** — `renderOperatorEmail` exports the account layout for operator and team mail, and the layout gains `sections` (heading, facts, short lists with "and N more", a rule between sections), a red `alert` tone on a fact, `mutedLead` and `reasonLink`. Tables and inline styles only; still escapes every value. Cover: `test/unit/operator-email-layout.test.ts`.
 - **2026-11-24** — `payment_source_updated` with `mandate_missing: true` sends `mandate_expired`: a debit that found no mandate asks the customer to authorize again.
 - **2026-11-24** — `new_link`, the second SYSTEM email type: the fresh link a customer asked for
@@ -1040,3 +1043,4 @@ Beyond the log (`GET /emails`, `GET /emails/:id`, `POST /emails/:id/resend`):
   redirects added at send time, `/e/o/<token>.gif` and `/e/c/<token>`, `email_links`,
   `email_engagements`, machine classification, 13-month sweep. The Email report shows open and click
   rates. See "Open and click tracking". Cover: `verify:email-engagement`.
+- **2026-12-07** — `enqueueEmails`: the business row is memoized per request on the hosted checkout.

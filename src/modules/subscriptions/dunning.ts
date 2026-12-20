@@ -136,6 +136,7 @@ export async function applyDunningFinalAction(input: {
       businessId,
       input.subscriptionId!,
       revoked,
+      input.invoicePublicId,
     );
     // Not handled (the subscription is not active): the configured end action applies.
     if (handled) return;
@@ -150,11 +151,17 @@ export async function applyDunningFinalAction(input: {
         businessId,
         input.subscriptionId,
         subscriptionAction,
+        input.invoicePublicId,
       );
       if (handled) return;
       subscriptionAction = "cancel";
     } else if (subscriptionAction === "stop_charging") {
-      await stopAutoCollection(organizationId, businessId, input.subscriptionId);
+      await stopAutoCollection(
+        organizationId,
+        businessId,
+        input.subscriptionId,
+        input.invoicePublicId,
+      );
       return;
     }
   }
@@ -234,6 +241,7 @@ export async function applyDunningFinalAction(input: {
           canceledAt: cancelledAt,
           cancelReason: reason,
           cancelAtPeriodEnd: false,
+          dunningEndAction: null,
           cancelScheduledAt: null,
           cancelBookedAt: subRow ? frozenStopBooking(subRow, cancelledAt) : null,
         })
@@ -346,6 +354,7 @@ async function applyMandateRevokedAction(
   businessId: string,
   subscriptionId: string,
   action: "cancel_at_term_end" | "pause",
+  invoicePublicId: string,
 ): Promise<boolean> {
   const [sub] = await withTenant(organizationId, (tx) =>
     tx
@@ -392,6 +401,13 @@ async function applyMandateRevokedAction(
         pauseOption: "immediately",
       });
     }
+    // Applied just now (the early returns above keep an operator's state unmarked).
+    // The cancel and pause writers clear any marker, so it is set after them.
+    await markDunningEndAction(organizationId, businessId, subscriptionId, invoicePublicId, {
+      action,
+      // A scheduled date the operator set is not ours to undo.
+      skip: action === "cancel_at_term_end" && sub.cancelScheduledAt != null,
+    });
     return true;
   } catch (e) {
     log.warn("revoked-mandate action failed; the dunning end action applies", {
@@ -403,6 +419,47 @@ async function applyMandateRevokedAction(
   }
 }
 
+async function invoiceUuid(tx: Tx, businessId: string, publicId: string): Promise<string | null> {
+  const [inv] = await tx
+    .select({ id: invoices.id })
+    .from(invoices)
+    .where(and(eq(invoices.businessId, businessId), eq(invoices.publicId, publicId)))
+    .limit(1);
+  return inv?.id ?? null;
+}
+
+/** Record that dunning applied `action`, only while the state still matches it. */
+async function markDunningEndAction(
+  organizationId: string,
+  businessId: string,
+  subscriptionId: string,
+  invoicePublicId: string,
+  opts: { action: "cancel_at_term_end" | "pause"; skip: boolean },
+): Promise<void> {
+  if (opts.skip) return;
+  await withTenant(organizationId, async (tx) => {
+    const invoiceId = await invoiceUuid(tx, businessId, invoicePublicId);
+    if (!invoiceId) return;
+    await tx
+      .update(subscriptions)
+      .set({
+        dunningEndAction: {
+          action: opts.action,
+          invoice_id: invoiceId,
+          at: businessNow(businessId).toISOString(),
+        },
+      })
+      .where(
+        and(
+          eq(subscriptions.id, subscriptionId),
+          opts.action === "pause"
+            ? eq(subscriptions.status, "paused")
+            : and(eq(subscriptions.status, "active"), eq(subscriptions.cancelAtPeriodEnd, true)),
+        ),
+      );
+  });
+}
+
 /**
  * End action `stop_charging` (2.17): keep the subscription and turn its auto-collection off,
  * so later invoices are raised as send-invoice bills and never charged.
@@ -411,11 +468,30 @@ async function stopAutoCollection(
   organizationId: string,
   businessId: string,
   subscriptionId: string,
+  invoicePublicId: string,
 ): Promise<void> {
   await withTenant(organizationId, async (tx) => {
+    const [cur] = await tx
+      .select({ autoCollection: subscriptions.autoCollection })
+      .from(subscriptions)
+      .where(eq(subscriptions.id, subscriptionId))
+      .limit(1);
+    const invoiceId = await invoiceUuid(tx, businessId, invoicePublicId);
+    const prev =
+      cur?.autoCollection === "on" || cur?.autoCollection === "off" ? cur.autoCollection : null;
     const [s] = await tx
       .update(subscriptions)
-      .set({ autoCollection: "off" })
+      .set({
+        autoCollection: "off",
+        dunningEndAction: invoiceId
+          ? {
+              action: "stop_charging",
+              invoice_id: invoiceId,
+              prev_auto_collection: prev,
+              at: businessNow(businessId).toISOString(),
+            }
+          : null,
+      })
       .where(
         and(
           eq(subscriptions.id, subscriptionId),

@@ -1,5 +1,5 @@
 ---
-title: "Businesses"
+title: "Businesses API"
 description: "A business is an independent book inside your organization: its own catalogue, its own currencies, its own payment gateways, its own customers."
 seo:
   title: "Businesses API reference"
@@ -49,6 +49,8 @@ Each business has a **live mode and a test mode**: two business ids, created tog
 | `DELETE` | [`/v1/businesses/{biz}/sample_data`](/help/developers/api-reference/businesses/delete-sample-data) | Delete sample data |
 | `GET` | [`/v1/businesses/{biz}/settings/embedding`](/help/developers/api-reference/businesses/get-the-allowed-websites) | Get the allowed websites |
 | `PUT` | [`/v1/businesses/{biz}/settings/embedding`](/help/developers/api-reference/businesses/set-the-allowed-websites) | Set the allowed websites |
+| `GET` | [`/v1/businesses/{biz}/setup`](/help/developers/api-reference/businesses/first-run-setup-steps) | First-run setup steps |
+| `PUT` | [`/v1/businesses/{biz}/setup/hidden`](/help/developers/api-reference/businesses/hide-or-show-the-setup-steps-for-the-signed-in-m) | Hide or show the setup steps for the signed-in member |
 | `GET` | [`/v1/businesses/{biz}/team_alert_recipients`](/help/developers/api-reference/businesses/list-team-alert-recipients-and-their-confirmatio) | List team alert recipients and their confirmation state |
 | `POST` | [`/v1/businesses/{biz}/team_alert_recipients/resend`](/help/developers/api-reference/businesses/send-the-confirmation-email-to-a-pending-team-al) | Send the confirmation email to a pending team alert recipient again |
 | `DELETE` | [`/v1/businesses/{biz}/test_data`](/help/developers/api-reference/businesses/delete-test-data) | Delete test data |

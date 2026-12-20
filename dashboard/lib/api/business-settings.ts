@@ -1,4 +1,6 @@
 import type { BillingRulesPatch } from "@/lib/billing-rules";
+import type { BillingModelId } from "@/lib/billing-models";
+import type { OnboardingTrack } from "@/lib/setup-answers";
 import type { FinalSubscriptionAction } from "@/lib/api";
 import { apiDelete, apiPatch, apiPut, listBusinesses } from "@/lib/api";
 import type {
@@ -132,6 +134,9 @@ export type ChargesOnResume = "invoice_immediately" | "add_to_unbilled_charges";
 
 export interface BusinessSettingsPatch {
   name?: string;
+  /** How the business bills (0575); null = not answered. */
+  billing_models?: BillingModelId[] | null;
+  onboarding_tracks?: OnboardingTrack[] | null;
   /** 0–24 minutes added to the usage close after a period ends. */
   usage_close_delay_minutes?: number;
   default_currency?: string;
@@ -205,6 +210,8 @@ export interface BusinessSettingsPatch {
       // an adjustment credit note with reason code 'order_cancellation'.
       invoice: "not_paid" | "void" | "write_off" | "reverse";
       subscription: FinalSubscriptionAction;
+      // After the end action ran, a late payment of the invoice undoes it (`restore`) or not (`keep`).
+      on_late_payment?: "restore" | "keep";
     };
     // 2.48: a schedule per payment method kind; an absent kind uses `retries`.
     retries_by_method?: Partial<
@@ -340,6 +347,7 @@ export interface BusinessSettingsPatch {
     allow_remove_payment_method?: boolean;
     /** Buyer-initiated cancellation. Defaults OFF and `end_of_term`. */
     allow_cancel_subscription?: boolean;
+    cancel_in_portal?: boolean;
     cancel_timing?: "immediately" | "end_of_term";
     allow_pause_resume?: boolean;
     allow_reactivate?: boolean;
@@ -355,6 +363,7 @@ export interface BusinessSettingsPatch {
     portal_link_error_html?: string | null;
     /** One-time purchases: keep the buyer's payment method. Default `ask`. */
     one_time_save_payment_method?: "never" | "always" | "ask";
+    cards_without_autopay?: "pay_each_invoice" | "refuse";
     portal_save_new_method?: "offer" | "always" | "never";
     /** Per currency: the order of method rows in the portal, and the account a NEW method of
      * each kind goes to. Absent = automatic. */
@@ -368,6 +377,10 @@ export interface BusinessSettingsPatch {
     /** Hosted checkout layout. Default `steps`; new businesses `one_page`. */
     checkout_layout?: "steps" | "one_page";
     payment_form_early?: boolean;
+    /** UPI app buttons on phones (INR purchases through Razorpay). Default FALSE. */
+    upi_app_buttons?: boolean;
+    /** A UPI QR on computers (INR purchases through Razorpay). Default FALSE. */
+    upi_qr_on_computers?: boolean;
     /** Apple Pay / Google Pay above the form. Default FALSE. */
     wallets_first?: boolean;
     /** Buyer agrees to the recurring charge. Default FALSE. */
@@ -399,6 +412,15 @@ export interface BusinessSettingsPatch {
     retention_coupon?: string | null;
     retention_contact_url?: string | null;
     retention_offer_once?: boolean;
+    cancel_show_lost_benefits?: boolean;
+    /** Products the competitor reason asks about. Max 20, 60 characters each. */
+    cancel_competitors?: string[];
+    /** Titles of the cancel flow steps. Null = the built-in text. */
+    cancel_copy?: {
+      reason_title: string | null;
+      offers_title: string | null;
+      confirm_title: string | null;
+    } | null;
     portal_email_code?: boolean;
     portal_link_hours?: number | null;
     portal_email_link_days?: number | null;

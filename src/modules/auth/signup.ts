@@ -10,13 +10,14 @@
  * carried from the OAuth callback to the sign-up form in a short-lived signed ticket.
  */
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { and, eq, gt, isNull, or } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, or } from "drizzle-orm";
 import { authTokens, memberships, users } from "@db/schema";
 import { config } from "@/platform/config";
 import { FREE_PLAN_MARK, signupOnFreePlan } from "@/platform/edition";
 import { systemDb } from "@/platform/db";
 import { publicId } from "@/platform/ids";
 import { createLogger } from "@/platform/logger";
+import { afterReply } from "@/platform/after-reply";
 import { createOrganization } from "@/modules/tenancy/service";
 import { resolveMailer } from "@/modules/emails/mailer-resolver";
 import {
@@ -34,6 +35,7 @@ import {
   type AuthedUser,
   type LoginContext,
 } from "./service";
+import { queueSignupNotice } from "./signup-notice";
 
 const log = createLogger("auth.signup");
 
@@ -47,6 +49,8 @@ export interface SignupProfile {
   country: string;
   billingVolume: (typeof BILLING_VOLUMES)[number];
   gateway: (typeof SIGNUP_GATEWAYS)[number];
+  /** The gateway's name when `gateway` is `other`. */
+  gatewayName?: string;
   /** Where the sign-up request came from (IP); billing prices by it, not by the typed country. */
   ipCountry?: string;
 }
@@ -54,7 +58,10 @@ export interface SignupProfile {
 const LINK_TTL_HOURS = 24;
 const GOOGLE_TICKET_TTL_MS = 15 * 60_000;
 
-/** Start a password sign-up. Never reveals whether the address has an account. */
+/**
+ * Start a password sign-up. Never reveals whether the address has an account: the password
+ * check runs now, and the lookup, hash and email run after the reply (M-M7).
+ */
 export async function beginPasswordSignup(input: {
   email: string;
   password: string;
@@ -72,9 +79,20 @@ export async function beginPasswordSignup(input: {
     log.warn("sign-up requested but DASHBOARD_BASE_URL is unset — no mail sent");
     return;
   }
+  afterReply("signup", () => sendSignupMail({ ...input, email, base }));
+}
 
+async function sendSignupMail(input: {
+  email: string;
+  password: string;
+  profile: SignupProfile;
+  ip?: string | null;
+  base: string;
+}): Promise<void> {
+  const { email, base } = input;
   const [existing] = await systemDb.select().from(users).where(eq(users.email, email)).limit(1);
-  if (existing) {
+  // An invited address nobody can sign into yet may still sign up (pentest M-M2).
+  if (existing && (existing.passwordHash !== null || existing.googleSub !== null)) {
     const rendered = renderSignupExistingAccountEmail({
       name: existing.name,
       signInLink: `${base}/login`,
@@ -313,7 +331,7 @@ async function provision(
   // The caller has proven the address, so saying it is taken reveals nothing new.
   const taken = new AuthError("An account already uses this email address. Sign in instead.");
   const [existing] = await systemDb
-    .select({ id: users.id })
+    .select({ id: users.id, passwordHash: users.passwordHash, googleSub: users.googleSub })
     .from(users)
     .where(
       who.googleSub
@@ -321,7 +339,14 @@ async function provision(
         : eq(users.email, who.email),
     )
     .limit(1);
-  if (existing) throw taken;
+  // An invited address nobody has signed into yet signs up for its own organization; its
+  // invites stay pending until the person accepts them (pentest M-M2).
+  const invitedOnly =
+    !!existing &&
+    existing.passwordHash === null &&
+    (existing.googleSub === null || existing.googleSub === who.googleSub) &&
+    !(await hasAcceptedMembership(existing.id));
+  if (existing && !invitedOnly) throw taken;
 
   const org = await createOrganization({
     name: profile.organizationName,
@@ -332,28 +357,46 @@ async function provision(
     signupAnswers: {
       billing_volume: profile.billingVolume,
       gateway: profile.gateway,
+      ...(profile.gateway === "other" && profile.gatewayName
+        ? { gateway_name: profile.gatewayName }
+        : {}),
       ...(profile.ipCountry ? { ip_country: profile.ipCountry } : {}),
     },
   });
   let user: typeof users.$inferSelect;
-  try {
-    [user] = (await systemDb
-      .insert(users)
-      .values({
-        publicId: publicId("usr"),
-        email: who.email,
+  if (existing) {
+    const [claimed] = await systemDb
+      .update(users)
+      .set({
         name: profile.name,
         passwordHash: who.passwordHash,
         googleSub: who.googleSub,
         googlePictureUrl: who.picture,
         emailVerifiedAt: new Date(),
       })
-      .returning()) as [typeof users.$inferSelect];
-  } catch (e) {
-    // Two confirmations for one address at once: the unique index decides.
-    if ((e as { code?: string }).code === "23505") throw taken;
-    throw e;
-  }
+      .where(and(eq(users.id, existing.id), isNull(users.passwordHash)))
+      .returning();
+    if (!claimed) throw taken;
+    user = claimed;
+  } else
+    try {
+      [user] = (await systemDb
+        .insert(users)
+        .values({
+          publicId: publicId("usr"),
+          email: who.email,
+          name: profile.name,
+          passwordHash: who.passwordHash,
+          googleSub: who.googleSub,
+          googlePictureUrl: who.picture,
+          emailVerifiedAt: new Date(),
+        })
+        .returning()) as [typeof users.$inferSelect];
+    } catch (e) {
+      // Two confirmations for one address at once: the unique index decides.
+      if ((e as { code?: string }).code === "23505") throw taken;
+      throw e;
+    }
   await systemDb
     .insert(memberships)
     .values({ organizationId: org.organization.id, userId: user.id, role: "owner" });
@@ -363,6 +406,7 @@ async function provision(
     authMethod,
     freePlan: signupOnFreePlan(),
   });
+  await queueSignupNotice(org.organization.publicId);
   return startSessionFor(user, ctx, { authMethod, mfaAt: null, stepUpAt: new Date() });
 }
 
@@ -385,4 +429,13 @@ async function send(
   } catch (err) {
     log.error(err, { event: `${event}_send_failed` });
   }
+}
+
+async function hasAcceptedMembership(userId: string): Promise<boolean> {
+  const [m] = await systemDb
+    .select({ id: memberships.id })
+    .from(memberships)
+    .where(and(eq(memberships.userId, userId), isNotNull(memberships.acceptedAt)))
+    .limit(1);
+  return !!m;
 }

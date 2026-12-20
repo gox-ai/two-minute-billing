@@ -16,7 +16,11 @@ export interface BlogCoverData {
   pill: string;
 }
 
-const props = defineProps<{ cover: BlogCoverData; category: string }>();
+/** `brand` is the word after the logo: "Blog" on posts, "Guides" on the guides index. */
+const props = withDefaults(
+  defineProps<{ cover: BlogCoverData; category: string; brand?: string }>(),
+  { brand: "Blog" },
+);
 
 const label = computed(() => {
   const c = props.cover;
@@ -52,7 +56,7 @@ const valueSize = computed(
     <div class="bc-brand">
       <MkLogo class="bc-logo" />
       <span class="bc-sep" />
-      <span>Blog</span>
+      <span>{{ brand }}</span>
     </div>
   </div>
 </template>

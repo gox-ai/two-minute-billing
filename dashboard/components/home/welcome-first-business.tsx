@@ -4,6 +4,10 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Alert } from "@/components/ui/alert";
 import { Field } from "@/components/form/field";
+import {
+  BillingModelFields,
+  OnboardingTrackFields,
+} from "@/components/business/billing-model-fields";
 import { CurrencySelect } from "@/components/form/currency-select";
 import { PageHeader } from "@/components/page-header";
 import { currencyForCountry } from "@/lib/country-currency";
@@ -74,6 +78,8 @@ export function WelcomeFirstBusiness({
               >
                 <CurrencySelect name="default_currency" defaultValue={currency} />
               </Field>
+              <BillingModelFields help="Select all that apply. We show only the setup steps for these. You can change this later in the business profile." />
+              <OnboardingTrackFields />
               <Alert tone="info">
                 Each business has a test mode. Test mode does not bill real customers, so you can
                 try each step there first.

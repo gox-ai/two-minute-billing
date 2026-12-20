@@ -90,6 +90,15 @@ export const GATEWAY_FACTORIES: Record<ProviderKey, GatewayFactory> = {
           .map((m) => m.trim())
           .filter((m): m is "card" | "upi" => m === "card" || m === "upi"),
         setupFirstCharge: creds.setup_first_charge === "card",
+        // Stand in for a gateway that takes these card brands once only (Razorpay: amex).
+        cardsWithoutAutopay: String(creds.cards_without_autopay ?? "")
+          .split(",")
+          .map((m) => m.trim().toLowerCase())
+          .filter(Boolean),
+        // The card brand every one-time payment reports (`paymentCardBrand`). Test only.
+        ...(creds.one_time_card_brand
+          ? { oneTimeCardBrand: String(creds.one_time_card_brand).toLowerCase() }
+          : {}),
         settlementReport:
           creds.settlement_report === "true"
             ? "on"

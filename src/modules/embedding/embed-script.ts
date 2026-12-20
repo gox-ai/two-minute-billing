@@ -6,6 +6,11 @@
  *   const c = TMB.checkout.open({ url });          // overlay
  *   TMB.checkout.mount("#checkout", { url });      // inline
  *   TMB.portal.open({ url });                      // the customer portal, as an overlay
+ *   TMB.cancelFlow.open({ url });                  // the cancel flow alone, as an overlay
+ *   TMB.cancelFlow.mount("#cancel", { url });      // the cancel flow, inline
+ *   f.on("cancel_flow", (e) => e.outcome);         // "offer_accepted" | "cancelled" | "kept"
+ *   TMB.winback.open({ url });                     // the customer's win-back offer
+ *   w.on("winback", (e) => e.outcome);             // "claimed" | "checkout" | "declined"
  *   TMB.checkout.open({ url, maxWidth: 640, maxHeight: 860 });  // this page's own size
  *   c.on("success", (e) => …); c.close();
  *
@@ -21,16 +26,19 @@ import { createHash } from "node:crypto";
 
 export const EMBED_SCRIPT = String.raw`(function () {
   "use strict";
-  if (window.TMB && window.TMB.checkout && window.TMB.portal) return;
+  if (window.TMB && window.TMB.checkout && window.TMB.portal && window.TMB.cancelFlow && window.TMB.winback) return;
   var LOAD_TIMEOUT_MS = 12000;
   // Keep in step with EMBED_SIZE in src/modules/embedding/service.ts.
   var W = [360, 1600], H = [480, 1400];
-  var DEFAULT_SIZE = { checkout: [480, 760], portal: [720, 860] };
+  var DEFAULT_SIZE = { checkout: [480, 760], portal: [720, 860], cancel_flow: [520, 720], winback: [480, 720] };
+  /** What the buyer calls each page, in the panel's label and its notices. */
+  var NAME = { checkout: "the checkout", portal: "your billing page", cancel_flow: "the cancel page", winback: "your offer" };
+  var TITLE = { checkout: "Checkout", portal: "Billing", cancel_flow: "Cancel subscription", winback: "Your offer" };
   var CSS = [
     ":host{all:initial}",
     ".scrim{box-sizing:border-box;position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(15,18,32,.55);font:14px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;opacity:0;transition:opacity .2s cubic-bezier(.32,.72,0,1)}",
     ".scrim.on{opacity:1}",
-    ".panel{box-sizing:border-box;position:relative;width:min(var(--w,480px),100%);height:min(var(--h,760px),100%);border-radius:14px;overflow:hidden;background:#fff;box-shadow:0 24px 64px rgba(0,0,0,.28);transform:translateY(12px) scale(.98);transition:transform .26s cubic-bezier(.32,.72,0,1)}",
+    ".panel{box-sizing:border-box;position:relative;width:min(var(--w,480px),100%);height:min(var(--fit,var(--h,760px)),var(--h,760px),100%);border-radius:14px;overflow:hidden;background:#fff;box-shadow:0 24px 64px rgba(0,0,0,.28);transform:translateY(12px) scale(.98);transition:transform .26s cubic-bezier(.32,.72,0,1),height .26s cubic-bezier(.32,.72,0,1)}",
     ".scrim.on .panel{transform:none}",
     "@media (max-width:599px){.scrim{padding:0}.panel{width:100%;height:100%;border-radius:0}}",
     "iframe{display:block;width:100%;height:100%;border:0;background:#fff}",
@@ -54,7 +62,8 @@ export const EMBED_SCRIPT = String.raw`(function () {
   /** The panel size in px: the call's option, else the link's parameter, else the default. */
   function panelSize(url, opts, kind) {
     var q = null;
-    try { q = new URL(url).searchParams; } catch (e) {}
+    // The link's size is the portal's; the cancel flow keeps its own unless the call sets one.
+    if (kind !== "cancel_flow" && kind !== "winback") try { q = new URL(url).searchParams; } catch (e) {}
     var d = DEFAULT_SIZE[kind];
     var w = clampInt(opts.maxWidth, W);
     if (w === null && q) w = clampInt(q.get("embed_w"), W);
@@ -84,7 +93,7 @@ export const EMBED_SCRIPT = String.raw`(function () {
     var f = document.createElement("iframe");
     f.src = handle.url;
     f.name = "tmb-" + (kind || "checkout") + "-" + mode;
-    f.title = kind === "portal" ? "Billing" : "Checkout";
+    f.title = TITLE[kind || "checkout"];
     f.setAttribute("allow", "payment *");
     return f;
   }
@@ -131,7 +140,7 @@ export const EMBED_SCRIPT = String.raw`(function () {
     scrim.className = "scrim";
     scrim.setAttribute("role", "dialog");
     scrim.setAttribute("aria-modal", "true");
-    scrim.setAttribute("aria-label", kind === "portal" ? "Billing" : "Checkout");
+    scrim.setAttribute("aria-label", TITLE[kind]);
     var panel = document.createElement("div");
     panel.className = kind === "portal" ? "panel portal" : "panel";
     var size = panelSize(opts.url, opts, kind);
@@ -173,13 +182,15 @@ export const EMBED_SCRIPT = String.raw`(function () {
     var timer = setTimeout(function () {
       if (loaded || handle.closed) return;
       loading.remove();
+      var n = NAME[kind];
       showFallback(
-        (kind === "portal" ? "Your billing page" : "The checkout") + " did not open here. Open it in a new tab.",
+        n.charAt(0).toUpperCase() + n.slice(1) + " did not open here. Open it in a new tab.",
         "frame_blocked"
       );
     }, LOAD_TIMEOUT_MS);
     function showFallback(text, code) {
       frame.style.visibility = "hidden";
+      panel.style.removeProperty("--fit");
       var a = fallback(panel, handle, text);
       var cancel = document.createElement("button");
       cancel.className = "btn ghost";
@@ -190,7 +201,11 @@ export const EMBED_SCRIPT = String.raw`(function () {
       a.focus();
       handle.emit("error", { code: code });
     }
-    function onKey(e) { if (e.key === "Escape") handle.close("user"); }
+    // Busy: the buyer is authenticating a payment (a bank page, a provider sheet). The panel
+    // takes its full height so a tall bank page is not cut off, and Escape is the sheet's. The
+    // close button stays: the buyer can always leave (a UPI app may never report back).
+    var busy = false, lastFit = null;
+    function onKey(e) { if (e.key === "Escape" && !busy) handle.close("user"); }
     document.addEventListener("keydown", onKey);
     var stop = listen(handle, frame, function (d) {
       if (d.type === "loaded") {
@@ -205,16 +220,43 @@ export const EMBED_SCRIPT = String.raw`(function () {
         clearTimeout(timer);
         loading.remove();
         return showFallback(
-          "Your browser blocks " + (kind === "portal" ? "your billing page" : "the checkout") + " here. Open it in a new tab.",
+          "Your browser blocks " + NAME[kind] + " here. Open it in a new tab.",
           "cookies_blocked"
         );
       }
-      if (d.type === "resize") return;
+      // The panel takes the page's own height, never more than its maximum or the screen.
+      if (d.type === "resize") {
+        var fit = d.detail && d.detail.height;
+        if (typeof fit === "number" && fit > 0) {
+          lastFit = Math.ceil(fit) + "px";
+          if (!busy) panel.style.setProperty("--fit", lastFit);
+        }
+        return;
+      }
+      if (d.type === "busy") {
+        busy = !!(d.detail && d.detail.busy);
+        if (busy) panel.style.removeProperty("--fit");
+        else if (lastFit) panel.style.setProperty("--fit", lastFit);
+        return;
+      }
       handle.emit(d.type, d.detail);
       // Only a paid completion closes by itself, as the hosted page redirects only then: a
       // payment that did not collect leaves its card (amount, next step) open for the buyer.
       if (d.type === "success" && closeOnSuccess && d.detail && d.detail.paid !== false)
         setTimeout(function () { handle.close("success"); }, 2000);
+      // The cancel flow ended: "kept" closes at once; an offer or a cancel shows its result first.
+      if (d.type === "cancel_flow" && kind === "cancel_flow" && opts.closeOnDone !== false) {
+        var outcome = d.detail && d.detail.outcome;
+        if (outcome === "kept") handle.close("kept");
+        else setTimeout(function () { handle.close(String(outcome || "done")); }, 2000);
+      }
+      // The win-back offer: "declined" closes at once; a claim shows its result first. A claim
+      // that needs payment ("checkout") moves this frame to the checkout, so it stays open.
+      if (d.type === "winback" && kind === "winback" && opts.closeOnDone !== false) {
+        var wo = d.detail && d.detail.outcome;
+        if (wo === "declined") handle.close("declined");
+        else if (wo === "claimed") setTimeout(function () { handle.close("claimed"); }, 2000);
+      }
     });
     handle.close = function (reason) {
       if (handle.closed) return;
@@ -230,12 +272,14 @@ export const EMBED_SCRIPT = String.raw`(function () {
     return handle;
   }
 
-  function mount(target, opts) {
+  function mount(target, opts, kind) {
+    kind = kind || "checkout";
+    var api = kind === "cancel_flow" ? "TMB.cancelFlow" : kind === "winback" ? "TMB.winback" : "TMB.checkout";
     var el = typeof target === "string" ? document.querySelector(target) : target;
-    if (!el) throw new Error("TMB.checkout.mount: no element " + String(target));
-    if (!opts || !opts.url) throw new Error("TMB.checkout.mount needs { url }");
+    if (!el) throw new Error(api + ".mount: no element " + String(target));
+    if (!opts || !opts.url) throw new Error(api + ".mount needs { url }");
     var handle = new Handle(opts.url);
-    var frame = frameFor(handle, "inline");
+    var frame = frameFor(handle, "inline", kind);
     frame.style.cssText = "display:block;width:100%;height:640px;border:0;background:transparent";
     el.appendChild(frame);
     var stop = listen(handle, frame, function (d) {
@@ -254,7 +298,7 @@ export const EMBED_SCRIPT = String.raw`(function () {
         var wrap = document.createElement("div");
         wrap.style.cssText = "display:flex;flex-direction:column;align-items:center;gap:12px";
         root.appendChild(wrap);
-        fallback(wrap, handle, "Your browser blocks the checkout here. Open it in a new tab.");
+        fallback(wrap, handle, "Your browser blocks " + NAME[kind] + " here. Open it in a new tab.");
         el.appendChild(box);
         return handle.emit("error", { code: "cookies_blocked" });
       }
@@ -271,8 +315,19 @@ export const EMBED_SCRIPT = String.raw`(function () {
   }
 
   window.TMB = window.TMB || {};
-  window.TMB.checkout = { open: function (o) { return open(o, "checkout"); }, mount: mount };
+  window.TMB.checkout = {
+    open: function (o) { return open(o, "checkout"); },
+    mount: function (t, o) { return mount(t, o, "checkout"); }
+  };
   window.TMB.portal = { open: function (o) { return open(o, "portal"); } };
+  window.TMB.cancelFlow = {
+    open: function (o) { return open(o, "cancel_flow"); },
+    mount: function (t, o) { return mount(t, o, "cancel_flow"); }
+  };
+  window.TMB.winback = {
+    open: function (o) { return open(o, "winback"); },
+    mount: function (t, o) { return mount(t, o, "winback"); }
+  };
 })();
 `;
 

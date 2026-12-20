@@ -4,6 +4,8 @@ import * as React from "react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { useDefaultState } from "@/lib/use-default-state";
+import { Plus, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CheckboxField } from "@/components/ui/checkbox";
 import { SelectAnswer, ToggleAnswer } from "@/components/patterns/settings-page";
@@ -17,6 +19,7 @@ export interface PortalDefaults {
   removePaymentMethod: boolean;
   cancel: boolean;
   cancelTiming: "end_of_term" | "immediately";
+  cancelInPortal: boolean;
   pauseResume: boolean;
   reactivate: boolean;
   /** Restart an ended subscription through a checkout. */
@@ -57,6 +60,12 @@ export interface PortalDefaults {
   retentionCoupon: string;
   retentionContactUrl: string;
   retentionOfferOnce: boolean;
+  cancelShowLostBenefits: boolean;
+  cancelCompetitors: string[];
+  /** Empty = the built-in title. */
+  cancelReasonTitle: string;
+  cancelOffersTitle: string;
+  cancelConfirmTitle: string;
   /** Portal access (Phase 4). Null lifetimes = the built-in values. */
   portalEmailCode: boolean;
   portalLinkHours: number | null;
@@ -107,6 +116,68 @@ function LinkErrorMessage({ saved }: { saved: string }) {
   );
 }
 
+const MAX_COMPETITORS = 20;
+
+/** The products of the competitor reason. Each row posts as `cancel_competitors`. */
+function CompetitorList({ items }: { items: string[] }) {
+  const nextId = React.useRef(items.length + 1);
+  const [rows, setRows] = useDefaultState(
+    items.map((value, id) => ({ id, value })),
+    (r) => r.map((x) => x.value).join("\n"),
+  );
+  const [added, setAdded] = React.useState<number | null>(null);
+  return (
+    <div className="flex flex-col gap-2">
+      {rows.map((r, i) => (
+        <div key={r.id} className="flex items-center gap-2">
+          <Input
+            ref={r.id === added ? (el) => el?.focus() : undefined}
+            name="cancel_competitors"
+            value={r.value}
+            onChange={(e) =>
+              setRows((prev) =>
+                prev.map((x) => (x.id === r.id ? { ...x, value: e.target.value } : x)),
+              )
+            }
+            maxLength={60}
+            placeholder="Product name"
+            aria-label={`Product ${i + 1}`}
+            className="w-full sm:w-64"
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="size-8 shrink-0"
+            aria-label={`Remove product ${i + 1}`}
+            onClick={() => setRows((prev) => prev.filter((x) => x.id !== r.id))}
+          >
+            <X className="size-4" aria-hidden />
+          </Button>
+        </div>
+      ))}
+      {rows.length < MAX_COMPETITORS ? (
+        <div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              const id = nextId.current++;
+              setAdded(id);
+              setRows((prev) => [...prev, { id, value: "" }]);
+            }}
+          >
+            <Plus className="size-4" aria-hidden /> Add product
+          </Button>
+        </div>
+      ) : (
+        <p className="m-0 text-xs text-muted-foreground">The maximum is 20 products.</p>
+      )}
+    </div>
+  );
+}
+
 export function PortalFields({
   d,
   base,
@@ -122,6 +193,9 @@ export function PortalFields({
   const [removePm, setRemovePm] = useDefaultState(d.removePaymentMethod);
   const [cancel, setCancel] = useDefaultState(d.cancel);
   const [timing, setTiming] = useDefaultState<string>(d.cancelTiming);
+  const [cancelWhere, setCancelWhere] = useDefaultState<string>(
+    d.cancelInPortal ? "portal" : "app",
+  );
   const [portalSaveNew, setPortalSaveNew] = useDefaultState<string>(d.portalSaveNew);
   const [askDeleteReason, setAskDeleteReason] = useDefaultState(d.askDeleteReason);
   const [pause, setPause] = useDefaultState(d.pauseResume);
@@ -149,6 +223,7 @@ export function PortalFields({
   );
   const [retDowngrade, setRetDowngrade] = useDefaultState<string>(d.retentionDowngradePrice);
   const [retOnce, setRetOnce] = useDefaultState(d.retentionOfferOnce);
+  const [lostBenefits, setLostBenefits] = useDefaultState(d.cancelShowLostBenefits);
   const [emailCode, setEmailCode] = useDefaultState(d.portalEmailCode);
   const [hideCancelled, setHideCancelled] = useDefaultState(d.portalHideCancelledSubscriptions);
   const [hideZeroInv, setHideZeroInv] = useDefaultState(d.portalHideZeroInvoices);
@@ -412,6 +487,29 @@ export function PortalFields({
           />
           <SettingRow
             placement="end"
+            label="Where customers can cancel"
+            htmlFor="cancel_in_portal"
+            help="Your app opens the cancel steps with a portal link made for the cancel flow."
+            control={
+              <SelectAnswer
+                name="cancel_in_portal"
+                value={cancelWhere}
+                onValueChange={setCancelWhere}
+                ariaLabel="Where customers can cancel"
+                options={[
+                  { value: "portal", label: "In the portal and in your app" },
+                  { value: "app", label: "Only in your app" },
+                ]}
+              />
+            }
+            consequence={
+              cancelWhere === "app"
+                ? "The portal does not show Cancel. Customers cancel only from the cancel steps that your app opens."
+                : "The portal shows Cancel on each subscription."
+            }
+          />
+          <SettingRow
+            placement="end"
             label="Ask for a reason when a customer cancels in the portal"
             help={
               <>
@@ -433,6 +531,19 @@ export function PortalFields({
               />
             }
           />
+          {/* Default offers: the rules on the Retention rules page come first. */}
+          <div className="bg-muted/40 px-5 py-3">
+            <p className="m-0 text-sm font-medium">Default offers</p>
+            <p className="m-0 mt-1 text-sm text-muted-foreground">
+              The offers below are the default offers. A customer who starts to cancel sees them
+              when no retention rule applies. To show other offers to some customers, create a rule
+              on the{" "}
+              <Link href={`${base}/retention`} className="text-primary hover:underline">
+                Retention rules page
+              </Link>
+              .
+            </p>
+          </div>
           <SwitchRow
             name="retention_pause"
             label="Offer a pause before the customer cancels"
@@ -528,6 +639,49 @@ export function PortalFields({
             onChange={setRetOnce}
             on="A customer gets offers until they take one."
             off="A customer sees the offers each time they start to cancel."
+          />
+          <SwitchRow
+            name="cancel_show_lost_benefits"
+            label="Show what the customer loses"
+            help="The last cancel step lists the features of their plan."
+            checked={lostBenefits}
+            onChange={setLostBenefits}
+            on="The last cancel step lists the plan features."
+            off="The last cancel step does not list plan features."
+          />
+          <SettingRow
+            label="Products customers leave for"
+            help="When a customer selects a reason in the competitor category, the portal asks which product. The customer selects a name from this list, or selects Other and types a name. With no list, the customer types the name."
+            control={<CompetitorList items={d.cancelCompetitors} />}
+          />
+          <SettingRow
+            label="Cancel flow titles"
+            help="Leave a field empty to use the built-in text."
+            control={
+              <div className="flex w-full flex-col gap-2 sm:w-80">
+                <Input
+                  name="cancel_copy_reason_title"
+                  defaultValue={d.cancelReasonTitle}
+                  placeholder="Why do you want to cancel?"
+                  maxLength={80}
+                  aria-label="Reason step title"
+                />
+                <Input
+                  name="cancel_copy_offers_title"
+                  defaultValue={d.cancelOffersTitle}
+                  placeholder="Before you go"
+                  maxLength={80}
+                  aria-label="Offers step title"
+                />
+                <Input
+                  name="cancel_copy_confirm_title"
+                  defaultValue={d.cancelConfirmTitle}
+                  placeholder="Cancel your subscription?"
+                  maxLength={80}
+                  aria-label="Confirm step title"
+                />
+              </div>
+            }
           />
         </div>
         <SwitchRow

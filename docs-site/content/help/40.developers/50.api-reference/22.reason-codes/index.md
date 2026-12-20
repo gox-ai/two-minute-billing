@@ -1,5 +1,5 @@
 ---
-title: "Reason Codes"
+title: "Reason Codes API"
 description: "The list an operator picks from when cancelling, refunding or writing something off."
 seo:
   title: "Reason Codes API reference"

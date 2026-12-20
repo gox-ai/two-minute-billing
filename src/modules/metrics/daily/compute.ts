@@ -28,6 +28,8 @@ import {
   type SnapshotMrrCache,
   type SnapshotPlanRow,
   type SnapshotRow,
+  currencyOn,
+  loadLedgerAt,
 } from "../snapshots";
 import { bookScopes, subscriptionInScope } from "../book-scope";
 import { resolvePlanProductIds } from "../plan-of";
@@ -89,6 +91,7 @@ import {
   USAGE_READINGS,
   USAGE_SUMS,
 } from "./usage-measures";
+import type { LifetimeCarry } from "./lifetime-carry";
 import {
   computeRevenueMeasures,
   REVENUE_MEASURE_DIMS,
@@ -733,6 +736,8 @@ export async function computeMetricPeriod(
     cache?: SnapshotMrrCache;
     /** Customers per book slice (`book-scope.ts`). Gates pass a small one to force slicing. */
     sliceCustomers?: number;
+    /** All-time running totals shared across a run's days (`lifetime-carry.ts`). */
+    carry?: LifetimeCarry;
   } = {},
 ): Promise<MetricDailyRow[]> {
   if (!paired) assertRegistryImplemented();
@@ -755,6 +760,8 @@ export async function computeMetricPeriod(
   const bookFlows: Array<[MeasureDef, BookFlowImpl]> = [];
   const customerFlows: MeasureDef[] = [];
   let invoiceMeasures = false;
+  // Only the per-grain pair: `computeInvoiceMeasures` then skips every other invoice read.
+  let invoicePerGrainOnly = true;
   let paymentMeasures = false;
   let cardMeasures = false;
   let scheduledMeasures = false;
@@ -772,8 +779,11 @@ export async function computeMetricPeriod(
     const impl = implFor(m);
     // The delegated groups first: each is one call over one read, whatever it declares.
     if ("dims" in impl) {
-      if (impl.source === "invoices") invoiceMeasures = true;
-      else if (impl.source === "payment_methods") cardMeasures = true;
+      if (impl.source === "invoices") {
+        invoiceMeasures = true;
+        if (!(INVOICE_PER_GRAIN_MEASURES as readonly string[]).includes(m.id))
+          invoicePerGrainOnly = false;
+      } else if (impl.source === "payment_methods") cardMeasures = true;
       else if (impl.source === "disputes") disputeMeasures = true;
       else if (impl.source === "credits") creditMeasures = true;
       else if (impl.source === "usage") usageMeasures = true;
@@ -1175,7 +1185,16 @@ export async function computeMetricPeriod(
 
   // ── Invoices and receivables ──────────────────────────────────────────────────────────
   if (invoiceMeasures) {
-    rows.push(...(await computeInvoiceMeasures({ tx, businessId, from, toExclusive, now })));
+    rows.push(
+      ...(await computeInvoiceMeasures({
+        tx,
+        businessId,
+        from,
+        toExclusive,
+        now,
+        perGrainOnly: invoicePerGrainOnly,
+      })),
+    );
   }
 
   // ── The gateway log and the applied cash ──────────────────────────────────────────────
@@ -1195,16 +1214,41 @@ export async function computeMetricPeriod(
     rows.push(...(await computeDisputeMeasures({ tx, businessId, from, toExclusive, now })));
   }
   if (creditMeasures) {
-    rows.push(...(await computeCreditMeasures({ tx, businessId, from, toExclusive, now })));
+    rows.push(
+      ...(await computeCreditMeasures({
+        tx,
+        businessId,
+        from,
+        toExclusive,
+        now,
+        ...(opts.carry ? { carry: opts.carry.credits } : {}),
+      })),
+    );
   }
   if (usageMeasures) {
     rows.push(...(await computeUsageMeasures({ tx, businessId, from, toExclusive, now })));
   }
   if (orderMeasures) {
-    rows.push(...(await computeOrderMeasures({ tx, businessId, from, toExclusive })));
+    rows.push(
+      ...(await computeOrderMeasures({
+        tx,
+        businessId,
+        from,
+        toExclusive,
+        ...(opts.carry ? { carry: opts.carry.orders } : {}),
+      })),
+    );
   }
   if (revenueMeasures) {
-    rows.push(...(await computeRevenueMeasures({ tx, businessId, from, toExclusive })));
+    rows.push(
+      ...(await computeRevenueMeasures({
+        tx,
+        businessId,
+        from,
+        toExclusive,
+        ...(opts.carry ? { carry: opts.carry.revenue } : {}),
+      })),
+    );
   }
   // ── The derived ratios ────────────────────────────────────────────────────────────────
   // Last, because they divide what the groups above measure — and they store BOTH halves.
@@ -1248,9 +1292,11 @@ async function bookMeasures(
   const total = (measure: string, currency: string, value: bigint) =>
     totals.push({ measure, dim: "", dimValue: "", currency, value });
   const book = await readBook(tx, businessId, cache);
+  // Bucketed like the snapshots: by the currency each row last moved MRR in by `at`.
+  const ledger = await loadLedgerAt(tx, businessId, at, cache);
   const byCurrency = new Map<string, BookRow[]>();
   for (const s of book) {
-    const ccy = s.currency.toUpperCase();
+    const ccy = currencyOn(ledger, s.id, s.currency);
     const list = byCurrency.get(ccy);
     if (list) list.push(s);
     else byCurrency.set(ccy, [s]);

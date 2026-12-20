@@ -203,6 +203,7 @@ const sha256 = (v: string) => createHash("sha256").update(v).digest("hex");
  * Answers only while the session's `embed_origin` is still on its business's list. Reads
  * through the system connection: the caller is the storefront, before any tenant is known.
  */
+/** A preview session (0577) carries the dashboard's own origin, set by the API, never by a caller. */
 export async function resolveFrameAncestor(credential: string): Promise<string | null> {
   const q = (() => {
     if (/^cstk_[A-Za-z0-9_-]{16,128}$/.test(credential))
@@ -213,10 +214,10 @@ export async function resolveFrameAncestor(credential: string): Promise<string |
         where s.public_id = ${credential} and s.embed_origin = any(b.embed_origins) limit 1`;
     if (/^pstk_[A-Za-z0-9_-]{16,128}$/.test(credential))
       return sql`select s.embed_origin from portal_sessions s join businesses b on b.id = s.business_id
-        where s.access_token_hash = ${sha256(credential)} and s.embed_origin = any(b.embed_origins) limit 1`;
+        where s.access_token_hash = ${sha256(credential)} and (s.embed_origin = any(b.embed_origins) or s.preview) limit 1`;
     if (/^psess_[A-Za-z0-9]{1,64}$/.test(credential))
       return sql`select s.embed_origin from portal_sessions s join businesses b on b.id = s.business_id
-        where s.public_id = ${credential} and s.embed_origin = any(b.embed_origins) limit 1`;
+        where s.public_id = ${credential} and (s.embed_origin = any(b.embed_origins) or s.preview) limit 1`;
     return null;
   })();
   if (!q) return null;

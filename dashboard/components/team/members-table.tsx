@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/table";
 import { EmptyState } from "@/components/states";
 import { InviteDialog } from "@/components/team/invite-dialog";
+import { needsStepUp, useStepUp } from "@/components/account/step-up";
 import { initials } from "@/components/patterns/record-page";
 import { fmtDate, fmtDateTime } from "@/lib/format-date";
 import { useDisplayTz } from "@/components/business-tz";
@@ -70,6 +71,7 @@ export function TeamMembersTable({
   actorIsOwner: boolean;
 }) {
   const router = useRouter();
+  const { ask: askStepUp } = useStepUp();
   /**
    * The ORGANIZATION's zone, not UTC. Team is an org-scoped screen — it spans every
    * business in the account — so `useDisplayTz()` resolves business → organization → UTC
@@ -126,15 +128,23 @@ export function TeamMembersTable({
     if (role === roleValue(member)) return;
     setShown((s) => ({ ...s, [member.id]: role }));
     setPendingId(member.id);
-    try {
-      const res = await changeMemberRoleAction(member.id, role);
+    const settle = (res: { ok: boolean; error?: string }) => {
       if (res.ok) {
+        setShown((s) => ({ ...s, [member.id]: role }));
         toast.success(`Role changed for ${member.email}.`);
         router.refresh();
       } else {
         setShown((s) => ({ ...s, [member.id]: roleValue(member) }));
         toast.error(res.error ?? "We could not change the role.");
       }
+    };
+    try {
+      const res = await changeMemberRoleAction(member.id, role);
+      if (!res.ok && needsStepUp(res) && askStepUp) {
+        // Owner and admin need a fresh identity check. Show the old role until it is done.
+        setShown((s) => ({ ...s, [member.id]: roleValue(member) }));
+        askStepUp(async () => settle(await changeMemberRoleAction(member.id, role)));
+      } else settle(res);
     } finally {
       setPendingId(null);
     }

@@ -31,9 +31,11 @@ import { sweepStorefrontVisits } from "@/modules/storefront-analytics/retention"
 import { sweepEmailEngagement } from "@/modules/emails/engagement-retention";
 import { sweepApiServerErrors } from "@/modules/ops/api-errors";
 import { runRemindersPass } from "@/modules/subscriptions/reminders";
+import { sendWinbackEmails } from "@/modules/retention/winback-email";
 import { sendCheckoutReminders } from "@/modules/checkout/reminders";
-import { deliverPending } from "@/modules/webhooks/outbox";
+import { deliverPending, runCappedDrain, wakeWebhookPools } from "@/modules/webhooks/outbox";
 import { deliverPendingEmails } from "@/modules/emails/outbox";
+import { defaultPriorityFor, withBacklogPriority } from "@/platform/job-priority";
 // Side-effect: registers the integrations sink (HubSpot + push partners) in the worker process.
 import "@/modules/integrations/sink";
 import { deliverPendingIntegrations } from "@/modules/integrations/outbox";
@@ -153,6 +155,8 @@ export const TICK_PASSES = [
   "parked_dunning",
   "parked_dunning_reminders",
   "checkout_reminders",
+  // The win-back email, N days after a subscription ended: businesses that switched it on only.
+  "winback_emails",
   "cn_payout_retries",
   "reap_transfers",
   "reap_idempotency_keys",
@@ -545,6 +549,13 @@ export async function runBillingClockTickOnce(
           (r) => ({ reminded: r.reminded, failed: r.errors.length }),
         );
         if (checkoutRemind) errors.push(...checkoutRemind.errors);
+        // Win-back emails (W8): businesses that switched them on only.
+        const winbackEmails = await runPass(
+          "winback_emails",
+          () => sendWinbackEmails(now),
+          (r) => ({ emailed: r.emailed, failed: r.errors.length }),
+        );
+        if (winbackEmails) errors.push(...winbackEmails.errors);
         // Retry CN payouts whose gateway refund declined (refunds_payable outstanding).
         const cnPayouts = await runPass(
           "cn_payout_retries",
@@ -978,6 +989,9 @@ function tracedTask(name: string, task: Task): Task {
   };
 }
 
+/** `number_receipts` batches per run before it queues the next run. */
+const RECEIPT_BATCHES_PER_RUN = 10;
+
 const tasks: Record<string, Task> = {
   billing_clock_tick: async (_payload, helpers) => {
     // TL-4: a REAL tick must EXCLUDE time-travelled businesses — their clock is
@@ -1100,10 +1114,17 @@ const tasks: Record<string, Task> = {
     const p = payload as { organizationId: string; businessId: string };
     const { numberUnnumberedReceipts } = await import("@/modules/receipts/service");
     await runWithEventContext({ source: "scheduled_job", actor: "billing_clock" }, async () => {
-      while (
-        (await numberUnnumberedReceipts(p.organizationId, p.businessId)) >=
-        config.INVOICE_NUMBER_BATCH
-      );
+      // A bounded run that queues its successor (backlog priority), so a large backlog gives
+      // its slot back to renewals between runs instead of holding it until caught up.
+      for (let batch = 0; ; batch++) {
+        const n = await numberUnnumberedReceipts(p.organizationId, p.businessId);
+        if (n < config.INVOICE_NUMBER_BATCH) return;
+        if (batch + 1 >= RECEIPT_BATCHES_PER_RUN) {
+          const { requestReceiptNumbering } = await import("@/modules/receipts/number-queue");
+          requestReceiptNumbering(p.organizationId, p.businessId);
+          return;
+        }
+      }
     });
   },
 
@@ -1342,20 +1363,27 @@ const tasks: Record<string, Task> = {
     log.info("notification retention swept", { event: "notification_retention", ...r });
   },
 
+  // The commit nudge has no queue, so it runs in the shared pool ahead of renewals: the cap in
+  // `runCappedDrain` bounds how many slots subscribers' latency can hold.
+  // With the delivery pool on, a pass would only race the pool for rows and hold a job slot on
+  // slow subscribers again: the nudge wakes this process's pool, and is a no-op without one.
   webhook_outbox_nudge: async () => {
-    const { timeTravelledBusinessIds } = await import("@/modules/time-travel/service");
-    const excludeBusinessIds = await timeTravelledBusinessIds();
-    const { runWithClockScope } = await import("@/platform/clock");
-    await runWithClockScope({ excludeBusinessIds }, async () => {
-      const r = await deliverPending(new Date());
-      if (r.attempted > 0) {
-        log.info("webhook outbox nudged", {
-          attempted: r.attempted,
-          delivered: r.delivered,
-          failed: r.failed,
-          circuitOpen: r.circuitOpen,
-        });
-      }
+    if (wakeWebhookPools() || config.WEBHOOK_DELIVERY_POOL === "TRUE") return;
+    await runCappedDrain(async () => {
+      const { timeTravelledBusinessIds } = await import("@/modules/time-travel/service");
+      const excludeBusinessIds = await timeTravelledBusinessIds();
+      const { runWithClockScope } = await import("@/platform/clock");
+      await runWithClockScope({ excludeBusinessIds }, async () => {
+        const r = await deliverPending(new Date());
+        if (r.attempted > 0) {
+          log.info("webhook outbox nudged", {
+            attempted: r.attempted,
+            delivered: r.delivered,
+            failed: r.failed,
+            circuitOpen: r.circuitOpen,
+          });
+        }
+      });
     });
   },
 
@@ -1680,6 +1708,17 @@ const tasks: Record<string, Task> = {
     });
   },
 
+  /** A completed self-serve sign-up, posted to our team's chat. */
+  signup_notice_send: async (payload, helpers) => {
+    const p = payload as import("@/modules/auth/signup-notice").SignupNoticeJob | null;
+    if (!p?.organization) throw new Error("signup_notice_send: payload needs organization");
+    const { sendSignupNotice } = await import("@/modules/auth/signup-notice");
+    await sendSignupNotice(p, {
+      attempts: helpers.job.attempts,
+      maxAttempts: helpers.job.max_attempts,
+    });
+  },
+
   /** Price-change mail to each organization's price managers (model-prices/notices.ts). */
   model_price_notices: async () => {
     const { runModelPriceNotices } = await import("@/modules/model-prices/notices");
@@ -1779,9 +1818,10 @@ export const taskList: Record<string, Task> = Object.fromEntries(
  * `billing` runs everything (what production deploys). `clock` and `reports` split it in two
  * for a multi-server deployment: reporting folds the whole book and must not share a heap or a
  * crash with renewals. `collect` charges batch-numbered renewal invoices: gateway-bound, so it
- * runs apart from renewals instead of competing with them for job slots.
+ * runs apart from renewals instead of competing with them for job slots. `webhooks` runs the
+ * webhook delivery pool (`modules/webhooks/pool.ts`), and the nudge only to wake it.
  */
-export type WorkerRole = "billing" | "clock" | "reports" | "collect";
+export type WorkerRole = "billing" | "clock" | "reports" | "collect" | "webhooks";
 
 /** Reporting, sync and housekeeping work, which a renewal never waits on. */
 const REPORT_TASKS = new Set([
@@ -1806,7 +1846,10 @@ const EVERY_ROLE = new Set(["ops_release_stranded_locks"]);
 // `collect` runs no queued task of its own: it runs the collection pump (`collect-pump.ts`).
 const roleOf = (task: string): WorkerRole => (REPORT_TASKS.has(task) ? "reports" : "clock");
 const forRole = (role: WorkerRole, task: string): boolean =>
-  role === "billing" || EVERY_ROLE.has(task) || roleOf(task) === role;
+  role === "billing" ||
+  EVERY_ROLE.has(task) ||
+  roleOf(task) === role ||
+  (role === "webhooks" && task === "webhook_outbox_nudge");
 const cronTask = (line: string): string => line.trim().split(/\s+/)[5]!;
 
 const ROLE_TASKS: Record<WorkerRole, string[]> = {
@@ -1814,6 +1857,7 @@ const ROLE_TASKS: Record<WorkerRole, string[]> = {
   clock: Object.keys(tasks).filter((t) => forRole("clock", t)),
   reports: Object.keys(tasks).filter((t) => forRole("reports", t)),
   collect: Object.keys(tasks).filter((t) => forRole("collect", t)),
+  webhooks: Object.keys(tasks).filter((t) => forRole("webhooks", t)),
 };
 
 const BILLING_CRONTAB: string[] = [
@@ -1957,11 +2001,14 @@ const BILLING_CRONTAB: string[] = [
   "*/15 * * * * hubspot_autosync ?max=1&queue=hubspot_sync&jobKey=hubspot_autosync",
 ];
 
+// Report and archive lines queue behind renewals (`platform/job-priority.ts`).
+const CRONTAB_LINES = BILLING_CRONTAB.map(withBacklogPriority);
 const ROLE_CRONTAB: Record<WorkerRole, string[]> = {
-  billing: BILLING_CRONTAB,
-  clock: BILLING_CRONTAB.filter((l) => forRole("clock", cronTask(l))),
-  reports: BILLING_CRONTAB.filter((l) => forRole("reports", cronTask(l))),
-  collect: BILLING_CRONTAB.filter((l) => forRole("collect", cronTask(l))),
+  billing: CRONTAB_LINES,
+  clock: CRONTAB_LINES.filter((l) => forRole("clock", cronTask(l))),
+  reports: CRONTAB_LINES.filter((l) => forRole("reports", cronTask(l))),
+  collect: CRONTAB_LINES.filter((l) => forRole("collect", cronTask(l))),
+  webhooks: CRONTAB_LINES.filter((l) => forRole("webhooks", cronTask(l))),
 };
 
 /** The task list one role may execute. */
@@ -2120,12 +2167,15 @@ export async function startWorker(
 ): Promise<Runner> {
   return run({
     connectionString: queueDatabaseUrl(),
-    // `collect` runs only the stranded-lock sweep here; its concurrency goes to the pump lanes.
+    // `collect` and `webhooks` run little here; their work is the pump / the delivery pool.
     // Idle slots are not free: every job insert wakes each one into a job lookup.
-    concurrency: role === "collect" ? 1 : WORKER_CONCURRENCY,
+    concurrency: role === "collect" || role === "webhooks" ? 1 : WORKER_CONCURRENCY,
     // The runner's own pool (default 10): below concurrency, busy slots wait for a connection
     // to fetch or finish a job. Opened on demand, so a quiet worker holds no more.
-    maxPoolSize: Math.max(10, (role === "collect" ? 1 : WORKER_CONCURRENCY) + 2),
+    maxPoolSize: Math.max(
+      10,
+      (role === "collect" || role === "webhooks" ? 1 : WORKER_CONCURRENCY) + 2,
+    ),
     pollInterval: config.WORKER_POLL_INTERVAL_MS,
     taskList: taskListFor(role),
     // Route graphile-worker's own logging through pino instead of its console
@@ -2183,11 +2233,22 @@ let utilsPromise: Promise<WorkerUtils> | undefined;
 export async function enqueue(
   task: string,
   payload?: unknown,
-  spec?: { jobKey?: string; queueName?: string; maxAttempts?: number; runAt?: Date },
+  spec?: {
+    jobKey?: string;
+    queueName?: string;
+    maxAttempts?: number;
+    runAt?: Date;
+    priority?: number;
+  },
 ): Promise<void> {
   utilsPromise ??= makeWorkerUtils({ connectionString: config.DATABASE_URL });
   const utils = await utilsPromise;
-  await utils.addJob(task, stampTracePayload(payload) as object | undefined, spec);
+  // Backlog tasks queue behind renewals unless the caller says otherwise.
+  const priority = spec?.priority ?? defaultPriorityFor(task);
+  await utils.addJob(task, stampTracePayload(payload) as object | undefined, {
+    ...spec,
+    ...(priority !== undefined ? { priority } : {}),
+  });
 }
 
 /** Wake the notification delivery drain now instead of at the next minute. */

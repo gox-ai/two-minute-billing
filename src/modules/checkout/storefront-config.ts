@@ -94,6 +94,17 @@ export interface StorefrontConfig {
    */
   paymentFormEarly: boolean;
   /**
+   * Default FALSE. A one-time purchase paid in INR through Razorpay shows UPI app buttons
+   * (GPay, PhonePe, Paytm) on phones: a tap opens the app, with no Razorpay window. Cards
+   * and other methods keep Razorpay's window.
+   */
+  upiAppButtons: boolean;
+  /**
+   * Default FALSE. The same purchases on a computer show a single-use UPI QR on the page
+   * (RazorPay QR Codes), which the buyer scans with a phone. Cards keep Razorpay's window.
+   */
+  upiQrOnComputers: boolean;
+  /**
    * Default null. Fallback `return_url` for `POST /checkout/v1/setup`, which otherwise
    * requires one on every call. An explicit `return_url` on the call always wins over this
    * default — it only fills the gap when the caller sends none.
@@ -136,6 +147,13 @@ export interface StorefrontConfig {
    * above and still the same rule.
    */
   allowCancelSubscription: boolean;
+  /**
+   * Where the customer may cancel when `allowCancelSubscription` is on. Default TRUE: the
+   * portal shows Cancel, as before. False keeps cancelling to the business's own app: only a
+   * portal link made for the cancel flow (`action: "cancel_flow"`) may cancel, and only the
+   * subscription it names.
+   */
+  cancelInPortal: boolean;
   /**
    * WHEN a buyer-initiated cancellation takes effect. Default `end_of_term`.
    *
@@ -192,6 +210,12 @@ export interface StorefrontConfig {
    * without vaulting; `always` vaults first and charges the saved method.
    */
   oneTimeSavePaymentMethod: "never" | "always" | "ask";
+  /**
+   * A card the gateway takes one-time but cannot charge automatically (Razorpay: American
+   * Express). `pay_each_invoice` (default): the buyer pays the first invoice with it, and the
+   * subscription renews by invoice with automatic collection off. `refuse`: they use another card.
+   */
+  cardsWithoutAutopay: "pay_each_invoice" | "refuse";
   /** Show the buyer their usage so far on metered subscriptions. Default TRUE. */
   portalShowUsage: boolean;
   /** Also show the projected usage at window end. Default FALSE: a projection reads as a promise. */
@@ -244,6 +268,16 @@ export interface StorefrontConfig {
   retentionContactUrl: string | null;
   /** A customer who took an offer before is not offered one again. */
   retentionOfferOnce: boolean;
+  /** The cancel confirm step lists what the customer loses (the plan's features). */
+  cancelShowLostBenefits: boolean;
+  /** After a competitor reason, the portal asks which product (these names, plus Other). */
+  cancelCompetitors: string[];
+  /** The cancel flow's titles; null = the built-in text. */
+  cancelCopy: {
+    reasonTitle: string | null;
+    offersTitle: string | null;
+    confirmTitle: string | null;
+  };
   // ── Portal access (Phase 4) ──
   /** The signed-out portal offers "email me a code" (a typed code, never a link). */
   portalEmailCode: boolean;
@@ -285,12 +319,15 @@ export const DEFAULT_STOREFRONT_CONFIG: StorefrontConfig = {
   collectPoNumber: false,
   fillExportStreet: false,
   paymentFormEarly: false,
+  upiAppButtons: false,
+  upiQrOnComputers: false,
   defaultReturnUrl: null,
   defaultCancelUrl: null,
   allowInvoiceDownload: true,
   allowInvoicePayment: true,
   allowRemovePaymentMethod: true,
   allowCancelSubscription: false,
+  cancelInPortal: true,
   cancelTiming: "end_of_term",
   allowPauseResume: false,
   allowReactivate: false,
@@ -302,6 +339,7 @@ export const DEFAULT_STOREFRONT_CONFIG: StorefrontConfig = {
   skipRenewalLimit: 3,
   portalLinkErrorHtml: null,
   oneTimeSavePaymentMethod: "ask",
+  cardsWithoutAutopay: "pay_each_invoice",
   portalShowUsage: true,
   portalShowUsageProjection: false,
   checkoutLayout: "steps",
@@ -329,6 +367,9 @@ export const DEFAULT_STOREFRONT_CONFIG: StorefrontConfig = {
   retentionCoupon: null,
   retentionContactUrl: null,
   retentionOfferOnce: true,
+  cancelShowLostBenefits: false,
+  cancelCompetitors: [],
+  cancelCopy: { reasonTitle: null, offersTitle: null, confirmTitle: null },
   portalEmailCode: false,
   portalLinkHours: null,
   portalEmailLinkDays: null,
@@ -385,12 +426,15 @@ interface StoredStorefrontConfig {
   collect_po_number?: unknown;
   fill_export_street?: unknown;
   payment_form_early?: unknown;
+  upi_app_buttons?: unknown;
+  upi_qr_on_computers?: unknown;
   default_return_url?: unknown;
   default_cancel_url?: unknown;
   allow_invoice_download?: unknown;
   allow_invoice_payment?: unknown;
   allow_remove_payment_method?: unknown;
   allow_cancel_subscription?: unknown;
+  cancel_in_portal?: unknown;
   cancel_timing?: unknown;
   allow_pause_resume?: unknown;
   allow_reactivate?: unknown;
@@ -402,6 +446,7 @@ interface StoredStorefrontConfig {
   skip_renewal_limit?: unknown;
   portal_link_error_html?: unknown;
   one_time_save_payment_method?: unknown;
+  cards_without_autopay?: unknown;
   portal_show_usage?: unknown;
   portal_show_usage_projection?: unknown;
   checkout_layout?: unknown;
@@ -429,6 +474,9 @@ interface StoredStorefrontConfig {
   retention_coupon?: unknown;
   retention_contact_url?: unknown;
   retention_offer_once?: unknown;
+  cancel_show_lost_benefits?: unknown;
+  cancel_competitors?: unknown;
+  cancel_copy?: unknown;
   portal_email_code?: unknown;
   portal_link_hours?: unknown;
   portal_email_link_days?: unknown;
@@ -503,6 +551,8 @@ export function resolveStorefrontConfig(
     collectPoNumber: flag(raw?.collect_po_number, DEFAULT_STOREFRONT_CONFIG.collectPoNumber),
     fillExportStreet: flag(raw?.fill_export_street, DEFAULT_STOREFRONT_CONFIG.fillExportStreet),
     paymentFormEarly: flag(raw?.payment_form_early, DEFAULT_STOREFRONT_CONFIG.paymentFormEarly),
+    upiAppButtons: flag(raw?.upi_app_buttons, DEFAULT_STOREFRONT_CONFIG.upiAppButtons),
+    upiQrOnComputers: flag(raw?.upi_qr_on_computers, DEFAULT_STOREFRONT_CONFIG.upiQrOnComputers),
     defaultReturnUrl: sanitizeUrl(raw?.default_return_url),
     defaultCancelUrl: sanitizeUrl(raw?.default_cancel_url),
     // `flag` checks the literal type, so only an explicit `false` withdraws a permission —
@@ -523,6 +573,7 @@ export function resolveStorefrontConfig(
       raw?.allow_cancel_subscription,
       DEFAULT_STOREFRONT_CONFIG.allowCancelSubscription,
     ),
+    cancelInPortal: flag(raw?.cancel_in_portal, DEFAULT_STOREFRONT_CONFIG.cancelInPortal),
     // Checked against the literal values, never coerced: an unrecognised string must fall
     // back to `end_of_term` rather than being read as "immediately", because the two
     // differ by a term's revenue.
@@ -561,6 +612,10 @@ export function resolveStorefrontConfig(
       raw?.one_time_save_payment_method === "ask"
         ? raw.one_time_save_payment_method
         : DEFAULT_STOREFRONT_CONFIG.oneTimeSavePaymentMethod,
+    cardsWithoutAutopay:
+      raw?.cards_without_autopay === "refuse" || raw?.cards_without_autopay === "pay_each_invoice"
+        ? raw.cards_without_autopay
+        : DEFAULT_STOREFRONT_CONFIG.cardsWithoutAutopay,
     portalShowUsage: flag(raw?.portal_show_usage, DEFAULT_STOREFRONT_CONFIG.portalShowUsage),
     portalShowUsageProjection: flag(
       raw?.portal_show_usage_projection,
@@ -641,6 +696,29 @@ export function resolveStorefrontConfig(
       raw?.retention_offer_once,
       DEFAULT_STOREFRONT_CONFIG.retentionOfferOnce,
     ),
+    cancelShowLostBenefits: flag(
+      raw?.cancel_show_lost_benefits,
+      DEFAULT_STOREFRONT_CONFIG.cancelShowLostBenefits,
+    ),
+    cancelCompetitors: Array.isArray(raw?.cancel_competitors)
+      ? [
+          ...new Set(
+            (raw!.cancel_competitors as unknown[])
+              .filter((x): x is string => typeof x === "string" && !!x.trim() && x.length <= 60)
+              .map((x) => x.trim()),
+          ),
+        ].slice(0, 20)
+      : [],
+    cancelCopy: (() => {
+      const c = (raw?.cancel_copy ?? null) as Record<string, unknown> | null;
+      const t = (v: unknown) =>
+        typeof v === "string" && v.trim() && v.length <= 80 ? v.trim() : null;
+      return {
+        reasonTitle: t(c?.reason_title),
+        offersTitle: t(c?.offers_title),
+        confirmTitle: t(c?.confirm_title),
+      };
+    })(),
     portalEmailCode: flag(raw?.portal_email_code, DEFAULT_STOREFRONT_CONFIG.portalEmailCode),
     portalLinkHours: boundedInt(raw?.portal_link_hours, 1, 24),
     portalEmailLinkDays: boundedInt(raw?.portal_email_link_days, 1, 14),

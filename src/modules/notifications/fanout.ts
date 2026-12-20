@@ -6,7 +6,7 @@
  * A clock row can carry `payload.items` (one clock run, one kind and business): a recipient
  * gets the items that pass their settings as one message, a list when more than one passes.
  */
-import { and, eq, inArray, lte, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { events, notificationDeliveries, notificationQueue, notifications } from "@db/schema";
 import { systemDb, withTenant, type Tx } from "@/platform/db";
 import { config } from "@/platform/config";
@@ -62,31 +62,61 @@ export interface FanoutResult {
   deliveries: number;
 }
 
-export async function fanOutPending(now = new Date()): Promise<FanoutResult> {
-  const ranked = systemDb
-    .select({
-      id: notificationQueue.id,
-      nextAttemptAt: notificationQueue.nextAttemptAt,
-      rn: sql<number>`row_number() over (
-        partition by ${notificationQueue.businessId}
-        order by ${notificationQueue.nextAttemptAt}, ${notificationQueue.id}
-      )`.as("rn"),
-    })
-    .from(notificationQueue)
-    .where(
-      and(
-        eq(notificationQueue.status, "pending"),
-        lte(notificationQueue.nextAttemptAt, now),
-        scanBusinessFilter(notificationQueue.businessId),
-      ),
+/**
+ * The due queue rows to claim: each business's oldest up to its fair share, oldest overall
+ * first, at most one scan's worth. Businesses with pending rows are found by skipping through
+ * `notification_queue_pending_business_idx` (one probe per business), and each business's rows
+ * are an index range. The earlier `row_number()` over every pending row sorted the whole backlog
+ * on every drain: 1.4–8.4 s a call during a 1M-subscription month start (scale test
+ * 2026-12-03). Organization-level rows (no business) are picked only in an unscoped tick, as
+ * the business scan filter excluded them before.
+ */
+async function pickDue(now: Date): Promise<Array<{ id: string }>> {
+  const at = now.toISOString();
+  const share = config.TICK_FAIR_SHARE_PER_BUSINESS;
+  // Unaliased below, so the filter's `notification_queue.business_id` names the lateral's row.
+  const scope = scanBusinessFilter(notificationQueue.businessId);
+  return (await systemDb.execute(sql`
+    with recursive biz as (
+      (select business_id from notification_queue
+        where status = 'pending' and business_id is not null
+        order by business_id limit 1)
+      union all
+      select (select nq.business_id from notification_queue nq
+               where nq.status = 'pending' and nq.business_id > biz.business_id
+               order by nq.business_id limit 1)
+        from biz where biz.business_id is not null
+    ),
+    picked as (
+      select q.id, q.next_attempt_at
+        from biz k
+        cross join lateral (
+          select notification_queue.id, notification_queue.next_attempt_at from notification_queue
+           where notification_queue.status = 'pending'
+             and notification_queue.business_id = k.business_id
+             and notification_queue.next_attempt_at <= ${at}::timestamptz
+             ${scope ? sql`and ${scope}` : sql``}
+           order by notification_queue.next_attempt_at, notification_queue.id
+           limit ${share}) q
+       where k.business_id is not null
+      ${
+        scope
+          ? sql``
+          : sql`union all
+      (select nq.id, nq.next_attempt_at from notification_queue nq
+        where nq.status = 'pending' and nq.business_id is null
+          and nq.next_attempt_at <= ${at}::timestamptz
+        order by nq.next_attempt_at, nq.id
+        limit ${share})`
+      }
     )
-    .as("ranked");
-  const picked = await systemDb
-    .select({ id: ranked.id })
-    .from(ranked)
-    .where(lte(ranked.rn, config.TICK_FAIR_SHARE_PER_BUSINESS))
-    .orderBy(ranked.nextAttemptAt)
-    .limit(config.TICK_SCAN_LIMIT);
+    select id from picked order by next_attempt_at, id limit ${config.TICK_SCAN_LIMIT}`)) as unknown as Array<{
+    id: string;
+  }>;
+}
+
+export async function fanOutPending(now = new Date()): Promise<FanoutResult> {
+  const picked = await pickDue(now);
   const out: FanoutResult = {
     claimed: 0,
     done: 0,

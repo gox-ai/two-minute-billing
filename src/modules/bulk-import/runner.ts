@@ -37,6 +37,7 @@ import { StagedSource, type StagedInput, type StagedRow } from "./source";
 import { HISTORY_ENTITIES, IMPORT_ENTITIES, type ImportEntity } from "./templates";
 import type { RunRow } from "./runs";
 import { performUndo, UndoRefusedError } from "./undo";
+import { OPERATOR_JOB_PRIORITY } from "@/platform/job-priority";
 
 const log = createLogger("bulk-import");
 
@@ -831,7 +832,7 @@ export async function requeueStalledImports(now: Date): Promise<number> {
           ? "import_undo"
           : "import_run";
     await systemDb.execute(
-      sql`select graphile_worker.add_job(${task}, json_build_object('run', ${r.id}::text), max_attempts => 5, job_key => ${`${task}:${r.id}`})`,
+      sql`select graphile_worker.add_job(${task}, json_build_object('run', ${r.id}::text), max_attempts => 5, job_key => ${`${task}:${r.id}`}, priority => ${OPERATOR_JOB_PRIORITY}::int)`,
     );
   }
   return rows.length;

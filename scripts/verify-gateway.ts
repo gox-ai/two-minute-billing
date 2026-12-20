@@ -11,6 +11,8 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { buildApp } from "@/index";
+import { providerFetch } from "@/providers/http";
+import { OutboundTargetError } from "@/platform/outbound";
 import { newTraceId, withTraceContext } from "@/platform/trace";
 import { closeDb, withTenant } from "@/platform/db";
 import { runWithClockScope } from "@/platform/clock";
@@ -1247,7 +1249,9 @@ ok("C1: get after delete → 404", gone.status === 404);
   const mutableConfig = config as {
     ADVERTISED_API_URL?: string;
     GATEWAY_WEBHOOK_BASE_URL?: string;
+    RAZORPAY_API_BASE: string;
   };
+  const savedRzpBase = mutableConfig.RAZORPAY_API_BASE;
   const savedBase = mutableConfig.ADVERTISED_API_URL;
   const savedGatewayBase = mutableConfig.GATEWAY_WEBHOOK_BASE_URL;
   mutableConfig.GATEWAY_WEBHOOK_BASE_URL = undefined;
@@ -1460,12 +1464,14 @@ ok("C1: get after delete → 404", gone.status === 404);
         promoted[WEBHOOK_SECRET_FALLBACK.kind] === "previous",
     );
 
-    // Account create over HTTP registers straight away, best effort.
+    // Account create over HTTP registers straight away, best effort. The API refuses
+    // `api_base`, so these accounts reach the stub through the deployment default instead.
+    mutableConfig.RAZORPAY_API_BASE = stubBase;
     const createRzp = (label: string) =>
       api("POST", `/v1/businesses/${wBiz.publicId}/gateway_accounts`, {
         gateway_key: "razorpay",
         label,
-        credentials: stubCredentials(`rzp_test_${label}`),
+        credentials: { key_id: `rzp_test_${label}`, key_secret: "s" },
       });
     const endpointOf = (gwa: string) =>
       getWebhookEndpointInfo({
@@ -1613,6 +1619,7 @@ ok("C1: get after delete → 404", gone.status === 404);
     globalThis.fetch = realFetch;
     mutableConfig.ADVERTISED_API_URL = savedBase;
     mutableConfig.GATEWAY_WEBHOOK_BASE_URL = savedGatewayBase;
+    mutableConfig.RAZORPAY_API_BASE = savedRzpBase;
   }
 }
 
@@ -4220,6 +4227,47 @@ ok("C1: get after delete → 404", gone.status === 404);
   ok(
     "0183: the database itself refuses a second row for the same provider instrument",
     rawDupe === "rejected",
+  );
+
+  // The same card re-added under a NEW gateway customer (an imported card whose old
+  // customer we never held) adopts the row by fingerprint. Token and customer must move
+  // together: the new token with the old customer was refused on every charge.
+  await withTenant(orgId, (tx) =>
+    tx
+      .update(paymentMethods)
+      .set({ instrumentFingerprint: "fp_readded_card" })
+      .where(eq(paymentMethods.id, firstRow.id)),
+  );
+  const readded = await persistVaultedPaymentMethod({
+    organizationId: orgId,
+    businessId: biz.id,
+    customer: setupCus,
+    vaulted: {
+      providerKey: firstRow.providerKey as ProviderPaymentMethodRef["providerKey"],
+      providerPaymentMethodId: "pm_readded_XXXXXXXX01",
+      providerCustomerId: "cus_readded_XXXXXX01",
+      display: { type: "card", instrumentFingerprint: "fp_readded_card" },
+    },
+    gatewayAccountId: firstRow.gatewayAccountId,
+  });
+  ok(
+    "a re-added card takes the new token AND the new gateway customer",
+    readded.id === firstRow.id &&
+      readded.providerPaymentMethodId === "pm_readded_XXXXXXXX01" &&
+      readded.providerCustomerId === "cus_readded_XXXXXX01",
+    `pm=${readded.providerPaymentMethodId} cus=${readded.providerCustomerId}`,
+  );
+  // Later checks use this row as it was.
+  await withTenant(orgId, (tx) =>
+    tx
+      .update(paymentMethods)
+      .set({
+        providerPaymentMethodId: firstRow.providerPaymentMethodId,
+        providerCustomerId: firstRow.providerCustomerId,
+        instrumentFingerprint: firstRow.instrumentFingerprint,
+        metadata: firstRow.metadata,
+      })
+      .where(eq(paymentMethods.id, firstRow.id)),
   );
 
   // The third challenge mode end-to-end: the engine persists whatever descriptor the
@@ -7119,6 +7167,32 @@ ok("C1: get after delete → 404", gone.status === 404);
   ok(
     "#42: (measured) …while a NEW key gets through, so the operation is not stranded",
     retryFreshKey.status === 200 || retryFreshKey.status === 201,
+  );
+}
+
+// ── SSRF: no tenant-chosen gateway host, and never a private address ─────────
+{
+  const viaApi = await api("POST", `/v1/businesses/${testBiz.publicId}/gateway_accounts`, {
+    gateway_key: "razorpay",
+    label: "SSRF",
+    credentials: {
+      key_id: "rzp_test_XXXXXXXXXXXX01",
+      key_secret: "s",
+      api_base: "http://127.0.0.1:1",
+    },
+  });
+  ok("SSRF-1: the API refuses credentials.api_base (400)", viaApi.status === 400);
+  const refused = await providerFetch({
+    gatewayKey: "razorpay",
+    operation: "ssrf_probe",
+    method: "GET",
+    url: "http://127.0.0.1:1/v1/orders",
+    headers: {},
+  }).catch((e: unknown) => e);
+  ok(
+    "SSRF-2: a gateway call to a private address is refused before it is sent",
+    refused instanceof OutboundTargetError,
+    String(refused),
   );
 }
 

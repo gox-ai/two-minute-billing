@@ -251,6 +251,8 @@ export interface CheckoutView {
    * 403 otherwise, and a box that refuses is worse than no box.
    */
   allow_coupons: boolean;
+  /** Codes the buyer may still enter (absent on older engines: no limit shown). */
+  coupon_codes_left?: number;
   /** Code → why completion would refuse it; those codes are left out of every figure. */
   coupon_refusals?: Record<string, string>;
   /**
@@ -350,6 +352,16 @@ export interface CheckoutView {
     capture_method?: "manual";
   } | null;
   wallets_first?: boolean;
+  /**
+   * `upi_app_buttons`: phones show UPI app buttons for this purchase (INR through RazorPay).
+   * `key_id` is RazorPay's public key. Null or absent = off.
+   */
+  upi_apps?: { key_id: string; phones: boolean; computers: boolean } | null;
+  /**
+   * Card brands the gateway takes once but cannot charge automatically (Razorpay: `amex`).
+   * The buyer may pay the first invoice with one and pay each next invoice. Null = not offered.
+   */
+  pay_once_offer?: { brands: string[]; gateway_accounts?: Record<string, string[]> } | null;
   /** What the buyer must agree to before paying (storefront settings). */
   consent?: {
     recurring_text: string | null;
@@ -558,13 +570,15 @@ export interface CheckoutComplete {
  * handshake.
  */
 export interface CheckoutNextAction {
-  mode: "redirect" | "checkout" | "client_secret" | "sdk" | "form_post";
+  mode: "redirect" | "checkout" | "client_secret" | "sdk" | "form_post" | "upi_qr";
   approvalUrl?: string;
   clientSecret?: string;
   publishableKey?: string;
   checkout?: RazorpayCheckoutDescriptor;
   sdk?: GatewaySdkDescriptor;
   formPost?: FormPostDescriptor;
+  /** mode: 'upi_qr' — a single-use UPI QR to show; `closesAt` is Unix seconds. */
+  upiQr?: { imageUrl: string; closesAt: number | null };
 }
 
 /**
@@ -615,6 +629,8 @@ export interface CheckoutCustomerInput {
   shipping_address?: CheckoutAddressInput;
   /** The buyer's own registration number (GSTIN for India). Prints on their invoices. */
   tax_registration_number?: string;
+  /** Saved before the name (the engine skips only name fields): a UPI QR can show early. */
+  partial?: boolean;
 }
 
 export interface CheckoutAddressInput {
@@ -828,6 +844,10 @@ export interface CheckoutCompletion {
   paymentIntent?: string;
   /** The buyer's PO number, when the business collects one. */
   poNumber?: string;
+  /** Pay by a UPI QR on the page (a computer, `upi_apps` set). */
+  upiQr?: boolean;
+  /** Pay the first invoice once with this card brand (`pay_once_offer`); no card is saved. */
+  payOnce?: string;
   /** What the buyer ticked; the engine checks it against the page's consent block. */
   consent?: CheckoutConsentPost;
   /** Turnstile token, sent once the engine has asked for a bot check. */
@@ -894,6 +914,8 @@ export const checkoutComplete = async (
             : {}),
       ...(completion.paymentIntent ? { payment_intent: completion.paymentIntent } : {}),
       ...(completion.poNumber ? { po_number: completion.poNumber } : {}),
+      ...(completion.upiQr ? { upi_qr: true } : {}),
+      ...(completion.payOnce ? { pay_once: completion.payOnce } : {}),
       ...(completion.consent ? { consent: completion.consent } : {}),
       ...(completion.botCheckToken ? { bot_check_token: completion.botCheckToken } : {}),
       ...(completion.clientResult ? { client_result: completion.clientResult } : {}),
@@ -1052,3 +1074,11 @@ export const checkoutRecordView = (
     method: "POST",
     body,
   });
+
+/** Whether a card the buyer just tried for the setup is one this checkout takes once (amex). */
+export const checkoutCardCheck = (token: CheckoutAuth, paymentId: string) =>
+  checkoutFetch<{ object: "checkout_card_check"; pay_once_brand: string | null }>(
+    token,
+    "/checkout/v1/setup/card-check",
+    { method: "POST", body: { payment_id: paymentId } },
+  );

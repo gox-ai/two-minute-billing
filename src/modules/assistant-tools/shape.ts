@@ -6,15 +6,26 @@
  * instructions in them, and none of them is ever meaningful billing data.
  */
 
-// Zero-width + joiners, bidi overrides/isolates, word joiner..invisible plus, BOM.
-const INVISIBLE = /[​-‏‪-‮⁠-⁤⁦-⁩﻿]|[\u{E0000}-\u{E007F}]/gu;
+// Format characters (\p{Cf}: zero-width, bidi marks and overrides, tags, soft hyphen), private
+// use, variation selectors (they can encode arbitrary bytes) and the blank fillers. None is
+// ever meaningful billing data; all of them can hide instructions (pentest M-L1).
+const INVISIBLE =
+  /[\p{Cf}\p{Co}\u034F\u115F\u1160\u17B4\u17B5\u180B-\u180F\u3164\uFE00-\uFE0F\uFFA0]|[\u{E0100}-\u{E01EF}]/gu;
 
+// Live portal and checkout links sign a buyer in: a tool result must never carry one to a
+// model, a stored chat or a connected app (pentest A-L3).
+const BUYER_TOKENS = /\b(?:pstk|cstk|psst)_[A-Za-z0-9_-]{8,}/g;
+
+const clean = (text: string) =>
+  text.replace(INVISIBLE, "").replace(BUYER_TOKENS, "[removed sign-in link]");
+
+/** Strips invisible characters and live buyer sign-in tokens, from keys and values alike. */
 export function stripInvisible<T>(value: T): T {
-  if (typeof value === "string") return value.replace(INVISIBLE, "") as T;
+  if (typeof value === "string") return clean(value) as T;
   if (Array.isArray(value)) return value.map(stripInvisible) as T;
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value)) out[k] = stripInvisible(v);
+    for (const [k, v] of Object.entries(value)) out[clean(k)] = stripInvisible(v);
     return out as T;
   }
   return value;

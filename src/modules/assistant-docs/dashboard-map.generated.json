@@ -492,8 +492,8 @@
       "One-time sales",
       "Collections",
       "Views",
-      "Close setup steps",
-      "load sample data",
+      "Setup",
+      "View all steps",
       "Open search",
       "Close",
       "Install Two Minute Billing",
@@ -689,6 +689,8 @@
           "One-time sales",
           "Collections",
           "Views",
+          "Setup",
+          "View all steps",
           "Open search",
           "Close",
           "Install Two Minute Billing",
@@ -862,13 +864,9 @@
           "Refunds on orders",
           "Order revenue by product"
         ]
-      },
-      {
-        "title": "Finish setup",
-        "controls": ["Close setup steps", "load sample data"]
       }
     ],
-    "headings": ["Finish setup", "Install the app"]
+    "headings": ["Install the app"]
   },
   {
     "route": "/businesses/{business}/activity",
@@ -6825,6 +6823,54 @@
     "headings": []
   },
   {
+    "route": "/businesses/{business}/get-started",
+    "scope": "biz",
+    "label": "Get started",
+    "section": "Get started",
+    "controls": [
+      "Customer",
+      "Subscription",
+      "First invoice",
+      "View emails",
+      "View events",
+      "Change how you bill",
+      "load sample data",
+      "1. Run this in your project's terminal",
+      "2. Then ask your agent",
+      "Import your data"
+    ],
+    "groups": [
+      {
+        "title": null,
+        "controls": ["Customer", "Subscription", "First invoice"]
+      },
+      {
+        "title": "See it work",
+        "controls": ["View emails", "View events"]
+      },
+      {
+        "title": "Set up how you bill",
+        "controls": ["Change how you bill", "load sample data"]
+      },
+      {
+        "title": "Set up billing in your product with a coding agent",
+        "controls": ["1. Run this in your project's terminal", "2. Then ask your agent"]
+      },
+      {
+        "title": "Move your data",
+        "controls": ["Import your data"]
+      }
+    ],
+    "headings": [
+      "See it work",
+      "Set up how you bill",
+      "Go live",
+      "Connect your app with the API",
+      "Set up billing in your product with a coding agent",
+      "Move your data"
+    ]
+  },
+  {
     "route": "/businesses/{business}/imports",
     "scope": "biz",
     "label": "Import and export data",
@@ -8714,6 +8760,7 @@
     "label": "Cancellations",
     "section": "Reports",
     "controls": [
+      "See what the cancel flow saved",
       "Businesses",
       "Portfolio",
       "Current",
@@ -8750,6 +8797,7 @@
       {
         "title": null,
         "controls": [
+          "See what the cancel flow saved",
           "Businesses",
           "Portfolio",
           "Current",
@@ -9374,10 +9422,7 @@
       "Cancellations",
       "Save rate",
       "Settings, Customer portal",
-      "Started to cancel",
-      "Saw an offer",
-      "Took an offer",
-      "Saved",
+      "View the Retention report",
       "No tracked visits in this period",
       "All countries",
       "All devices"
@@ -9421,7 +9466,7 @@
       },
       {
         "title": "Plan changes and cancellations",
-        "controls": ["Started to cancel", "Saw an offer", "Took an offer", "Saved"]
+        "controls": ["View the Retention report"]
       }
     ],
     "headings": [
@@ -9434,8 +9479,6 @@
       "Why customers delete a method",
       "Plan changes and cancellations",
       "Cancel flow",
-      "Offers taken",
-      "Cancellation reasons",
       "Portal sections viewed",
       "Countries",
       "Devices",
@@ -9495,6 +9538,103 @@
       }
     ],
     "headings": ["Dunning outcomes", "By outcome", "Active recoveries"]
+  },
+  {
+    "route": "/businesses/{business}/reports/retention",
+    "scope": "biz",
+    "label": "Retention report",
+    "section": "Reports",
+    "controls": [
+      "Retention rules",
+      "Businesses",
+      "Portfolio",
+      "Current",
+      "Performance",
+      "Period",
+      "Compare to the previous period",
+      "Last 7 days",
+      "Last 28 days",
+      "Last 90 days",
+      "This month",
+      "Last month",
+      "All plans",
+      "All rules",
+      "Default offers",
+      "All reasons",
+      "Customers and staff",
+      "Customer",
+      "Staff",
+      "retention report",
+      "Flows opened",
+      "Save rate",
+      "Customers saved",
+      "Saved MRR",
+      "Saved MRR after discounts",
+      "Cancellations",
+      "Cancelled",
+      "Group comments",
+      "Search comments",
+      "Search",
+      "Clear search"
+    ],
+    "groups": [
+      {
+        "title": null,
+        "controls": [
+          "Retention rules",
+          "Businesses",
+          "Portfolio",
+          "Current",
+          "Performance",
+          "Period",
+          "Compare to the previous period",
+          "Last 7 days",
+          "Last 28 days",
+          "Last 90 days",
+          "This month",
+          "Last month",
+          "All plans",
+          "All rules",
+          "Default offers",
+          "All reasons",
+          "Customers and staff",
+          "Customer",
+          "Staff",
+          "retention report",
+          "Flows opened",
+          "Save rate",
+          "Customers saved",
+          "Saved MRR",
+          "Saved MRR after discounts",
+          "Cancellations"
+        ]
+      },
+      {
+        "title": "Saved and cancelled each week",
+        "controls": ["Cancelled"]
+      },
+      {
+        "title": "Comment groups",
+        "controls": ["Group comments"]
+      },
+      {
+        "title": "What customers wrote",
+        "controls": ["Search comments", "Search", "Clear search"]
+      }
+    ],
+    "headings": [
+      "Saved and cancelled each week",
+      "From open to saved",
+      "Reasons",
+      "Offers",
+      "Win-back",
+      "Rules",
+      "Rule tests",
+      "Products customers left for",
+      "Taken by customers and by staff",
+      "Comment groups",
+      "What customers wrote"
+    ]
   },
   {
     "route": "/businesses/{business}/reports/sales",
@@ -11189,6 +11329,7 @@
       "https://…",
       "Tax registration number",
       "Default HSN/SAC code",
+      "Get started",
       "Invoice issued by",
       "This business",
       "The organization (registered entity)",
@@ -11242,6 +11383,10 @@
         ]
       },
       {
+        "title": "How you bill",
+        "controls": ["Get started"]
+      },
+      {
         "title": "Invoice issuer",
         "controls": ["Invoice issued by", "This business", "The organization (registered entity)"]
       },
@@ -11279,6 +11424,7 @@
     ],
     "headings": [
       "Identity",
+      "How you bill",
       "Invoice issuer",
       "Time zone",
       "Reporting calendar",
@@ -11374,6 +11520,8 @@
       "One page",
       "Steps",
       "Show the payment form at once",
+      "Show UPI app buttons on phones",
+      "Show a UPI QR code on computers",
       "Check for bots after failed payments",
       "Off",
       "After 1 failure",
@@ -11389,6 +11537,9 @@
       "Ask the customer",
       "Always",
       "Never",
+      "American Express cards",
+      "Customer pays each invoice",
+      "Not accepted",
       "Hide zero-value line items",
       "Collect a PO number at checkout",
       "Checkout and portal fields",
@@ -11406,6 +11557,7 @@
       "Consent",
       "Coupon codes",
       "One-time purchases",
+      "American Express",
       "Line items",
       "Redirect defaults",
       "Embed on your website",
@@ -11426,6 +11578,7 @@
           "Consent",
           "Coupon codes",
           "One-time purchases",
+          "American Express",
           "Line items",
           "Redirect defaults",
           "Embed on your website"
@@ -11438,7 +11591,9 @@
           "Checkout layout",
           "One page",
           "Steps",
-          "Show the payment form at once"
+          "Show the payment form at once",
+          "Show UPI app buttons on phones",
+          "Show a UPI QR code on computers"
         ]
       },
       {
@@ -11468,6 +11623,10 @@
         "controls": ["Save the customer's payment method", "Ask the customer", "Always", "Never"]
       },
       {
+        "title": "Cards that cannot pay automatically",
+        "controls": ["American Express cards", "Customer pays each invoice", "Not accepted"]
+      },
+      {
         "title": "Checkout",
         "controls": [
           "Hide zero-value line items",
@@ -11494,6 +11653,7 @@
       "Consent at checkout",
       "Coupon codes",
       "One-time purchases",
+      "Cards that cannot pay automatically",
       "Checkout",
       "Embed on your website"
     ]
@@ -12294,6 +12454,7 @@
       "Dunning period",
       "Final action for the invoice",
       "Final action for the subscription",
+      "When an unpaid invoice is paid later",
       "Future and trial subscriptions",
       "Dunning for future and trial subscriptions",
       "One-time invoices",
@@ -12319,6 +12480,8 @@
       "Void the invoice",
       "Write off (bad debt, credit note)",
       "Reverse (paid, order-cancellation credit note)",
+      "Undo the end action",
+      "Keep the end action",
       "Cancel now",
       "Cancel at the end of the term",
       "Pause",
@@ -12355,6 +12518,8 @@
           "Void the invoice",
           "Write off (bad debt, credit note)",
           "Reverse (paid, order-cancellation credit note)",
+          "Undo the end action",
+          "Keep the end action",
           "Cancel now",
           "Cancel at the end of the term",
           "Pause",
@@ -12408,7 +12573,8 @@
         "controls": [
           "Dunning period",
           "Final action for the invoice",
-          "Final action for the subscription"
+          "Final action for the subscription",
+          "When an unpaid invoice is paid later"
         ]
       },
       {
@@ -12476,6 +12642,7 @@
       "Dunning period",
       "Final action for the invoice",
       "Final action for the subscription",
+      "When an unpaid invoice is paid later",
       "Future and trial subscriptions",
       "Dunning for future and trial subscriptions",
       "One-time invoices",
@@ -12501,6 +12668,8 @@
       "Void the invoice",
       "Write off (bad debt, credit note)",
       "Reverse (paid, order-cancellation credit note)",
+      "Undo the end action",
+      "Keep the end action",
       "Cancel now",
       "Cancel at the end of the term",
       "Pause",
@@ -12538,6 +12707,8 @@
           "Void the invoice",
           "Write off (bad debt, credit note)",
           "Reverse (paid, order-cancellation credit note)",
+          "Undo the end action",
+          "Keep the end action",
           "Cancel now",
           "Cancel at the end of the term",
           "Pause",
@@ -12597,7 +12768,8 @@
         "controls": [
           "Dunning period",
           "Final action for the invoice",
-          "Final action for the subscription"
+          "Final action for the subscription",
+          "When an unpaid invoice is paid later"
         ]
       },
       {
@@ -12664,6 +12836,7 @@
       "Dunning period",
       "Final action for the invoice",
       "Final action for the subscription",
+      "When an unpaid invoice is paid later",
       "Future and trial subscriptions",
       "Dunning for future and trial subscriptions",
       "One-time invoices",
@@ -12689,6 +12862,8 @@
       "Void the invoice",
       "Write off (bad debt, credit note)",
       "Reverse (paid, order-cancellation credit note)",
+      "Undo the end action",
+      "Keep the end action",
       "Cancel now",
       "Cancel at the end of the term",
       "Pause",
@@ -12725,6 +12900,8 @@
           "Void the invoice",
           "Write off (bad debt, credit note)",
           "Reverse (paid, order-cancellation credit note)",
+          "Undo the end action",
+          "Keep the end action",
           "Cancel now",
           "Cancel at the end of the term",
           "Pause",
@@ -12784,7 +12961,8 @@
         "controls": [
           "Dunning period",
           "Final action for the invoice",
-          "Final action for the subscription"
+          "Final action for the subscription",
+          "When an unpaid invoice is paid later"
         ]
       },
       {
@@ -13110,6 +13288,7 @@
       "Resume reminder",
       "Payment due reminder",
       "Checkout reminder",
+      "Win-back offer",
       "Pre-debit notification",
       "Credit top-up debit notice",
       "Send invoice",
@@ -13181,6 +13360,7 @@
           "Resume reminder",
           "Payment due reminder",
           "Checkout reminder",
+          "Win-back offer",
           "Pre-debit notification",
           "Credit top-up debit notice",
           "Send invoice",
@@ -13263,6 +13443,7 @@
       "Resume reminder",
       "Payment due reminder",
       "Checkout reminder",
+      "Win-back offer",
       "Pre-debit notification",
       "Credit top-up debit notice",
       "Send invoice",
@@ -13342,14 +13523,23 @@
     "scope": "biz",
     "label": "Suppressed addresses",
     "section": "Email notifications",
-    "controls": ["No suppressed addresses", "Amazon SES settings", "Remove"],
+    "controls": [
+      "No suppressed addresses",
+      "Amazon SES settings",
+      "Remove",
+      "No address unsubscribed from offers"
+    ],
     "groups": [
       {
         "title": "Suppressed addresses",
         "controls": ["No suppressed addresses", "Amazon SES settings", "Remove"]
+      },
+      {
+        "title": "Unsubscribed from offers",
+        "controls": ["No address unsubscribed from offers"]
       }
     ],
-    "headings": ["Suppressed addresses"]
+    "headings": ["Suppressed addresses", "Unsubscribed from offers"]
   },
   {
     "route": "/businesses/{business}/settings/emails/templates/{type}",
@@ -13933,6 +14123,7 @@
       "Custom fields",
       "Metadata rules",
       "Reason codes",
+      "Retention rules",
       "Import and export data",
       "Transfer and sample data",
       "Audit log",
@@ -13977,6 +14168,7 @@
           "Custom fields",
           "Metadata rules",
           "Reason codes",
+          "Retention rules",
           "Import and export data",
           "Transfer and sample data",
           "Audit log",
@@ -14090,6 +14282,8 @@
       "https://… or mailto:…",
       "Link address",
       "Link to the customer’s billing portal",
+      "Product name",
+      "Add product",
       "Billing rules",
       "Let customers change their plan",
       "Seat changes",
@@ -14121,10 +14315,14 @@
       "When a customer's cancellation takes effect",
       "At the end of the current term",
       "Immediately",
+      "Where customers can cancel",
+      "In the portal and in your app",
+      "Only in your app",
       "Ask for a reason when a customer cancels in the portal",
       "Optional",
       "Required",
       "Do not ask",
+      "Retention rules page",
       "Offer a pause before the customer cancels",
       "Pause length",
       "No end date",
@@ -14138,6 +14336,15 @@
       "https://",
       "Contact page URL",
       "Make each offer one time per customer",
+      "Show what the customer loses",
+      "Products customers leave for",
+      "Cancel flow titles",
+      "Why do you want to cancel?",
+      "Reason step title",
+      "Before you go",
+      "Offers step title",
+      "Cancel your subscription?",
+      "Confirm step title",
       "Let customers pause and resume",
       "Let customers skip a renewal",
       "Most renewals a customer can skip in 12 months",
@@ -14173,6 +14380,7 @@
       "Customers can",
       "Plan changes",
       "Self-serve cancel",
+      "Where customers cancel",
       "Pay now with a new card",
       "Last payment method deleted",
       "Expired portal link",
@@ -14188,10 +14396,13 @@
           "https://… or mailto:…",
           "Link address",
           "Link to the customer’s billing portal",
+          "Product name",
+          "Add product",
           "Billing rules",
           "Customers can",
           "Plan changes",
           "Self-serve cancel",
+          "Where customers cancel",
           "Pay now with a new card",
           "Last payment method deleted",
           "Expired portal link"
@@ -14242,10 +14453,14 @@
           "When a customer's cancellation takes effect",
           "At the end of the current term",
           "Immediately",
+          "Where customers can cancel",
+          "In the portal and in your app",
+          "Only in your app",
           "Ask for a reason when a customer cancels in the portal",
           "Optional",
           "Required",
           "Do not ask",
+          "Retention rules page",
           "Offer a pause before the customer cancels",
           "Pause length",
           "No end date",
@@ -14259,6 +14474,15 @@
           "https://",
           "Contact page URL",
           "Make each offer one time per customer",
+          "Show what the customer loses",
+          "Products customers leave for",
+          "Cancel flow titles",
+          "Why do you want to cancel?",
+          "Reason step title",
+          "Before you go",
+          "Offers step title",
+          "Cancel your subscription?",
+          "Confirm step title",
           "Let customers pause and resume",
           "Let customers skip a renewal",
           "Most renewals a customer can skip in 12 months",
@@ -14342,10 +14566,20 @@
     "section": "Settings",
     "controls": [
       "The cancel dialog offers the built-in reasons",
+      "No category",
       "Save",
       "Delete",
+      "Text",
+      "Yes or no",
+      "e.g. Which product did you switch to?",
+      "Key (optional)",
+      "Required",
+      "Remove",
+      "Add question",
+      "Save questions",
       "e.g. Switched to another product",
       "Code (optional)",
+      "Category for a new cancellation reason",
       "Create"
     ],
     "groups": [
@@ -14353,10 +14587,20 @@
         "title": null,
         "controls": [
           "The cancel dialog offers the built-in reasons",
+          "No category",
           "Save",
           "Delete",
+          "Text",
+          "Yes or no",
+          "e.g. Which product did you switch to?",
+          "Key (optional)",
+          "Required",
+          "Remove",
+          "Add question",
+          "Save questions",
           "e.g. Switched to another product",
           "Code (optional)",
+          "Category for a new cancellation reason",
           "Create"
         ]
       }
@@ -14442,6 +14686,113 @@
       }
     ],
     "headings": ["Days before", "Payments, pauses and cards"]
+  },
+  {
+    "route": "/businesses/{business}/settings/retention",
+    "scope": "biz",
+    "label": "Retention rules",
+    "section": "Settings",
+    "controls": [
+      "Create rule",
+      "Edit",
+      "Delete",
+      "Change on the Customer portal page",
+      "No end date",
+      "At least",
+      "Under",
+      "Offer a pause",
+      "Pause length",
+      "The customer selects the length",
+      "Offer a cheaper plan",
+      "Cheaper plan",
+      "No plan offer",
+      "Offer a coupon",
+      "Coupon",
+      "No coupon offer",
+      "Offer “Contact us”",
+      "https://",
+      "Rule",
+      "Name",
+      "Price-sensitive annual customers",
+      "Applies when",
+      "Cancel reason",
+      "Reason category",
+      "Months subscribed, at least",
+      "Months subscribed, fewer than",
+      "Fewer than",
+      "Monthly recurring revenue",
+      "Total paid",
+      "Plan",
+      "Billing period",
+      "Subscription status",
+      "Offers",
+      "Test this rule",
+      "Control group (no offers)",
+      "Add a Variant B",
+      "Variant B share",
+      "Enabled",
+      "Delete this retention rule?",
+      "Subscription",
+      "Select a subscription…",
+      "No reason given",
+      "Cancel flow preview"
+    ],
+    "groups": [
+      {
+        "title": null,
+        "controls": [
+          "No end date",
+          "At least",
+          "Under",
+          "Offer a pause",
+          "Pause length",
+          "The customer selects the length",
+          "Offer a cheaper plan",
+          "Cheaper plan",
+          "No plan offer",
+          "Offer a coupon",
+          "Coupon",
+          "No coupon offer",
+          "Offer “Contact us”",
+          "https://",
+          "Rule",
+          "Name",
+          "Price-sensitive annual customers",
+          "Applies when",
+          "Cancel reason",
+          "Reason category",
+          "Months subscribed, at least",
+          "Months subscribed, fewer than",
+          "Fewer than",
+          "Monthly recurring revenue",
+          "Total paid",
+          "Plan",
+          "Billing period",
+          "Subscription status",
+          "Offers",
+          "Test this rule",
+          "Control group (no offers)",
+          "Add a Variant B",
+          "Variant B share",
+          "Enabled",
+          "Delete this retention rule?",
+          "Delete"
+        ]
+      },
+      {
+        "title": "Rules",
+        "controls": ["Create rule", "Edit", "Delete", "Change on the Customer portal page"]
+      },
+      {
+        "title": "Test a subscription",
+        "controls": ["Subscription", "Select a subscription…", "Cancel reason", "No reason given"]
+      },
+      {
+        "title": "Cancel flow preview",
+        "controls": ["Cancel flow preview"]
+      }
+    ],
+    "headings": ["Rules", "Test a subscription", "Cancel flow preview"]
   },
   {
     "route": "/businesses/{business}/settings/tax",
@@ -14563,6 +14914,74 @@
       }
     ],
     "headings": ["Limit tiers", "Plan alerts", "Usage widget"]
+  },
+  {
+    "route": "/businesses/{business}/settings/winback",
+    "scope": "biz",
+    "label": "Win-back offers",
+    "section": "Settings",
+    "controls": [
+      "Create offer",
+      "Edit",
+      "Delete",
+      "Delete this win-back offer?",
+      "Offer",
+      "Name",
+      "Price leavers, plan still running",
+      "Coupon",
+      "Select a coupon",
+      "Offer open for",
+      "Offer open for, days",
+      "Next offer after",
+      "Next offer after, months",
+      "Show in the customer portal",
+      "Email the offer after the customer cancels",
+      "Send emails",
+      "Send emails, days after the customer cancels",
+      "Applies when",
+      "Subscription",
+      "Days since the cancel or the end",
+      "Cancel reason",
+      "Reason category",
+      "Months subscribed",
+      "Plan",
+      "Enabled"
+    ],
+    "groups": [
+      {
+        "title": null,
+        "controls": [
+          "Delete this win-back offer?",
+          "Delete",
+          "Offer",
+          "Name",
+          "Price leavers, plan still running",
+          "Coupon",
+          "Select a coupon",
+          "Offer open for",
+          "Offer open for, days",
+          "Next offer after",
+          "Next offer after, months",
+          "Show in the customer portal",
+          "Email the offer after the customer cancels",
+          "Send emails",
+          "Send emails, days after the customer cancels",
+          "Applies when",
+          "Subscription",
+          "Days since the cancel or the end",
+          "Cancel reason",
+          "Reason category",
+          "Months subscribed",
+          "Plan",
+          "Enabled"
+        ]
+      },
+      {
+        "title": "Offers",
+        "controls": ["Create offer", "Edit", "Delete"]
+      }
+    ],
+    "headings": ["Offers"]
   },
   {
     "route": "/businesses/{business}/subscriptions",
@@ -15158,6 +15577,8 @@
       "Subscription ID",
       "Remove scheduled cancellation",
       "Pricing was high",
+      "Switched to another product",
+      "Missing features I need",
       "Pausing, will come back",
       "Complicated to use",
       "Product has issues",
@@ -15188,6 +15609,9 @@
       "Bill nothing",
       "Grant until the end",
       "Stop granting at the cancel request",
+      "Pause instead",
+      "Talk to us",
+      "Months to pause",
       "Cancel immediately",
       "Cancel on a specific date",
       "Cancel at end of subscription billing term",
@@ -15404,6 +15828,8 @@
           "Subscription ID",
           "Remove scheduled cancellation",
           "Pricing was high",
+          "Switched to another product",
+          "Missing features I need",
           "Pausing, will come back",
           "Complicated to use",
           "Product has issues",
@@ -15434,6 +15860,9 @@
           "Bill nothing",
           "Grant until the end",
           "Stop granting at the cancel request",
+          "Pause instead",
+          "Talk to us",
+          "Months to pause",
           "Cancel immediately",
           "Cancel on a specific date",
           "Cancel at end of subscription billing term",
@@ -17358,9 +17787,11 @@
       "We could not load your plan",
       "We could not open the billing portal",
       "Your organization is read-only",
-      "Your plan is active",
+      "Your paid plan is active",
       "Live mode is off",
-      "You billed more than your plan covers this month"
+      "You billed more than the top step this month",
+      "You billed more than the Free plan covers this month",
+      "Start the paid plan"
     ],
     "groups": [
       {
@@ -17369,17 +17800,22 @@
           "We could not load your plan",
           "We could not open the billing portal",
           "Your organization is read-only",
-          "Your plan is active",
+          "Your paid plan is active",
           "Live mode is off",
-          "You billed more than your plan covers this month"
+          "You billed more than the top step this month",
+          "You billed more than the Free plan covers this month"
         ]
       },
       {
         "title": "Plan and billing",
         "controls": ["This setting is not available", "Go to settings"]
+      },
+      {
+        "title": "Prices",
+        "controls": ["Start the paid plan"]
       }
     ],
-    "headings": ["Plan and billing", "Current plan", "Plans"]
+    "headings": ["Plan and billing", "Current plan", "Prices"]
   },
   {
     "route": "/settings/legal",

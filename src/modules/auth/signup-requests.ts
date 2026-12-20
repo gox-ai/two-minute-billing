@@ -16,6 +16,7 @@ import { stampTracePayload } from "@/platform/trace";
 import { resolveMailer } from "@/modules/emails/mailer-resolver";
 import { renderSignupRequestNotice } from "@/modules/emails/templates";
 import { sendSignupInvite } from "./signup";
+import { VOLUME_LABEL } from "./signup-notice";
 
 const log = createLogger("auth.signup-requests");
 
@@ -101,14 +102,6 @@ export async function submitSignupRequest(input: SignupRequestInput): Promise<vo
   }
   log.info("access request received", { request: row.publicId });
 }
-
-const VOLUME_LABEL: Record<string, string> = {
-  none: "not billing yet",
-  under_10k: "under $10K / month",
-  "10k_100k": "$10K–$100K / month",
-  "100k_500k": "$100K–$500K / month",
-  over_500k: "over $500K / month",
-};
 
 /** LEAD_CHAT_WEBHOOK_URL is the deprecated name, read until production renames it. */
 const accessChatUrl = (): string | undefined =>

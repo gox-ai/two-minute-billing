@@ -3142,6 +3142,586 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/businesses/{biz}/winback_offers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List win-back offers
+         * @description The offers in the order that we check them.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WinbackOfferRuleList"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Create a win-back offer
+         * @description A new offer goes last. The first enabled offer that matches a customer is shown. A business can have at most 50 offers.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Safely retry writes — repeats return the original response. If a write FAILED after it had already taken effect, that failure is what repeats: the key is spent, and a new attempt needs a new key. */
+                    "Idempotency-Key"?: string;
+                };
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description The name operators see. */
+                        name: string;
+                        /** @description Who gets the offer. Every key you set must match. An empty object matches every customer who cancelled. */
+                        conditions?: {
+                            /** @description `in_term`: the customer cancelled and the plan still runs to its term end. `ended`: the subscription ended. */
+                            states?: ("in_term" | "ended")[];
+                            /** @description Days since the cancel (`in_term`) or since the end (`ended`). Set `gte`, `lt` or both. */
+                            days_since?: {
+                                /** @description The lowest number of days that matches. */
+                                gte?: number;
+                                /** @description The first number of days that does not match. Above `gte`. */
+                                lt?: number;
+                            };
+                            /** @description Match when the customer gives one of these reason codes. */
+                            reason_codes?: string[];
+                            /** @description Match when the reason code is in one of these categories. */
+                            reason_categories?: ("pricing" | "competitor" | "product" | "support" | "not_needed" | "temporary" | "other")[];
+                            /** @description Match when the subscription is this many months old. Set `gte`, `lt` or both. */
+                            months_subscribed?: {
+                                /** @description The lowest number of months that matches. */
+                                gte?: number;
+                                /** @description The first number of months that does not match. Above `gte`. */
+                                lt?: number;
+                            };
+                            /** @description Match when the subscription's monthly recurring revenue is inside this range. Set `gte_minor`, `lt_minor` or both. */
+                            mrr?: {
+                                /** @description The lowest amount that matches, in minor units. */
+                                gte_minor?: number;
+                                /** @description The first amount that does not match, in minor units. Above `gte_minor`. */
+                                lt_minor?: number;
+                                /** @description The currency of the range (ISO-4217 code). Other currencies do not match. */
+                                currency: string;
+                            };
+                            /** @description Match when the total the customer has paid on the subscription is inside this range. Set `gte_minor`, `lt_minor` or both. */
+                            total_paid?: {
+                                /** @description The lowest amount that matches, in minor units. */
+                                gte_minor?: number;
+                                /** @description The first amount that does not match, in minor units. Above `gte_minor`. */
+                                lt_minor?: number;
+                                /** @description The currency of the range (ISO-4217 code). Other currencies do not match. */
+                                currency: string;
+                            };
+                            /** @description Match when the subscription is on one of these plans (product ids). */
+                            plans?: string[];
+                            /** @description Match when the subscription bills on one of these intervals. */
+                            billing_periods?: ("day" | "week" | "month" | "year")[];
+                            /** @description Match when the customer's metadata has all of these keys with these values. At most 10 keys. */
+                            customer_metadata?: {
+                                [key: string]: string;
+                            };
+                            /** @description Match when the subscription's metadata has all of these keys with these values. At most 10 keys. */
+                            subscription_metadata?: {
+                                [key: string]: string;
+                            };
+                        };
+                        /** @description The coupon code the offer applies. It must be active and not used by the cancel flow. */
+                        coupon: string;
+                        /** @description Days the offer stays open after the customer first sees it. Default 14. */
+                        valid_days?: number;
+                        /** @description Months before a customer who got a win-back offer can get another one. Default 12. */
+                        wait_months?: number;
+                        /** @description Whether the customer portal shows the offer as a banner. Default true. */
+                        show_in_portal?: boolean;
+                        /** @description Days after the customer cancelled to email the offer: one email on each day, while the plan still runs to its term end or after it ended. Sorted, duplicates removed. Null sends no email. Default [1, 3, 5]. A claim, a new subscription or the end of the offer stops the emails. The emails go only when the business switches on the winback_offer email. */
+                        email_days?: number[] | null;
+                        /** @description Deprecated: use email_days. One email day; the first of email_days when read. */
+                        email_after_days?: number | null;
+                        /** @description Whether the offer is in use. Default true. */
+                        enabled?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WinbackOfferRule"];
+                    };
+                };
+                /** @description Invalid body, unknown or cancel-flow coupon, or too many offers */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Idempotency-Key conflict — the key is already in flight, or was reused with a different request payload. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/businesses/{biz}/winback_offers/reorder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reorder win-back offers
+         * @description Sets the order of checks. Send the ids of every offer in the new order.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Safely retry writes — repeats return the original response. If a write FAILED after it had already taken effect, that failure is what repeats: the key is spent, and a new attempt needs a new key. */
+                    "Idempotency-Key"?: string;
+                };
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description The offer ids, first to check first. */
+                        ids: string[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WinbackOfferRuleList"];
+                    };
+                };
+                /** @description Invalid body, or an id is not an offer of this business */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Idempotency-Key conflict — the key is already in flight, or was reused with a different request payload. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/businesses/{biz}/winback_offers/{wbo}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve a win-back offer
+         * @description One offer.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                    /** @description The win-back offer id (`wbo_…`). */
+                    wbo: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WinbackOfferRule"];
+                    };
+                };
+                /** @description No such offer */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        /**
+         * Delete a win-back offer
+         * @description Customers stop getting the offer. An offer already shown stays open until it ends.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Safely retry writes — repeats return the original response. If a write FAILED after it had already taken effect, that failure is what repeats: the key is spent, and a new attempt needs a new key. */
+                    "Idempotency-Key"?: string;
+                };
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                    /** @description The win-back offer id (`wbo_…`). */
+                    wbo: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such offer */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Idempotency-Key conflict — the key is already in flight, or was reused with a different request payload. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /**
+         * Update a win-back offer
+         * @description Changes only the fields you send. An offer already shown keeps its coupon.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Safely retry writes — repeats return the original response. If a write FAILED after it had already taken effect, that failure is what repeats: the key is spent, and a new attempt needs a new key. */
+                    "Idempotency-Key"?: string;
+                };
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                    /** @description The win-back offer id (`wbo_…`). */
+                    wbo: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description The name operators see. */
+                        name?: string;
+                        /** @description Who gets the offer. Every key you set must match. An empty object matches every customer who cancelled. */
+                        conditions?: {
+                            /** @description `in_term`: the customer cancelled and the plan still runs to its term end. `ended`: the subscription ended. */
+                            states?: ("in_term" | "ended")[];
+                            /** @description Days since the cancel (`in_term`) or since the end (`ended`). Set `gte`, `lt` or both. */
+                            days_since?: {
+                                /** @description The lowest number of days that matches. */
+                                gte?: number;
+                                /** @description The first number of days that does not match. Above `gte`. */
+                                lt?: number;
+                            };
+                            /** @description Match when the customer gives one of these reason codes. */
+                            reason_codes?: string[];
+                            /** @description Match when the reason code is in one of these categories. */
+                            reason_categories?: ("pricing" | "competitor" | "product" | "support" | "not_needed" | "temporary" | "other")[];
+                            /** @description Match when the subscription is this many months old. Set `gte`, `lt` or both. */
+                            months_subscribed?: {
+                                /** @description The lowest number of months that matches. */
+                                gte?: number;
+                                /** @description The first number of months that does not match. Above `gte`. */
+                                lt?: number;
+                            };
+                            /** @description Match when the subscription's monthly recurring revenue is inside this range. Set `gte_minor`, `lt_minor` or both. */
+                            mrr?: {
+                                /** @description The lowest amount that matches, in minor units. */
+                                gte_minor?: number;
+                                /** @description The first amount that does not match, in minor units. Above `gte_minor`. */
+                                lt_minor?: number;
+                                /** @description The currency of the range (ISO-4217 code). Other currencies do not match. */
+                                currency: string;
+                            };
+                            /** @description Match when the total the customer has paid on the subscription is inside this range. Set `gte_minor`, `lt_minor` or both. */
+                            total_paid?: {
+                                /** @description The lowest amount that matches, in minor units. */
+                                gte_minor?: number;
+                                /** @description The first amount that does not match, in minor units. Above `gte_minor`. */
+                                lt_minor?: number;
+                                /** @description The currency of the range (ISO-4217 code). Other currencies do not match. */
+                                currency: string;
+                            };
+                            /** @description Match when the subscription is on one of these plans (product ids). */
+                            plans?: string[];
+                            /** @description Match when the subscription bills on one of these intervals. */
+                            billing_periods?: ("day" | "week" | "month" | "year")[];
+                            /** @description Match when the customer's metadata has all of these keys with these values. At most 10 keys. */
+                            customer_metadata?: {
+                                [key: string]: string;
+                            };
+                            /** @description Match when the subscription's metadata has all of these keys with these values. At most 10 keys. */
+                            subscription_metadata?: {
+                                [key: string]: string;
+                            };
+                        };
+                        /** @description The coupon code the offer applies. It must be active and not used by the cancel flow. */
+                        coupon?: string;
+                        /** @description Days the offer stays open after the customer first sees it. Default 14. */
+                        valid_days?: number;
+                        /** @description Months before a customer who got a win-back offer can get another one. Default 12. */
+                        wait_months?: number;
+                        /** @description Whether the customer portal shows the offer as a banner. Default true. */
+                        show_in_portal?: boolean;
+                        /** @description Days after the customer cancelled to email the offer: one email on each day, while the plan still runs to its term end or after it ended. Sorted, duplicates removed. Null sends no email. Default [1, 3, 5]. A claim, a new subscription or the end of the offer stops the emails. The emails go only when the business switches on the winback_offer email. */
+                        email_days?: number[] | null;
+                        /** @description Deprecated: use email_days. One email day; the first of email_days when read. */
+                        email_after_days?: number | null;
+                        /** @description Whether the offer is in use. Default true. */
+                        enabled?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WinbackOfferRule"];
+                    };
+                };
+                /** @description Invalid body, or unknown or cancel-flow coupon */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description No such offer */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Idempotency-Key conflict — the key is already in flight, or was reused with a different request payload. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/v1/businesses/{biz}/customers/{cus}/winback_offer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve a customer's win-back offer
+         * @description The offer this customer would see now, with its figures, or `offer: null`. Records nothing, so your app can call it to decide when to show its own Claim offer button. Show the offer with a portal session made with `action: winback`.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                    /** @description The customer id (`cus_…`). */
+                    cus: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WinbackOffer"];
+                    };
+                };
+                /** @description No such customer */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/businesses/{biz}/winback_report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve the win-back report
+         * @description Offers shown in the date range: how many were shown and claimed, the MRR won back, and the figures per offer.
+         */
+        get: {
+            parameters: {
+                query: {
+                    /**
+                     * Format: date
+                     * @description The first day, YYYY-MM-DD.
+                     */
+                    start: string;
+                    /**
+                     * Format: date
+                     * @description The last day, YYYY-MM-DD.
+                     */
+                    end: string;
+                };
+                header?: never;
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WinbackReport"];
+                    };
+                };
+                /** @description Invalid dates */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/businesses/{biz}/customers/{cus}/spend_limits": {
         parameters: {
             query?: never;
@@ -5133,6 +5713,146 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/businesses/{biz}/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * First-run setup steps
+         * @description The steps this business still needs before it can bill the way `billing_models` says. Each step's `done` reads stored state: an active gateway account that charges the default currency, a default account when several match, the prices, meters and credit units the models need, a customer, and a first bill. With no `billing_models`, the steps are a gateway, any price, a customer and a first bill.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["BusinessSetup"];
+                    };
+                };
+                /** @description No such business */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/businesses/{biz}/setup/hidden": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Hide or show the setup steps for the signed-in member
+         * @description A dashboard preference of one member, kept for the business's test and live mode together. An API key cannot call it: there is no member to keep it for.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Safely retry writes — repeats return the original response. If a write FAILED after it had already taken effect, that failure is what repeats: the key is spent, and a new attempt needs a new key. */
+                    "Idempotency-Key"?: string;
+                };
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description The hidden. */
+                        hidden: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Saved. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /**
+                             * @description The object type; always `business_setup_hidden`.
+                             * @enum {string}
+                             */
+                            object?: "business_setup_hidden";
+                            /** @description The business. */
+                            business?: string;
+                            /** @description The hidden. */
+                            hidden?: boolean;
+                        };
+                    };
+                };
+                /** @description Not a signed-in member, or an invalid body */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description No such business */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Idempotency-Key conflict — the key is already in flight, or was reused with a different request payload. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8161,14 +8881,23 @@ export interface paths {
                          */
                         forward_url?: "/portal" | "/portal?tab=invoices" | "/portal?tab=plan" | "/portal?tab=methods" | "/portal?tab=details";
                         /**
-                         * @description Open the portal on one task. If the business turned the task off, the link opens the portal home. Do not send with forward_url.
+                         * @description Open the portal on one task. `cancel_flow` opens the cancel flow alone, at `/portal/cancel?sub=…`; it needs `object`, like cancel_subscription. If the business turned the task off, the link opens the portal home. Do not send with forward_url.
                          * @enum {string}
                          */
-                        action?: "pay_invoice" | "update_card" | "change_plan" | "cancel_subscription";
-                        /** @description The task's invoice (pay_invoice) or subscription (change_plan, cancel_subscription). It must belong to this customer. */
+                        action?: "pay_invoice" | "update_card" | "change_plan" | "cancel_subscription" | "cancel_flow";
+                        /** @description The task's invoice (pay_invoice) or subscription (change_plan, cancel_subscription, cancel_flow). It must belong to this customer. */
                         object?: string;
                         /** @description How long this link works, in days. Needs link_kind email. Default: the business's email link setting (portal_email_link_days, else 5 days). */
                         link_valid_days?: number;
+                        /** @description Changes the cancel flow for this session only. */
+                        retention?: {
+                            /** @description The cancel flow shows no offers. */
+                            skip_offers?: boolean;
+                            /** @description A coupon code. It becomes the discount offer in the cancel flow. The coupon must be active. */
+                            coupon?: string;
+                            /** @description One line the cancel flow shows above the offer, written by your app. For example: You built 42 reports in the last 30 days. */
+                            note?: string;
+                        };
                         /** @description The one website that may show this portal inside a frame on its own page, as an origin (scheme, host and port), for example `https://app.example.com`. It must be on the business's allowed websites (`PUT /v1/businesses/{biz}/settings/embedding`); a loopback origin is accepted in a test business only. Without it the portal works only as a hosted page. Needs link_kind api. */
                         embed_origin?: string;
                     };
@@ -8184,7 +8913,7 @@ export interface paths {
                         "application/json": components["schemas"]["PortalSessionCreated"];
                     };
                 };
-                /** @description Invalid link_kind, redirect_url, forward_url, link_valid_days or embed_origin */
+                /** @description Invalid link_kind, redirect_url, forward_url, link_valid_days, embed_origin or retention, or the coupon is not active */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -17089,7 +17818,7 @@ export interface paths {
         };
         /**
          * List reason codes, or the offered picker list
-         * @description `?offered=true` (requires `applies_to`) returns enabled codes in order, substituting built-in defaults when the business has defined none — the shape a cancel/refund picker should render.
+         * @description `?offered=true` (requires `applies_to`) returns enabled codes in order, substituting built-in defaults when the business has defined none — the shape a cancel/refund picker should render. Each item carries its `category`.
          */
         get: {
             parameters: {
@@ -17165,6 +17894,27 @@ export interface paths {
                         position?: number;
                         /** @description Whether the reason code is offered. */
                         enabled?: boolean;
+                        /** @description Cancellation reasons only. True: your team can pick it, but the customer's cancel flow does not offer it. Default false. */
+                        staff_only?: boolean;
+                        /** @description Cancellation reasons only. Up to 3 follow-up questions that the customer's cancel flow asks after this reason. A refund reason cannot have questions. The list replaces the old one. */
+                        questions?: ({
+                            /** @description The key of the answer. Unique in the reason. */
+                            key: string;
+                            /** @description The question that the customer sees. */
+                            label: string;
+                            /**
+                             * @description `text` is a free answer. `yes_no` is a yes or no.
+                             * @enum {string}
+                             */
+                            kind: "text" | "yes_no";
+                            /** @description True: the customer must answer before they continue. */
+                            required: boolean;
+                        })[];
+                        /**
+                         * @description The group of the reason. Retention rules can match on it. Null means none.
+                         * @enum {string}
+                         */
+                        category?: "pricing" | "competitor" | "product" | "support" | "not_needed" | "temporary" | "other" | null;
                     };
                 };
             };
@@ -17261,7 +18011,7 @@ export interface paths {
         };
         options?: never;
         head?: never;
-        /** Edit a reason code (label/position/enabled) */
+        /** Edit a reason code (label, position, enabled, category, staff_only) */
         patch: {
             parameters: {
                 query?: never;
@@ -17286,6 +18036,27 @@ export interface paths {
                         position?: number;
                         /** @description Whether the reason code is offered. */
                         enabled?: boolean;
+                        /** @description Cancellation reasons only. True: your team can pick it, but the customer's cancel flow does not offer it. Default false. */
+                        staff_only?: boolean;
+                        /** @description Cancellation reasons only. Up to 3 follow-up questions that the customer's cancel flow asks after this reason. A refund reason cannot have questions. The list replaces the old one. */
+                        questions?: ({
+                            /** @description The key of the answer. Unique in the reason. */
+                            key: string;
+                            /** @description The question that the customer sees. */
+                            label: string;
+                            /**
+                             * @description `text` is a free answer. `yes_no` is a yes or no.
+                             * @enum {string}
+                             */
+                            kind: "text" | "yes_no";
+                            /** @description True: the customer must answer before they continue. */
+                            required: boolean;
+                        })[];
+                        /**
+                         * @description The group of the reason. Retention rules can match on it. Null means none.
+                         * @enum {string}
+                         */
+                        category?: "pricing" | "competitor" | "product" | "support" | "not_needed" | "temporary" | "other" | null;
                     };
                 };
             };
@@ -17309,6 +18080,1231 @@ export interface paths {
                     };
                 };
                 /** @description No such reason code */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Idempotency-Key conflict — the key is already in flight, or was reused with a different request payload. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/v1/businesses/{biz}/retention_rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List retention rules
+         * @description The rules in the order that we check them.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RetentionRuleList"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Create a retention rule
+         * @description A new rule goes last unless you set `position`. A rule with no offers shows no offers to the customer. A business can have at most 50 rules.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Safely retry writes — repeats return the original response. If a write FAILED after it had already taken effect, that failure is what repeats: the key is spent, and a new attempt needs a new key. */
+                    "Idempotency-Key"?: string;
+                };
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description The name operators see. */
+                        name: string;
+                        /** @description What a cancel must match for the rule to apply. Every key you set must match. An empty object matches every cancel. */
+                        conditions?: {
+                            /** @description Match when the customer gives one of these reason codes. */
+                            reason_codes?: string[];
+                            /** @description Match when the reason code is in one of these categories. */
+                            reason_categories?: ("pricing" | "competitor" | "product" | "support" | "not_needed" | "temporary" | "other")[];
+                            /** @description Match when the subscription is this many months old. Set `gte`, `lt` or both. */
+                            months_subscribed?: {
+                                /** @description The lowest number of months that matches. */
+                                gte?: number;
+                                /** @description The first number of months that does not match. Above `gte`. */
+                                lt?: number;
+                            };
+                            /** @description Match when the subscription's monthly recurring revenue is inside this range. Set `gte_minor`, `lt_minor` or both. */
+                            mrr?: {
+                                /** @description The lowest amount that matches, in minor units. */
+                                gte_minor?: number;
+                                /** @description The first amount that does not match, in minor units. Above `gte_minor`. */
+                                lt_minor?: number;
+                                /** @description The currency of the range (ISO-4217 code). Other currencies do not match. */
+                                currency: string;
+                            };
+                            /** @description Match when the total the customer has paid on the subscription is inside this range. Set `gte_minor`, `lt_minor` or both. */
+                            total_paid?: {
+                                /** @description The lowest amount that matches, in minor units. */
+                                gte_minor?: number;
+                                /** @description The first amount that does not match, in minor units. Above `gte_minor`. */
+                                lt_minor?: number;
+                                /** @description The currency of the range (ISO-4217 code). Other currencies do not match. */
+                                currency: string;
+                            };
+                            /** @description Match when the subscription is on one of these plans (product ids). */
+                            plans?: string[];
+                            /** @description Match when the subscription bills on one of these intervals. */
+                            billing_periods?: ("day" | "week" | "month" | "year")[];
+                            /** @description Match when the subscription has one of these statuses. */
+                            statuses?: ("active" | "in_trial" | "non_renewing" | "paused")[];
+                            /** @description Match when the customer's metadata has all of these keys with these values. At most 10 keys. */
+                            customer_metadata?: {
+                                [key: string]: string;
+                            };
+                            /** @description Match when the subscription's metadata has all of these keys with these values. At most 10 keys. */
+                            subscription_metadata?: {
+                                [key: string]: string;
+                            };
+                        };
+                        /** @description The offers the cancel flow shows. At most one of each kind. An empty object shows no offers. */
+                        offers?: {
+                            /** @description Offer to pause the subscription instead of cancelling. */
+                            pause?: {
+                                /** @description The length of the pause in months. Null means no end date. */
+                                months: number | null;
+                                /** @description Whether the customer picks a length from 1 to `months`. Default false. */
+                                customer_chooses?: boolean;
+                            };
+                            /** @description Offer a cheaper plan. */
+                            downgrade?: {
+                                /** @description The id of an active recurring plan price to offer. */
+                                price: string;
+                            };
+                            /** @description Offer a discount. */
+                            discount?: {
+                                /** @description The code of an active coupon. We apply it at once. */
+                                coupon: string;
+                            };
+                            /** @description Offer a way to talk to you. */
+                            contact?: {
+                                /**
+                                 * Format: uri
+                                 * @description An http or https URL that the customer opens.
+                                 */
+                                url: string;
+                            };
+                        };
+                        /** @description A test on the rule. `control_percent` of the matching subscriptions see no offers. Of the rest, `variant_b.percent` see `variant_b.offers`, and the others see the rule's own offers. A subscription always sees the same arm. Send at least one of the two fields. Null = no test. */
+                        experiment?: {
+                            /**
+                             * @description The share of subscriptions that see no offers, in percent.
+                             * @default 0
+                             */
+                            control_percent?: number;
+                            /** @description A second set of offers. */
+                            variant_b?: {
+                                /** @description The share of the remaining subscriptions that see these offers, in percent. */
+                                percent: number;
+                                /** @description The offers the cancel flow shows. At most one of each kind. An empty object shows no offers. */
+                                offers: {
+                                    /** @description Offer to pause the subscription instead of cancelling. */
+                                    pause?: {
+                                        /** @description The length of the pause in months. Null means no end date. */
+                                        months: number | null;
+                                        /** @description Whether the customer picks a length from 1 to `months`. Default false. */
+                                        customer_chooses?: boolean;
+                                    };
+                                    /** @description Offer a cheaper plan. */
+                                    downgrade?: {
+                                        /** @description The id of an active recurring plan price to offer. */
+                                        price: string;
+                                    };
+                                    /** @description Offer a discount. */
+                                    discount?: {
+                                        /** @description The code of an active coupon. We apply it at once. */
+                                        coupon: string;
+                                    };
+                                    /** @description Offer a way to talk to you. */
+                                    contact?: {
+                                        /**
+                                         * Format: uri
+                                         * @description An http or https URL that the customer opens.
+                                         */
+                                        url: string;
+                                    };
+                                };
+                            };
+                        } | null;
+                        /** @description Whether the rule is in use. Default true. */
+                        enabled?: boolean;
+                        /** @description The place in the order of checks. Lower numbers come first. */
+                        position?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RetentionRule"];
+                    };
+                };
+                /** @description Invalid body, unknown coupon or price, or too many rules */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Idempotency-Key conflict — the key is already in flight, or was reused with a different request payload. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/businesses/{biz}/retention_rules/reorder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reorder retention rules
+         * @description Sets the order of checks. Send the ids of the rules in the new order.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Safely retry writes — repeats return the original response. If a write FAILED after it had already taken effect, that failure is what repeats: the key is spent, and a new attempt needs a new key. */
+                    "Idempotency-Key"?: string;
+                };
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description The rule ids, first to check first. */
+                        ids: string[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RetentionRuleList"];
+                    };
+                };
+                /** @description Invalid body, or an id is not a rule of this business */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Idempotency-Key conflict — the key is already in flight, or was reused with a different request payload. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/businesses/{biz}/retention_rules/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview the cancel flow of a subscription
+         * @description Shows what the customer would see if they started to cancel now: the rule that matches and its offers. It records nothing.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Safely retry writes — repeats return the original response. If a write FAILED after it had already taken effect, that failure is what repeats: the key is spent, and a new attempt needs a new key. */
+                    "Idempotency-Key"?: string;
+                };
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description The subscription id. */
+                        subscription: string;
+                        /** @description The reason code the customer gives. Omit it to preview the flow before the customer gives a reason. */
+                        reason_code?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RetentionPreview"];
+                    };
+                };
+                /** @description Invalid body */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description No such subscription */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Idempotency-Key conflict — the key is already in flight, or was reused with a different request payload. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/businesses/{biz}/retention_rules/preview_session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open a preview of the cancel flow
+         * @description Makes a link that opens the real cancel flow for one subscription, as its customer sees it, inside the dashboard. It is a preview: the customer is not told, the offers and the cancel answer as done but change nothing, and nothing is recorded. The link works for 10 minutes.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Safely retry writes — repeats return the original response. If a write FAILED after it had already taken effect, that failure is what repeats: the key is spent, and a new attempt needs a new key. */
+                    "Idempotency-Key"?: string;
+                };
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description The subscription id. */
+                        subscription: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RetentionPreviewSession"];
+                    };
+                };
+                /** @description Invalid body */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description No such subscription */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Idempotency-Key conflict — the key is already in flight, or was reused with a different request payload. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/businesses/{biz}/subscriptions/{sub}/retention_offers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the retention offers of a subscription
+         * @description The offers that a customer would see in the cancel flow now, for the reason code that you send. It records nothing.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description The reason code of the cancel. Omit it to get the offers for no reason. */
+                    reason_code?: string;
+                };
+                header?: never;
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                    /** @description The subscription's id (sub_…). */
+                    sub: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RetentionOffers"];
+                    };
+                };
+                /** @description No such subscription */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/businesses/{biz}/subscriptions/{sub}/cancellation_feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get what a customer said when they cancelled
+         * @description The reason, comment, competitor and follow-up answers from the newest cancel that the customer made in the cancel flow. Returns 404 if the subscription has none.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                    /** @description The subscription's id (sub_…). */
+                    sub: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CancellationFeedback"];
+                    };
+                };
+                /** @description No such subscription, or no cancellation feedback */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/businesses/{biz}/subscriptions/{sub}/retention_offer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept a retention offer for a customer
+         * @description Takes one of the offers for the customer, instead of a cancel. The offer must be in the list from `GET /v1/businesses/{biz}/subscriptions/{sub}/retention_offers`. We record the event with `by` set to `staff`.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Safely retry writes — repeats return the original response. If a write FAILED after it had already taken effect, that failure is what repeats: the key is spent, and a new attempt needs a new key. */
+                    "Idempotency-Key"?: string;
+                };
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                    /** @description The subscription's id (sub_…). */
+                    sub: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /**
+                         * @description The offer to take.
+                         * @enum {string}
+                         */
+                        offer: "pause" | "downgrade" | "discount" | "contact";
+                        /** @description For `pause` only: the length of the pause in months, when the rule lets the customer choose it. */
+                        months?: number;
+                        /** @description The reason code of the cancel. We use it to find the offers. */
+                        reason_code?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RetentionOfferAccepted"];
+                    };
+                };
+                /** @description Invalid body, or the coupon cannot be applied */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description No such subscription */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description This offer is not available */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/businesses/{biz}/retention_events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List retention events
+         * @description The offers that customers took and the cancels, in the cancel flow, newest first. `outcome` tells if a taken offer held: `saved` if no cancel came within `hold_days`, `pending` while the hold runs, `lost` if the customer cancelled within it.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /**
+                     * Format: date
+                     * @description The first day, as YYYY-MM-DD, in the business time zone.
+                     */
+                    start?: string;
+                    /**
+                     * Format: date
+                     * @description The last day, as YYYY-MM-DD, in the business time zone.
+                     */
+                    end?: string;
+                    /** @description The most events to return. Default 100. */
+                    limit?: number;
+                    /** @description Keep only events whose comment or named competitor contains this text. */
+                    q?: string;
+                    /**
+                     * @description Keep only events from this actor: the customer, or a staff member.
+                     * @enum {string}
+                     */
+                    by?: "customer" | "staff";
+                };
+                header?: never;
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RetentionEventList"];
+                    };
+                };
+                /** @description Invalid date or limit */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/businesses/{biz}/retention_report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the retention report
+         * @description The cancel flow over [`start`, `end`] (civil days in the business time zone): the funnel, the weekly series, reasons, offers, rules, rule tests and competitors. Saves, lost and the save rate are the ones the `cancellation_saves` report counts: a taken offer is saved if no cancel follows within `hold_days`. The `plan`, `rule`, `category` and `by` filters narrow the rows after saves are worked out. With a filter set, `totals.opened` and `totals.left_without_choice` are null, because a flow that was only opened has no rule, reason or actor. With `compare=true`, `previous` holds the same totals for the window just before. Money is integer minor units in `currency`. Needs the `reports:view` permission.
+         */
+        get: {
+            parameters: {
+                query: {
+                    /**
+                     * Format: date
+                     * @description The first day, as YYYY-MM-DD, in the business time zone.
+                     */
+                    start: string;
+                    /**
+                     * Format: date
+                     * @description The last day, as YYYY-MM-DD, in the business time zone.
+                     */
+                    end: string;
+                    /**
+                     * @description If `true`, also return the totals for the window just before.
+                     * @enum {string}
+                     */
+                    compare?: "true" | "false";
+                    /** @description The currency of the money figures (ISO 4217 code). Default: the business currency. */
+                    currency?: string;
+                    /** @description Keep only the subscriptions on this plan (the plan id). */
+                    plan?: string;
+                    /** @description Keep only the flows that matched this retention rule id, or `default` for the default offers. */
+                    rule?: string;
+                    /**
+                     * @description Keep only the reasons in this category.
+                     * @enum {string}
+                     */
+                    category?: "pricing" | "competitor" | "product" | "support" | "not_needed" | "temporary" | "other";
+                    /**
+                     * @description Keep only the offers that this actor took.
+                     * @enum {string}
+                     */
+                    by?: "customer" | "staff";
+                };
+                header?: never;
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RetentionReport"];
+                    };
+                };
+                /** @description Invalid date, or no such plan or rule */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/businesses/{biz}/retention_comment_themes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the comment themes
+         * @description The newest saved grouping of the cancel comments for [`start`, `end`]. It never calls a model. `run` is null if nobody has grouped this range yet. If `available` is false, `unavailable_reason` says why a new grouping cannot run. Needs the `reports:view` permission.
+         */
+        get: {
+            parameters: {
+                query: {
+                    /**
+                     * Format: date
+                     * @description The first day, as YYYY-MM-DD, in the business time zone.
+                     */
+                    start: string;
+                    /**
+                     * Format: date
+                     * @description The last day, as YYYY-MM-DD, in the business time zone.
+                     */
+                    end: string;
+                };
+                header?: never;
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RetentionCommentThemes"];
+                    };
+                };
+                /** @description Invalid date */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Group the comments into themes
+         * @description Groups the cancel comments for [`start`, `end`] into a few themes. It makes one AI model call on the organization's assistant allowance, and saves the result for the date range. One run per business every 10 minutes. Needs the `reports:view` and `assistant:use` permissions, and a dashboard sign-in: an API key cannot call it.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Safely retry writes — repeats return the original response. If a write FAILED after it had already taken effect, that failure is what repeats: the key is spent, and a new attempt needs a new key. */
+                    "Idempotency-Key"?: string;
+                };
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: date
+                         * @description The first day, as YYYY-MM-DD, in the business time zone.
+                         */
+                        start: string;
+                        /**
+                         * Format: date
+                         * @description The last day, as YYYY-MM-DD, in the business time zone.
+                         */
+                        end: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RetentionCommentThemes"];
+                    };
+                };
+                /** @description Invalid date, or no comments in the range (`error.code` is `no_comments`) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The monthly assistant allowance is used (`error.code` is `cap_reached`) */
+                402: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The assistant is off, or no model is set up (`error.code` is `disabled` or `unavailable`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description A run happened in the last 10 minutes (`error.code` is `too_soon`) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The model call failed (`error.code` is `failed`) */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/businesses/{biz}/retention_rules/{rrl}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a retention rule */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                    /** @description The rrl. */
+                    rrl: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RetentionRule"];
+                    };
+                };
+                /** @description No such retention rule */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        /** Delete a retention rule */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Safely retry writes — repeats return the original response. If a write FAILED after it had already taken effect, that failure is what repeats: the key is spent, and a new attempt needs a new key. */
+                    "Idempotency-Key"?: string;
+                };
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                    /** @description The rrl. */
+                    rrl: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such retention rule */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Idempotency-Key conflict — the key is already in flight, or was reused with a different request payload. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /**
+         * Change a retention rule
+         * @description A new `conditions` or `offers` object replaces the stored one.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Safely retry writes — repeats return the original response. If a write FAILED after it had already taken effect, that failure is what repeats: the key is spent, and a new attempt needs a new key. */
+                    "Idempotency-Key"?: string;
+                };
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                    /** @description The rrl. */
+                    rrl: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description The name operators see. */
+                        name?: string;
+                        /** @description What a cancel must match for the rule to apply. Every key you set must match. An empty object matches every cancel. */
+                        conditions?: {
+                            /** @description Match when the customer gives one of these reason codes. */
+                            reason_codes?: string[];
+                            /** @description Match when the reason code is in one of these categories. */
+                            reason_categories?: ("pricing" | "competitor" | "product" | "support" | "not_needed" | "temporary" | "other")[];
+                            /** @description Match when the subscription is this many months old. Set `gte`, `lt` or both. */
+                            months_subscribed?: {
+                                /** @description The lowest number of months that matches. */
+                                gte?: number;
+                                /** @description The first number of months that does not match. Above `gte`. */
+                                lt?: number;
+                            };
+                            /** @description Match when the subscription's monthly recurring revenue is inside this range. Set `gte_minor`, `lt_minor` or both. */
+                            mrr?: {
+                                /** @description The lowest amount that matches, in minor units. */
+                                gte_minor?: number;
+                                /** @description The first amount that does not match, in minor units. Above `gte_minor`. */
+                                lt_minor?: number;
+                                /** @description The currency of the range (ISO-4217 code). Other currencies do not match. */
+                                currency: string;
+                            };
+                            /** @description Match when the total the customer has paid on the subscription is inside this range. Set `gte_minor`, `lt_minor` or both. */
+                            total_paid?: {
+                                /** @description The lowest amount that matches, in minor units. */
+                                gte_minor?: number;
+                                /** @description The first amount that does not match, in minor units. Above `gte_minor`. */
+                                lt_minor?: number;
+                                /** @description The currency of the range (ISO-4217 code). Other currencies do not match. */
+                                currency: string;
+                            };
+                            /** @description Match when the subscription is on one of these plans (product ids). */
+                            plans?: string[];
+                            /** @description Match when the subscription bills on one of these intervals. */
+                            billing_periods?: ("day" | "week" | "month" | "year")[];
+                            /** @description Match when the subscription has one of these statuses. */
+                            statuses?: ("active" | "in_trial" | "non_renewing" | "paused")[];
+                            /** @description Match when the customer's metadata has all of these keys with these values. At most 10 keys. */
+                            customer_metadata?: {
+                                [key: string]: string;
+                            };
+                            /** @description Match when the subscription's metadata has all of these keys with these values. At most 10 keys. */
+                            subscription_metadata?: {
+                                [key: string]: string;
+                            };
+                        };
+                        /** @description The offers the cancel flow shows. At most one of each kind. An empty object shows no offers. */
+                        offers?: {
+                            /** @description Offer to pause the subscription instead of cancelling. */
+                            pause?: {
+                                /** @description The length of the pause in months. Null means no end date. */
+                                months: number | null;
+                                /** @description Whether the customer picks a length from 1 to `months`. Default false. */
+                                customer_chooses?: boolean;
+                            };
+                            /** @description Offer a cheaper plan. */
+                            downgrade?: {
+                                /** @description The id of an active recurring plan price to offer. */
+                                price: string;
+                            };
+                            /** @description Offer a discount. */
+                            discount?: {
+                                /** @description The code of an active coupon. We apply it at once. */
+                                coupon: string;
+                            };
+                            /** @description Offer a way to talk to you. */
+                            contact?: {
+                                /**
+                                 * Format: uri
+                                 * @description An http or https URL that the customer opens.
+                                 */
+                                url: string;
+                            };
+                        };
+                        /** @description A test on the rule. `control_percent` of the matching subscriptions see no offers. Of the rest, `variant_b.percent` see `variant_b.offers`, and the others see the rule's own offers. A subscription always sees the same arm. Send at least one of the two fields. Null = no test. */
+                        experiment?: {
+                            /**
+                             * @description The share of subscriptions that see no offers, in percent.
+                             * @default 0
+                             */
+                            control_percent?: number;
+                            /** @description A second set of offers. */
+                            variant_b?: {
+                                /** @description The share of the remaining subscriptions that see these offers, in percent. */
+                                percent: number;
+                                /** @description The offers the cancel flow shows. At most one of each kind. An empty object shows no offers. */
+                                offers: {
+                                    /** @description Offer to pause the subscription instead of cancelling. */
+                                    pause?: {
+                                        /** @description The length of the pause in months. Null means no end date. */
+                                        months: number | null;
+                                        /** @description Whether the customer picks a length from 1 to `months`. Default false. */
+                                        customer_chooses?: boolean;
+                                    };
+                                    /** @description Offer a cheaper plan. */
+                                    downgrade?: {
+                                        /** @description The id of an active recurring plan price to offer. */
+                                        price: string;
+                                    };
+                                    /** @description Offer a discount. */
+                                    discount?: {
+                                        /** @description The code of an active coupon. We apply it at once. */
+                                        coupon: string;
+                                    };
+                                    /** @description Offer a way to talk to you. */
+                                    contact?: {
+                                        /**
+                                         * Format: uri
+                                         * @description An http or https URL that the customer opens.
+                                         */
+                                        url: string;
+                                    };
+                                };
+                            };
+                        } | null;
+                        /** @description Whether the rule is in use. */
+                        enabled?: boolean;
+                        /** @description The place in the order of checks. Lower numbers come first. */
+                        position?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RetentionRule"];
+                    };
+                };
+                /** @description Invalid body, or unknown coupon or price */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description No such retention rule */
                 404: {
                     headers: {
                         [name: string]: unknown;
@@ -20708,7 +22704,7 @@ export interface paths {
         };
         put?: never;
         post?: never;
-        /** Archive a feature (same as POST …/archive) */
+        /** Archive a feature with DELETE (same as POST …/archive) */
         delete: {
             parameters: {
                 query?: never;
@@ -25360,7 +27356,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Workflow action: edit the deal's subscription
+         * Edit the deal's subscription (workflow action)
          * @description Called by the Two Minute Billing HubSpot app, not by API clients. Authenticated by HubSpot's request signature (v3 for cards, v2 for workflow actions); an org key is not accepted. Runs only for deal types configured as edits. Idempotent on HubSpot's callbackId.
          */
         post: {
@@ -30259,7 +32255,7 @@ export interface paths {
                      * @description Billing email type
                      * @enum {string}
                      */
-                    type: "invoice_issued" | "invoice_to_pay" | "invoice_overdue" | "payment_receipt" | "payment_failed" | "payment_authentication_required" | "dunning_action_required" | "refund_initiated" | "refund_issued" | "credit_note_issued" | "credit_note_applied" | "subscription_activated" | "subscription_reactivated" | "subscription_changed" | "subscription_renewed" | "subscription_paused" | "subscription_resumed" | "subscription_canceled" | "subscription_canceled_nonpayment" | "trial_started" | "trial_expired" | "trial_extended" | "card_expiring" | "card_expired" | "payment_method_invalid" | "mandate_expired" | "trial_ending" | "renewal_reminder" | "cancellation_reminder" | "payment_due_reminder" | "pause_reminder" | "resume_reminder" | "pre_debit_notification" | "ach_authorization_copy" | "checkout_reminder" | "usage_alert" | "spend_limit_reached" | "credit_auto_topup_failed" | "credit_topup_debit_notice" | "invoice_sent" | "payment_request" | "payment_method_request" | "credit_note_sent" | "subscription_restart" | "portal_sign_in_code" | "new_link";
+                    type: "invoice_issued" | "invoice_to_pay" | "invoice_overdue" | "payment_receipt" | "payment_failed" | "payment_authentication_required" | "dunning_action_required" | "refund_initiated" | "refund_issued" | "credit_note_issued" | "credit_note_applied" | "subscription_activated" | "subscription_reactivated" | "subscription_changed" | "subscription_renewed" | "subscription_paused" | "subscription_resumed" | "subscription_canceled" | "subscription_canceled_nonpayment" | "trial_started" | "trial_expired" | "trial_extended" | "card_expiring" | "card_expired" | "payment_method_invalid" | "mandate_expired" | "trial_ending" | "renewal_reminder" | "cancellation_reminder" | "payment_due_reminder" | "pause_reminder" | "resume_reminder" | "pre_debit_notification" | "ach_authorization_copy" | "checkout_reminder" | "winback_offer" | "usage_alert" | "spend_limit_reached" | "credit_auto_topup_failed" | "credit_topup_debit_notice" | "invoice_sent" | "payment_request" | "payment_method_request" | "credit_note_sent" | "subscription_restart" | "portal_sign_in_code" | "new_link";
                 };
                 cookie?: never;
             };
@@ -30303,7 +32299,7 @@ export interface paths {
                      * @description Billing email type
                      * @enum {string}
                      */
-                    type: "invoice_issued" | "invoice_to_pay" | "invoice_overdue" | "payment_receipt" | "payment_failed" | "payment_authentication_required" | "dunning_action_required" | "refund_initiated" | "refund_issued" | "credit_note_issued" | "credit_note_applied" | "subscription_activated" | "subscription_reactivated" | "subscription_changed" | "subscription_renewed" | "subscription_paused" | "subscription_resumed" | "subscription_canceled" | "subscription_canceled_nonpayment" | "trial_started" | "trial_expired" | "trial_extended" | "card_expiring" | "card_expired" | "payment_method_invalid" | "mandate_expired" | "trial_ending" | "renewal_reminder" | "cancellation_reminder" | "payment_due_reminder" | "pause_reminder" | "resume_reminder" | "pre_debit_notification" | "ach_authorization_copy" | "checkout_reminder" | "usage_alert" | "spend_limit_reached" | "credit_auto_topup_failed" | "credit_topup_debit_notice" | "invoice_sent" | "payment_request" | "payment_method_request" | "credit_note_sent" | "subscription_restart" | "portal_sign_in_code" | "new_link";
+                    type: "invoice_issued" | "invoice_to_pay" | "invoice_overdue" | "payment_receipt" | "payment_failed" | "payment_authentication_required" | "dunning_action_required" | "refund_initiated" | "refund_issued" | "credit_note_issued" | "credit_note_applied" | "subscription_activated" | "subscription_reactivated" | "subscription_changed" | "subscription_renewed" | "subscription_paused" | "subscription_resumed" | "subscription_canceled" | "subscription_canceled_nonpayment" | "trial_started" | "trial_expired" | "trial_extended" | "card_expiring" | "card_expired" | "payment_method_invalid" | "mandate_expired" | "trial_ending" | "renewal_reminder" | "cancellation_reminder" | "payment_due_reminder" | "pause_reminder" | "resume_reminder" | "pre_debit_notification" | "ach_authorization_copy" | "checkout_reminder" | "winback_offer" | "usage_alert" | "spend_limit_reached" | "credit_auto_topup_failed" | "credit_topup_debit_notice" | "invoice_sent" | "payment_request" | "payment_method_request" | "credit_note_sent" | "subscription_restart" | "portal_sign_in_code" | "new_link";
                 };
                 cookie?: never;
             };
@@ -30361,7 +32357,7 @@ export interface paths {
                      * @description Billing email type
                      * @enum {string}
                      */
-                    type: "invoice_issued" | "invoice_to_pay" | "invoice_overdue" | "payment_receipt" | "payment_failed" | "payment_authentication_required" | "dunning_action_required" | "refund_initiated" | "refund_issued" | "credit_note_issued" | "credit_note_applied" | "subscription_activated" | "subscription_reactivated" | "subscription_changed" | "subscription_renewed" | "subscription_paused" | "subscription_resumed" | "subscription_canceled" | "subscription_canceled_nonpayment" | "trial_started" | "trial_expired" | "trial_extended" | "card_expiring" | "card_expired" | "payment_method_invalid" | "mandate_expired" | "trial_ending" | "renewal_reminder" | "cancellation_reminder" | "payment_due_reminder" | "pause_reminder" | "resume_reminder" | "pre_debit_notification" | "ach_authorization_copy" | "checkout_reminder" | "usage_alert" | "spend_limit_reached" | "credit_auto_topup_failed" | "credit_topup_debit_notice" | "invoice_sent" | "payment_request" | "payment_method_request" | "credit_note_sent" | "subscription_restart" | "portal_sign_in_code" | "new_link";
+                    type: "invoice_issued" | "invoice_to_pay" | "invoice_overdue" | "payment_receipt" | "payment_failed" | "payment_authentication_required" | "dunning_action_required" | "refund_initiated" | "refund_issued" | "credit_note_issued" | "credit_note_applied" | "subscription_activated" | "subscription_reactivated" | "subscription_changed" | "subscription_renewed" | "subscription_paused" | "subscription_resumed" | "subscription_canceled" | "subscription_canceled_nonpayment" | "trial_started" | "trial_expired" | "trial_extended" | "card_expiring" | "card_expired" | "payment_method_invalid" | "mandate_expired" | "trial_ending" | "renewal_reminder" | "cancellation_reminder" | "payment_due_reminder" | "pause_reminder" | "resume_reminder" | "pre_debit_notification" | "ach_authorization_copy" | "checkout_reminder" | "winback_offer" | "usage_alert" | "spend_limit_reached" | "credit_auto_topup_failed" | "credit_topup_debit_notice" | "invoice_sent" | "payment_request" | "payment_method_request" | "credit_note_sent" | "subscription_restart" | "portal_sign_in_code" | "new_link";
                 };
                 cookie?: never;
             };
@@ -30428,7 +32424,7 @@ export interface paths {
                      * @description Billing email type
                      * @enum {string}
                      */
-                    type: "invoice_issued" | "invoice_to_pay" | "invoice_overdue" | "payment_receipt" | "payment_failed" | "payment_authentication_required" | "dunning_action_required" | "refund_initiated" | "refund_issued" | "credit_note_issued" | "credit_note_applied" | "subscription_activated" | "subscription_reactivated" | "subscription_changed" | "subscription_renewed" | "subscription_paused" | "subscription_resumed" | "subscription_canceled" | "subscription_canceled_nonpayment" | "trial_started" | "trial_expired" | "trial_extended" | "card_expiring" | "card_expired" | "payment_method_invalid" | "mandate_expired" | "trial_ending" | "renewal_reminder" | "cancellation_reminder" | "payment_due_reminder" | "pause_reminder" | "resume_reminder" | "pre_debit_notification" | "ach_authorization_copy" | "checkout_reminder" | "usage_alert" | "spend_limit_reached" | "credit_auto_topup_failed" | "credit_topup_debit_notice" | "invoice_sent" | "payment_request" | "payment_method_request" | "credit_note_sent" | "subscription_restart" | "portal_sign_in_code" | "new_link";
+                    type: "invoice_issued" | "invoice_to_pay" | "invoice_overdue" | "payment_receipt" | "payment_failed" | "payment_authentication_required" | "dunning_action_required" | "refund_initiated" | "refund_issued" | "credit_note_issued" | "credit_note_applied" | "subscription_activated" | "subscription_reactivated" | "subscription_changed" | "subscription_renewed" | "subscription_paused" | "subscription_resumed" | "subscription_canceled" | "subscription_canceled_nonpayment" | "trial_started" | "trial_expired" | "trial_extended" | "card_expiring" | "card_expired" | "payment_method_invalid" | "mandate_expired" | "trial_ending" | "renewal_reminder" | "cancellation_reminder" | "payment_due_reminder" | "pause_reminder" | "resume_reminder" | "pre_debit_notification" | "ach_authorization_copy" | "checkout_reminder" | "winback_offer" | "usage_alert" | "spend_limit_reached" | "credit_auto_topup_failed" | "credit_topup_debit_notice" | "invoice_sent" | "payment_request" | "payment_method_request" | "credit_note_sent" | "subscription_restart" | "portal_sign_in_code" | "new_link";
                 };
                 cookie?: never;
             };
@@ -30811,6 +32807,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/businesses/{biz}/emails/unsubscribes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List addresses that unsubscribed from offers
+         * @description Addresses that asked for no more offers from this business, from an offer email's unsubscribe link or a mail app's one-click button. Offer emails (the win-back offer) are not sent to them; invoices, receipts and payment emails still are. Read only. Returned whole.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Business id (biz_…) */
+                    biz: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /**
+                             * @description The object type; always `list`.
+                             * @enum {string}
+                             */
+                            object?: "list";
+                            /** @description The rows on this page. */
+                            data?: components["schemas"]["EmailUnsubscribe"][];
+                        };
+                    };
+                };
+                /** @description No such business */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/businesses/{biz}/emails/suppressions/{address}": {
         parameters: {
             query?: never;
@@ -30884,89 +32939,6 @@ export interface paths {
                 };
             };
         };
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/email_webhooks/ses": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Receive SES bounce and complaint notifications (SNS)
-         * @description UNAUTHENTICATED by design — AWS SNS cannot present an API key, so authenticity comes from the SNS signature instead, verified before anything is read. SNS posts `text/plain`, and the raw bytes are kept because the signature is computed over them. A `SubscriptionConfirmation` is confirmed automatically, but only AFTER the signature verifies, since the callback URL is attacker-supplied otherwise. Always answers 200 for a verified message — including one it ignores — because a non-2xx makes SNS retry a notification that was understood.
-         */
-        post: {
-            parameters: {
-                query?: never;
-                header?: {
-                    /** @description Safely retry writes — repeats return the original response. If a write FAILED after it had already taken effect, that failure is what repeats: the key is spent, and a new attempt needs a new key. */
-                    "Idempotency-Key"?: string;
-                };
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": Record<string, never>;
-                };
-            };
-            responses: {
-                /** @description Verified and handled */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            /**
-                             * @description Always true; the event was received.
-                             * @enum {boolean}
-                             */
-                            received?: true;
-                            /** @description Present on a SubscriptionConfirmation. */
-                            confirmed?: boolean;
-                            /** @description Present when the message carried no actionable feedback. */
-                            ignored?: boolean;
-                        };
-                    };
-                };
-                /** @description Body is not JSON */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-                /** @description SNS signature rejected */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-                /** @description Idempotency-Key conflict — the key is already in flight, or was reused with a different request payload. */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-            };
-        };
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -32295,7 +34267,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Inbound provider webhook endpoint, account id in the path (signature-verified)
+         * Inbound provider webhook endpoint with account id in the path (signature-verified)
          * @description The same endpoint as `/v1/gateway_webhooks/{gateway}`, for gateways that refuse a query string in a webhook URL (Authorize.net). Called by the payment gateway, not by API clients. Authenticity comes from the gateway request signature — no API key required.
          */
         post: {
@@ -32337,136 +34309,6 @@ export interface paths {
                     };
                 };
                 /** @description Unknown gateway account */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/tmtest/advance": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Flush pending TM Test Gateway async webhooks (test mode only) */
-        post: {
-            parameters: {
-                query?: never;
-                header?: {
-                    /** @description Safely retry writes — repeats return the original response. If a write FAILED after it had already taken effect, that failure is what repeats: the key is spent, and a new attempt needs a new key. */
-                    "Idempotency-Key"?: string;
-                };
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Advance result */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": Record<string, never>;
-                    };
-                };
-                /** @description Only available in test mode */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-                /** @description Idempotency-Key conflict — the key is already in flight, or was reused with a different request payload. */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/tmtest/form_post": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * TM Test Gateway form_post challenge page (test businesses only)
-         * @description The buyer's browser posts a `next_action.formPost` here on a TM Test Gateway account with `buyer_auth_mode=form_post`. The challenge resolves (approved, or declined with `decision=decline`) and the answer is an HTML page that posts the buyer back to `return_url`. No API key: the `signature` field authenticates the request.
-         */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/x-www-form-urlencoded": {
-                        /** @description The gateway intent id. */
-                        intent: string;
-                        /** @description Where to post the buyer back to. */
-                        return_url?: string;
-                        /** @description Signs `intent` and `return_url`. */
-                        signature: string;
-                        /**
-                         * @description Fail the challenge instead of approving it.
-                         * @enum {string}
-                         */
-                        decision?: "decline";
-                    };
-                };
-            };
-            responses: {
-                /** @description A page that posts the buyer back to `return_url` */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "text/html": string;
-                    };
-                };
-                /** @description The signature is not correct */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-                /** @description Only available in test mode */
                 404: {
                     headers: {
                         [name: string]: unknown;
@@ -39624,7 +41466,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Idempotency-Key conflict — the key is already in flight, or was reused with a different request payload. */
+                /** @description A subscription uses a sample price (sample_data_in_use) */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -40005,6 +41847,10 @@ export interface paths {
                         name?: string;
                         /** @description The business's default currency (ISO-4217 code). */
                         default_currency?: string;
+                        /** @description How the business bills. Selects the steps that GET /v1/businesses/{biz}/setup returns; it never limits what the business can create. Null = not answered. The live business and its test mode share one answer. */
+                        billing_models?: ("subscriptions" | "one_time" | "usage" | "credits")[] | null;
+                        /** @description Optional setup tracks the dashboard offers: `import` (move data from another system) and `api` (connect an app). Null = none. */
+                        onboarding_tracks?: ("import" | "api")[] | null;
                         /** @description The currencies the business accepts (ISO-4217 codes). */
                         currencies?: string[] | null;
                         /** @description Manual reporting FX rates keyed by currency: 1 default_currency = rate × key. Used only to convert report roll-ups to the default currency. */
@@ -40135,6 +41981,11 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 subscription: "cancel" | "cancel_at_term_end" | "pause" | "stop_charging" | "retain";
+                                /**
+                                 * @description What happens when the customer pays the exhausted invoice after the end action ran. Applies to `cancel_at_term_end`, `pause` and `stop_charging`. `restore` undoes the end action that dunning applied: the scheduled cancellation is removed, the subscription is resumed, or `auto_collection` returns to its earlier value. `restore` never undoes an action that an operator applied or changed. `keep` leaves the end action in place. Default `keep` (a new business gets `restore`).
+                                 * @enum {string}
+                                 */
+                                on_late_payment?: "restore" | "keep";
                             };
                             /** @description A retry schedule per payment method kind, in the shape of `retries`. `card` covers cards, `bank_debit` covers ACH, SEPA, Bacs, BECS, PAD, e-mandate and NACH debits (1 to 5 retries; network caps and spacing still apply on top), `offline` sets the reminder days of auto-collection-off invoices. An absent kind uses `retries`. Other methods (UPI, wallets, PayPal) use `retries`. No retry runs while a debit is still pending. */
                             retries_by_method?: {
@@ -40691,6 +42542,8 @@ export interface paths {
                             allow_remove_payment_method?: boolean;
                             /** @description May a buyer cancel their own subscription from the portal? Default FALSE — the route is new, so granting it is the change. */
                             allow_cancel_subscription?: boolean;
+                            /** @description Where a buyer may cancel when `allow_cancel_subscription` is on. Default true: the portal shows Cancel. False: only a portal session made with `action: "cancel_flow"` may cancel, and only the subscription it names, so cancelling happens in your own app. */
+                            cancel_in_portal?: boolean;
                             /** @description May a buyer pause AND resume their own subscription? Default false. One key for both directions — offering pause without resume would trap a buyer. Pause uses the business's own pause defaults. */
                             allow_pause_resume?: boolean;
                             /** @description May a buyer restart an ended subscription from the portal? Default false. The portal opens a checkout that charges the new term before the subscription is active again. */
@@ -40730,10 +42583,19 @@ export interface paths {
                              */
                             one_time_save_payment_method?: "never" | "always" | "ask";
                             /**
+                             * @description What a subscription checkout does with a card the gateway takes one-time but cannot charge automatically (Razorpay: American Express). `pay_each_invoice` (the default): the buyer pays the first invoice with it, and the subscription renews by invoice with automatic collection off. `refuse`: the buyer must use a card that can pay automatically.
+                             * @enum {string}
+                             */
+                            cards_without_autopay?: "pay_each_invoice" | "refuse";
+                            /**
                              * @description Hosted checkout layout. `one_page` shows details and payment together; `steps` shows them one after another. Default `steps`; new businesses start with `one_page`.
                              * @enum {string}
                              */
                             checkout_layout?: "steps" | "one_page";
+                            /** @description Show UPI app buttons (GPay, PhonePe, Paytm) on phones for a one-time purchase paid in INR through Razorpay. A tap opens the app. Default false. */
+                            upi_app_buttons?: boolean;
+                            /** @description Show a single-use UPI QR on computers for a one-time purchase paid in INR through Razorpay (Razorpay QR Codes). Default false. */
+                            upi_qr_on_computers?: boolean;
                             /** @description Show Apple Pay and Google Pay above the form when the buyer's device and the payment gateway support them. Default false. */
                             wallets_first?: boolean;
                             /** @description The buyer must agree to the recurring charge (amount and period) before paying. Default false. The agreement is recorded. */
@@ -40803,6 +42665,19 @@ export interface paths {
                             retention_contact_url?: string | null;
                             /** @description A customer who took an offer before is not offered one again. Default true. */
                             retention_offer_once?: boolean;
+                            /** @description The cancel confirm step lists the plan features the customer loses. Default false. */
+                            cancel_show_lost_benefits?: boolean;
+                            /** @description Product names. After a customer gives a competitor reason, the portal asks which product, with an Other choice. Default: none. */
+                            cancel_competitors?: string[];
+                            /** @description Your own titles for the cancel flow steps. A null title uses the built-in text. */
+                            cancel_copy?: {
+                                /** @description The title of the reason step. */
+                                reason_title?: string | null;
+                                /** @description The title of the offers step. */
+                                offers_title?: string | null;
+                                /** @description The title of the confirm step. */
+                                confirm_title?: string | null;
+                            } | null;
                             /** @description The signed-out portal lets a customer sign in with a code sent to their email. Default false. */
                             portal_email_code?: boolean;
                             /** @description How long a portal link minted through the API can be opened, in hours. Null = 1 hour. */
@@ -45186,7 +47061,7 @@ export interface components {
                 /** @description True only when the returned rows' totals add back up to `total`. False means the rows are a view of the measure, not a decomposition of it — do not derive shares of the headline from them without reading `exhaustive_basis`. */
                 exhaustive?: boolean;
                 /**
-                 * @description Why the rows do or do not add up. `rows_add_to_total` — they do. `row_totals_not_coincident` — each row's total is its own last figure and they do not all fall on the window's last period, so summing them is not the headline. `rate_not_decomposable` — a rate has no remainder, so no residual row exists. `distinct_count_not_additive` — distinct counts can share the same thing across rows, so they do not sum.
+                 * @description Why the rows do or do not add up. `rows_add_to_total` — they do. `row_totals_not_coincident` — the row totals do not add up to the headline, for example because a period has no stored headline figure. `rate_not_decomposable` — a rate has no remainder, so no residual row exists. `distinct_count_not_additive` — distinct counts can share the same thing across rows, so they do not sum.
                  * @enum {string}
                  */
                 exhaustive_basis?: "rows_add_to_total" | "row_totals_not_coincident" | "rate_not_decomposable" | "distinct_count_not_additive";
@@ -45650,7 +47525,7 @@ export interface components {
                     max_minor?: number | null;
                 };
             };
-            /** @description Per currency, for free credit: `max_minor` refuses a grant above it; `alert_above_minor` records and alerts a grant above it. */
+            /** @description Per currency, for free credit: `max_minor` refuses a grant above it; `alert_above_minor` records and alerts a grant above it. A field not set takes the currency's default: about US$5,000 for one grant, alert above about US$500. A promotional credit `set` that raises the balance and the part of a paid grant above its price count as free credit. */
             grant_limits?: {
                 [key: string]: {
                     /** @description The max in minor units (integer), e.g. 2900 = $29.00. */
@@ -45895,6 +47770,25 @@ export interface components {
              */
             created_at?: string;
         };
+        EmailUnsubscribe: {
+            /**
+             * @description The object type; always `email_unsubscribe`.
+             * @enum {string}
+             */
+            object: "email_unsubscribe";
+            /** @description The address, in lower case. */
+            address: string;
+            /**
+             * @description What the address unsubscribed from. Today only offers.
+             * @enum {string}
+             */
+            category: "offers";
+            /**
+             * Format: date-time
+             * @description When the email unsubscribe was created (ISO-8601 UTC).
+             */
+            created_at: string;
+        };
         SmtpSettings: {
             /**
              * @description The object type; always `smtp_settings`.
@@ -46123,6 +48017,98 @@ export interface components {
             /** @description The distinct place names for the code. */
             cities: string[];
         };
+        BusinessSetup: {
+            /**
+             * @description The object type; always `business_setup`.
+             * @enum {string}
+             */
+            object: "business_setup";
+            /** @description The business id. */
+            business: string;
+            /**
+             * @description The business setup's livemode.
+             * @enum {string}
+             */
+            livemode: "live" | "test";
+            /** @description The business setup's billing models. */
+            billing_models?: ("subscriptions" | "one_time" | "usage" | "credits")[] | null;
+            /** @description The business setup's onboarding tracks. */
+            onboarding_tracks?: ("import" | "api")[] | null;
+            /** @description The default currency the gateway step checks. */
+            currency?: string;
+            /** @description Active gateway accounts that can charge `currency`. */
+            matching_gateway_accounts?: number;
+            /** @description The business setup's steps. */
+            steps: ({
+                /**
+                 * @description The step's id.
+                 * @enum {string}
+                 */
+                id: "gateway" | "gateway_default" | "price" | "plan" | "one_time_price" | "meter" | "usage_price" | "credit_unit" | "credit_pack" | "customer" | "first_bill" | "subscription" | "sale" | "usage_event" | "credit_grant";
+                /** @description The step's done. */
+                done: boolean;
+            })[];
+            /** @description The business setup's completed. */
+            completed: number;
+            /** @description Total number of matching rows. */
+            total: number;
+            /** @description True when every step is done. */
+            ready: boolean;
+            /** @description The signed-in member hid the setup steps for this business (test and live mode together). Null for an API key. */
+            hidden?: boolean | null;
+            /** @description Steps before billing real customers, read from the LIVE business of the pair, from either mode. They guide only: none blocks live mode. Null when the business has no live business. */
+            go_live?: {
+                /** @description The live business id. */
+                business: string;
+                /** @description The country (ISO-3166 alpha-2 code). */
+                country: string | null;
+                /** @description `tax_id` is listed only for India and EU countries. `live_gateway` and `live_price` are listed only from the test business: from the live one, `steps` already covers them. */
+                steps: ({
+                    /**
+                     * @description The step's id.
+                     * @enum {string}
+                     */
+                    id: "live_gateway" | "live_price" | "tax_id" | "sender" | "brand" | "team";
+                    /** @description The step's done. */
+                    done: boolean;
+                })[];
+                /** @description The go live's completed. */
+                completed: number;
+                /** @description Total number of matching rows. */
+                total: number;
+            } | null;
+            /** @description The API track: an API key exists, an API key made a request, and a webhook endpoint of this business (or of the organization) got a delivery. */
+            api_steps?: ({
+                /**
+                 * @description The api step's id.
+                 * @enum {string}
+                 */
+                id: "api_key" | "api_call" | "webhook";
+                /** @description The api step's done. */
+                done: boolean;
+            })[];
+            /** @description An import finished with rows written, in test or live mode. */
+            imported?: boolean;
+            /** @description Test businesses only (absent on a live one): the latest completed checkout and what it made. Null when no checkout has completed yet. */
+            test_checkout?: {
+                /** @description The test checkout's session. */
+                session?: string;
+                /** @description The customer's id (cus_…). */
+                customer?: string | null;
+                /** @description The subscription's id (sub_…). */
+                subscription?: string | null;
+                /** @description The invoice's id (inv_…). */
+                invoice?: string | null;
+                /** @description The test checkout's invoice number. */
+                invoice_number?: string | null;
+                /** @description The test checkout's invoice status. */
+                invoice_status?: string | null;
+                /** @description The total in minor units (integer), e.g. 2900 = $29.00. */
+                total_minor?: number | null;
+                /** @description The test checkout's currency (ISO-4217 code). */
+                currency?: string | null;
+            } | null;
+        };
         BusinessCreate: {
             /** @description The business's name. */
             name: string;
@@ -46136,6 +48122,10 @@ export interface components {
              * @enum {string}
              */
             livemode?: "live" | "test";
+            /** @description How the business bills. Selects the steps that GET /v1/businesses/{biz}/setup returns; it never limits what the business can create. Null = not answered. The live business and its test mode share one answer. */
+            billing_models?: ("subscriptions" | "one_time" | "usage" | "credits")[] | null;
+            /** @description Optional setup tracks the dashboard offers: `import` (move data from another system) and `api` (connect an app). Null = none. */
+            onboarding_tracks?: ("import" | "api")[] | null;
         };
         /** @description Deprecated team alerts. Team notifications replace them: owners and admins set them up in the dashboard under Settings → Team notifications. Each alert sends only when it is enabled and `recipients` has at least one address. Mail comes from the platform sender, not from the business mail settings. */
         TeamAlertsConfig: {
@@ -46190,6 +48180,10 @@ export interface components {
             test_business_id?: string | null;
             /** @description The business's default currency (ISO-4217 code). */
             default_currency: string | null;
+            /** @description How the business bills. Selects the steps that GET /v1/businesses/{biz}/setup returns; it never limits what the business can create. Null = not answered. The live business and its test mode share one answer. */
+            billing_models?: ("subscriptions" | "one_time" | "usage" | "credits")[] | null;
+            /** @description Optional setup tracks the dashboard offers: `import` (move data from another system) and `api` (connect an app). Null = none. */
+            onboarding_tracks?: ("import" | "api")[] | null;
             /** @description Currencies this business transacts in; null = unrestricted. */
             currencies?: string[] | null;
             /** @description The raw rate map: 1 default_currency = rate × key currency. Kept as numbers for the consumers that already read it; `currency_rates` below is the same rates with their provenance and is the one to prefer. */
@@ -48118,7 +50112,7 @@ export interface components {
              * @description How the customer completes the setup: `redirect`, `checkout`, `client_secret`, `sdk` or `form_post`.
              * @enum {string}
              */
-            mode: "redirect" | "checkout" | "client_secret" | "sdk" | "form_post";
+            mode: "redirect" | "checkout" | "client_secret" | "sdk" | "form_post" | "upi_qr";
             /** @description redirect mode (PayPal): buyer visits this to approve. */
             approval_url?: string;
             /** @description checkout mode (RazorPay): params for the embedded checkout. */
@@ -48156,7 +50150,7 @@ export interface components {
                  * @description The next action's mode.
                  * @enum {string}
                  */
-                mode: "redirect" | "checkout" | "client_secret" | "sdk" | "form_post";
+                mode: "redirect" | "checkout" | "client_secret" | "sdk" | "form_post" | "upi_qr";
                 /** @description For `mode: redirect`: send the buyer here. */
                 approvalUrl?: string;
                 /** @description For `mode: client_secret`: the secret the browser confirms with. */
@@ -48187,6 +50181,16 @@ export interface components {
                     fields: {
                         [key: string]: string;
                     };
+                };
+                /** @description For `mode: upi_qr`: show this single-use UPI QR. The buyer scans it with a UPI app; repeat the completion request with `payment_intent` until it is paid or closes. */
+                upiQr?: {
+                    /**
+                     * Format: uri
+                     * @description The QR image from the gateway.
+                     */
+                    imageUrl: string;
+                    /** @description When the QR stops accepting payment (Unix seconds). */
+                    closesAt?: number | null;
                 };
             } | null;
         };
@@ -48520,6 +50524,11 @@ export interface components {
              * @enum {string}
              */
             auto_collection?: "on" | "off" | null;
+            /**
+             * @description Set when `auto_collection` is `off` because the buyer paid with a card the gateway cannot charge automatically (Razorpay: `amex`). The customer pays each invoice. Cleared when automatic collection is set again, or when the customer adds a payment method that can pay automatically.
+             * @example amex
+             */
+            autopay_unavailable_brand?: string | null;
             /** @description The subscription's create pending invoices. */
             create_pending_invoices?: boolean | null;
             /** @description The subscription's net term days. */
@@ -51177,7 +53186,7 @@ export interface components {
                  * @description The next action's mode.
                  * @enum {string}
                  */
-                mode: "redirect" | "checkout" | "client_secret" | "sdk" | "form_post";
+                mode: "redirect" | "checkout" | "client_secret" | "sdk" | "form_post" | "upi_qr";
                 /** @description For `mode: redirect`: send the buyer here. */
                 approvalUrl?: string;
                 /** @description For `mode: client_secret`: the secret the browser confirms with. */
@@ -51208,6 +53217,16 @@ export interface components {
                     fields: {
                         [key: string]: string;
                     };
+                };
+                /** @description For `mode: upi_qr`: show this single-use UPI QR. The buyer scans it with a UPI app; repeat the completion request with `payment_intent` until it is paid or closes. */
+                upiQr?: {
+                    /**
+                     * Format: uri
+                     * @description The QR image from the gateway.
+                     */
+                    imageUrl: string;
+                    /** @description When the QR stops accepting payment (Unix seconds). */
+                    closesAt?: number | null;
                 };
             } | null;
             /**
@@ -53305,6 +55324,21 @@ export interface components {
              * @example https://app.example.com
              */
             embed_origin?: string;
+            /** @description The cancel flow change that the request set. Present only when sent. */
+            retention?: {
+                /** @description The cancel flow shows no offers. */
+                skip_offers?: boolean;
+                /**
+                 * @description The coupon code that is the discount offer.
+                 * @example STAY20
+                 */
+                coupon?: string;
+                /**
+                 * @description The line the cancel flow shows above the offer.
+                 * @example You built 42 reports in the last 30 days.
+                 */
+                note?: string;
+            };
         };
         /** @description A customer portal session. The token never shows again. */
         PortalSession: {
@@ -55517,8 +57551,122 @@ export interface components {
             payment_methods?: Record<string, never>;
             /** @description Plan changes, pauses and cancellations made in the portal. */
             plan_changes?: Record<string, never>;
-            /** @description The cancel flow: started, saw an offer, took one, saved; with reasons. */
-            retention?: Record<string, never>;
+            /** @description The cancel flow: opened, started, saw an offer, took one, saved; with reasons and rules. */
+            retention?: {
+                /**
+                 * @description Cancel flows the customers opened, with or without a choice.
+                 * @example 20
+                 */
+                opened?: number;
+                /**
+                 * @description The monthly recurring revenue of the saved subscriptions, in minor units.
+                 * @example 40000
+                 */
+                saved_mrr_minor?: number;
+                /**
+                 * @description What the discount offers take off that revenue each month, in minor units.
+                 * @example 4000
+                 */
+                discount_mrr_minor?: number;
+                /**
+                 * @description `saved_mrr_minor` minus `discount_mrr_minor`.
+                 * @example 36000
+                 */
+                net_saved_mrr_minor?: number;
+                /** @description One item for each rule that handled a flow in the window. */
+                rules?: ({
+                    /**
+                     * @description The rule id. Null for the default offers.
+                     * @example rrl_XXXXXXXXXXXX01
+                     */
+                    rule?: string | null;
+                    /**
+                     * @description The rule name. Null for the default offers.
+                     * @example Price reasons
+                     */
+                    name?: string | null;
+                    /**
+                     * @description Cancel flows that ended in a choice.
+                     * @example 10
+                     */
+                    started?: number;
+                    /**
+                     * @description Flows where the customer took an offer.
+                     * @example 4
+                     */
+                    accepted?: number;
+                    /**
+                     * @description Of those, the subscriptions still active after the hold period.
+                     * @example 3
+                     */
+                    saved?: number;
+                    /**
+                     * @description The monthly recurring revenue of those saves, in minor units.
+                     * @example 30000
+                     */
+                    saved_mrr_minor?: number;
+                })[];
+                /** @description One item for each rule that has a test in the window. */
+                experiments?: ({
+                    /**
+                     * @description The rule id.
+                     * @example rrl_XXXXXXXXXXXX01
+                     */
+                    rule?: string | null;
+                    /**
+                     * @description The rule name.
+                     * @example Price reasons
+                     */
+                    name?: string;
+                    /** @description The arms: a, b and control. */
+                    arms?: ({
+                        /**
+                         * @description The arm.
+                         * @enum {string}
+                         * @example a
+                         */
+                        variant?: "a" | "b" | "control";
+                        /**
+                         * @description Customers who saw this arm.
+                         * @example 40
+                         */
+                        saw?: number;
+                        /**
+                         * @description Of those, customers who took an offer.
+                         * @example 8
+                         */
+                        accepted?: number;
+                        /**
+                         * @description Of those, customers who cancelled.
+                         * @example 12
+                         */
+                        cancelled?: number;
+                        /**
+                         * @description Of those, subscriptions still active after the hold period.
+                         * @example 6
+                         */
+                        saved?: number;
+                        /**
+                         * @description `cancelled` divided by `saw`, in basis points. Null if none saw it.
+                         * @example 3000
+                         */
+                        cancel_rate_bps?: number | null;
+                    })[];
+                })[];
+                /** @description The products that customers named when they left, most named first. */
+                competitors?: {
+                    /**
+                     * @description The product name.
+                     * @example Example Product
+                     */
+                    competitor?: string;
+                    /**
+                     * @description Cancels that named it.
+                     * @example 5
+                     */
+                    cancelled?: number;
+                }[];
+            };
             /** @description The newest ten visits in the window. */
             recent?: Record<string, never>[];
             /** @description First-party visit tracking over the window (visits whose page ran in a browser). */
@@ -56250,6 +58398,1389 @@ export interface components {
              * @example 7500
              */
             balance_minor: number;
+        };
+        /** @description A rule for the offers in the customer portal cancel flow. */
+        RetentionRule: {
+            /**
+             * @description The object type; always `retention_rule`.
+             * @enum {string}
+             */
+            object: "retention_rule";
+            /**
+             * @description The rule id.
+             * @example rrl_XXXXXXXXXXXX01
+             */
+            id: string;
+            /**
+             * @description The name operators see.
+             * @example Price reasons
+             */
+            name: string;
+            /**
+             * @description The place in the order of checks. Lower numbers come first.
+             * @example 0
+             */
+            position: number;
+            /** @description Whether the rule is in use. */
+            enabled: boolean;
+            /** @description What a cancel must match for the rule to apply. Every key you set must match. An empty object matches every cancel. */
+            conditions: {
+                /** @description Match when the customer gives one of these reason codes. */
+                reason_codes?: string[];
+                /** @description Match when the reason code is in one of these categories. */
+                reason_categories?: ("pricing" | "competitor" | "product" | "support" | "not_needed" | "temporary" | "other")[];
+                /** @description Match when the subscription is this many months old. Set `gte`, `lt` or both. */
+                months_subscribed?: {
+                    /** @description The lowest number of months that matches. */
+                    gte?: number;
+                    /** @description The first number of months that does not match. Above `gte`. */
+                    lt?: number;
+                };
+                /** @description Match when the subscription's monthly recurring revenue is inside this range. Set `gte_minor`, `lt_minor` or both. */
+                mrr?: {
+                    /** @description The lowest amount that matches, in minor units. */
+                    gte_minor?: number;
+                    /** @description The first amount that does not match, in minor units. Above `gte_minor`. */
+                    lt_minor?: number;
+                    /** @description The currency of the range (ISO-4217 code). Other currencies do not match. */
+                    currency: string;
+                };
+                /** @description Match when the total the customer has paid on the subscription is inside this range. Set `gte_minor`, `lt_minor` or both. */
+                total_paid?: {
+                    /** @description The lowest amount that matches, in minor units. */
+                    gte_minor?: number;
+                    /** @description The first amount that does not match, in minor units. Above `gte_minor`. */
+                    lt_minor?: number;
+                    /** @description The currency of the range (ISO-4217 code). Other currencies do not match. */
+                    currency: string;
+                };
+                /** @description Match when the subscription is on one of these plans (product ids). */
+                plans?: string[];
+                /** @description Match when the subscription bills on one of these intervals. */
+                billing_periods?: ("day" | "week" | "month" | "year")[];
+                /** @description Match when the subscription has one of these statuses. */
+                statuses?: ("active" | "in_trial" | "non_renewing" | "paused")[];
+                /** @description Match when the customer's metadata has all of these keys with these values. At most 10 keys. */
+                customer_metadata?: {
+                    [key: string]: string;
+                };
+                /** @description Match when the subscription's metadata has all of these keys with these values. At most 10 keys. */
+                subscription_metadata?: {
+                    [key: string]: string;
+                };
+            };
+            /** @description The offers the cancel flow shows. At most one of each kind. An empty object shows no offers. */
+            offers: {
+                /** @description Offer to pause the subscription instead of cancelling. */
+                pause?: {
+                    /** @description The length of the pause in months. Null means no end date. */
+                    months: number | null;
+                    /** @description Whether the customer picks a length from 1 to `months`. Default false. */
+                    customer_chooses?: boolean;
+                };
+                /** @description Offer a cheaper plan. */
+                downgrade?: {
+                    /** @description The id of an active recurring plan price to offer. */
+                    price: string;
+                };
+                /** @description Offer a discount. */
+                discount?: {
+                    /** @description The code of an active coupon. We apply it at once. */
+                    coupon: string;
+                };
+                /** @description Offer a way to talk to you. */
+                contact?: {
+                    /**
+                     * Format: uri
+                     * @description An http or https URL that the customer opens.
+                     */
+                    url: string;
+                };
+            };
+            /** @description A test on the rule. `control_percent` of the matching subscriptions see no offers. Of the rest, `variant_b.percent` see `variant_b.offers`, and the others see the rule's own offers. A subscription always sees the same arm. Send at least one of the two fields. Null = no test. */
+            experiment?: {
+                /**
+                 * @description The share of subscriptions that see no offers, in percent.
+                 * @default 0
+                 */
+                control_percent: number;
+                /** @description A second set of offers. */
+                variant_b?: {
+                    /** @description The share of the remaining subscriptions that see these offers, in percent. */
+                    percent: number;
+                    /** @description The offers the cancel flow shows. At most one of each kind. An empty object shows no offers. */
+                    offers: {
+                        /** @description Offer to pause the subscription instead of cancelling. */
+                        pause?: {
+                            /** @description The length of the pause in months. Null means no end date. */
+                            months: number | null;
+                            /** @description Whether the customer picks a length from 1 to `months`. Default false. */
+                            customer_chooses?: boolean;
+                        };
+                        /** @description Offer a cheaper plan. */
+                        downgrade?: {
+                            /** @description The id of an active recurring plan price to offer. */
+                            price: string;
+                        };
+                        /** @description Offer a discount. */
+                        discount?: {
+                            /** @description The code of an active coupon. We apply it at once. */
+                            coupon: string;
+                        };
+                        /** @description Offer a way to talk to you. */
+                        contact?: {
+                            /**
+                             * Format: uri
+                             * @description An http or https URL that the customer opens.
+                             */
+                            url: string;
+                        };
+                    };
+                };
+            } | null;
+            /**
+             * Format: date-time
+             * @description When the rule was created.
+             */
+            created_at?: string;
+            /**
+             * Format: date-time
+             * @description When the rule last changed.
+             */
+            updated_at?: string;
+            /**
+             * @description Increases with each change to the rule.
+             * @example 1
+             */
+            resource_version?: number;
+        };
+        /** @description Retention rules, in the order that we check them. */
+        RetentionRuleList: {
+            /**
+             * @description The object type; always `list`.
+             * @enum {string}
+             */
+            object: "list";
+            /** @description The items. */
+            data: components["schemas"]["RetentionRule"][];
+        };
+        /** @description A win-back offer: a coupon for a customer who cancelled or whose subscription ended. */
+        WinbackOfferRule: {
+            /**
+             * @description The object type; always `winback_offer_rule`.
+             * @enum {string}
+             */
+            object: "winback_offer_rule";
+            /**
+             * @description The offer id.
+             * @example wbo_XXXXXXXXXXXX01
+             */
+            id: string;
+            /**
+             * @description The name operators see.
+             * @example Price leavers, plan still running
+             */
+            name: string;
+            /**
+             * @description The place in the order of checks. Lower numbers come first.
+             * @example 0
+             */
+            position: number;
+            /** @description Whether the offer is in use. */
+            enabled: boolean;
+            /** @description Who gets the offer. Every key you set must match. An empty object matches every customer who cancelled. */
+            conditions: {
+                /** @description `in_term`: the customer cancelled and the plan still runs to its term end. `ended`: the subscription ended. */
+                states?: ("in_term" | "ended")[];
+                /** @description Days since the cancel (`in_term`) or since the end (`ended`). Set `gte`, `lt` or both. */
+                days_since?: {
+                    /** @description The lowest number of days that matches. */
+                    gte?: number;
+                    /** @description The first number of days that does not match. Above `gte`. */
+                    lt?: number;
+                };
+                /** @description Match when the customer gives one of these reason codes. */
+                reason_codes?: string[];
+                /** @description Match when the reason code is in one of these categories. */
+                reason_categories?: ("pricing" | "competitor" | "product" | "support" | "not_needed" | "temporary" | "other")[];
+                /** @description Match when the subscription is this many months old. Set `gte`, `lt` or both. */
+                months_subscribed?: {
+                    /** @description The lowest number of months that matches. */
+                    gte?: number;
+                    /** @description The first number of months that does not match. Above `gte`. */
+                    lt?: number;
+                };
+                /** @description Match when the subscription's monthly recurring revenue is inside this range. Set `gte_minor`, `lt_minor` or both. */
+                mrr?: {
+                    /** @description The lowest amount that matches, in minor units. */
+                    gte_minor?: number;
+                    /** @description The first amount that does not match, in minor units. Above `gte_minor`. */
+                    lt_minor?: number;
+                    /** @description The currency of the range (ISO-4217 code). Other currencies do not match. */
+                    currency: string;
+                };
+                /** @description Match when the total the customer has paid on the subscription is inside this range. Set `gte_minor`, `lt_minor` or both. */
+                total_paid?: {
+                    /** @description The lowest amount that matches, in minor units. */
+                    gte_minor?: number;
+                    /** @description The first amount that does not match, in minor units. Above `gte_minor`. */
+                    lt_minor?: number;
+                    /** @description The currency of the range (ISO-4217 code). Other currencies do not match. */
+                    currency: string;
+                };
+                /** @description Match when the subscription is on one of these plans (product ids). */
+                plans?: string[];
+                /** @description Match when the subscription bills on one of these intervals. */
+                billing_periods?: ("day" | "week" | "month" | "year")[];
+                /** @description Match when the customer's metadata has all of these keys with these values. At most 10 keys. */
+                customer_metadata?: {
+                    [key: string]: string;
+                };
+                /** @description Match when the subscription's metadata has all of these keys with these values. At most 10 keys. */
+                subscription_metadata?: {
+                    [key: string]: string;
+                };
+            };
+            /**
+             * @description The coupon code the offer applies.
+             * @example COMEBACK30
+             */
+            coupon: string;
+            /**
+             * @description Days the offer stays open after the customer first sees it.
+             * @example 14
+             */
+            valid_days?: number;
+            /**
+             * @description Months before the customer can get another win-back offer.
+             * @example 12
+             */
+            wait_months?: number;
+            /** @description Whether the customer portal shows the offer as a banner. */
+            show_in_portal?: boolean;
+            /** @description Days after the customer cancelled to email the offer, one email on each day. Null = no email. */
+            email_days?: number[] | null;
+            /**
+             * @description Deprecated: the first of email_days.
+             * @example 1
+             */
+            email_after_days?: number | null;
+            /**
+             * Format: date-time
+             * @description When the offer was created.
+             */
+            created_at?: string;
+            /**
+             * Format: date-time
+             * @description When the offer last changed.
+             */
+            updated_at?: string;
+            /**
+             * @description Increases with each change to the offer.
+             * @example 1
+             */
+            resource_version?: number;
+        };
+        /** @description Win-back offers, in the order that we check them. */
+        WinbackOfferRuleList: {
+            /**
+             * @description The object type; always `list`.
+             * @enum {string}
+             */
+            object: "list";
+            /** @description The items. */
+            data: components["schemas"]["WinbackOfferRule"][];
+        };
+        /** @description The win-back offer one customer would see now. `offer` is null when there is none. */
+        WinbackOffer: {
+            /**
+             * @description The object type; always `winback_offer`.
+             * @enum {string}
+             */
+            object: "winback_offer";
+            /**
+             * @description The offer id, or null for no offer.
+             * @example wbo_XXXXXXXXXXXX01
+             */
+            offer: string | null;
+            /**
+             * @description `in_term`: cancelled, plan still running. `ended`: the subscription ended.
+             * @enum {string}
+             */
+            state?: "in_term" | "ended";
+            /**
+             * @description The subscription the offer is about.
+             * @example sub_XXXXXXXXXXXX01
+             */
+            subscription?: string;
+            /**
+             * @description The plan's name.
+             * @example Pro
+             */
+            plan?: string | null;
+            /**
+             * @description The discount in words.
+             * @example 30% off on your next 3 payments
+             */
+            summary?: string;
+            /**
+             * @description The percent off, or null.
+             * @example 30
+             */
+            percent_off?: number | null;
+            /** @description The amount off in minor units, or null. */
+            amount_off_minor?: number | null;
+            /**
+             * @description The payments the discount covers; null = every payment.
+             * @example 3
+             */
+            payments?: number | null;
+            /** @description Whether the discount makes the payments free. */
+            free?: boolean;
+            /**
+             * @description The price of one payment before the discount, before tax.
+             * @example 4900
+             */
+            price_minor?: number | null;
+            /**
+             * @description The price of one payment with the discount, before tax.
+             * @example 3430
+             */
+            discounted_minor?: number | null;
+            /**
+             * @description The total the customer saves.
+             * @example 4410
+             */
+            saving_minor?: number | null;
+            /**
+             * @description The subscription's currency.
+             * @example USD
+             */
+            currency?: string;
+            /**
+             * @description The billing interval.
+             * @example month
+             */
+            interval?: string | null;
+            /**
+             * @description Intervals per payment.
+             * @example 1
+             */
+            interval_count?: number;
+            /**
+             * @description Whole months the customer paid for.
+             * @example 8
+             */
+            months_subscribed?: number;
+            /**
+             * Format: date-time
+             * @description `in_term`: the day the plan ends.
+             */
+            period_end?: string | null;
+            /**
+             * Format: date-time
+             * @description `ended`: the day the subscription ended.
+             */
+            ended_at?: string | null;
+            /**
+             * Format: date-time
+             * @description The last day the offer can be claimed; null until the customer first sees it.
+             */
+            expires_at?: string | null;
+            /**
+             * @description Days the offer stays open after the customer first sees it.
+             * @example 14
+             */
+            valid_days?: number | null;
+            /** @description The plan's features, one line each. */
+            included?: string[];
+            /**
+             * @description The business timezone, for the dates.
+             * @example America/New_York
+             */
+            timezone?: string | null;
+        };
+        /** @description Win-back offers shown in the date range. */
+        WinbackReport: {
+            /**
+             * @description The object type; always `winback_report`.
+             * @enum {string}
+             */
+            object: "winback_report";
+            /**
+             * @description The business id.
+             * @example biz_XXXXXXXXXXXX01
+             */
+            business?: string;
+            /**
+             * Format: date
+             * @description The first day.
+             */
+            start?: string;
+            /**
+             * Format: date
+             * @description The last day.
+             */
+            end?: string;
+            /**
+             * @description Offers shown.
+             * @example 214
+             */
+            shown: number;
+            /**
+             * @description Of the offers shown, those sent by email.
+             * @example 120
+             */
+            emailed?: number;
+            /**
+             * @description Offers claimed.
+             * @example 31
+             */
+            claimed: number;
+            /**
+             * @description Claimed ÷ shown, from 0 to 1.
+             * @example 0.145
+             */
+            claim_rate?: number | null;
+            /** @description The MRR of the claimed subscriptions, per currency. */
+            mrr_won_back?: {
+                /**
+                 * @description The currency.
+                 * @example USD
+                 */
+                currency?: string;
+                /**
+                 * @description The MRR, in minor units.
+                 * @example 120700
+                 */
+                amount_minor?: number;
+            }[];
+            /** @description The figures per offer. */
+            by_offer: ({
+                /** @description The offer id; null when the offer was deleted. */
+                offer?: string | null;
+                /** @description The offer's name. */
+                name?: string;
+                /** @description Times shown. */
+                shown?: number;
+                /** @description Of the times shown, those sent by email. */
+                emailed?: number;
+                /** @description Times claimed. */
+                claimed?: number;
+                /** @description Claimed subscriptions that are still active. */
+                still_paying?: number;
+            })[];
+        };
+        /** @description A link to the real cancel flow of one subscription, as a preview that changes nothing. */
+        RetentionPreviewSession: {
+            /**
+             * @description The object type; always `retention_preview_session`.
+             * @enum {string}
+             */
+            object: "retention_preview_session";
+            /**
+             * @description Open it in a frame or a tab. It works once, for 10 minutes.
+             * @example https://billing.example.com/portal/s/pstk_XXXXXXXXXXXXXXXX
+             */
+            url: string;
+            /**
+             * Format: date-time
+             * @description When the link stops working.
+             */
+            expires_at: string;
+        };
+        /** @description The cancel flow a customer would see now. Nothing is recorded. */
+        RetentionPreview: {
+            /**
+             * @description The object type; always `retention_preview`.
+             * @enum {string}
+             */
+            object: "retention_preview";
+            /**
+             * @description The currency of the subscription.
+             * @example USD
+             */
+            currency?: string;
+            /**
+             * @description How the flow asks for a reason.
+             * @example required
+             */
+            reason?: string;
+            /** @description The reasons the flow offers. */
+            reasons?: ({
+                /**
+                 * @description The reason code.
+                 * @example too_expensive
+                 */
+                code?: string;
+                /**
+                 * @description The label the customer sees.
+                 * @example It costs too much
+                 */
+                label?: string;
+                /** @description The follow-up questions for this reason. Empty if none. */
+                questions?: ({
+                    /**
+                     * @description The key of the answer.
+                     * @example budget
+                     */
+                    key?: string;
+                    /**
+                     * @description The question that the customer sees.
+                     * @example What is your budget?
+                     */
+                    label?: string;
+                    /**
+                     * @description The kind of answer.
+                     * @enum {string}
+                     * @example text
+                     */
+                    kind?: "text" | "yes_no";
+                    /** @description True if the customer must answer. */
+                    required?: boolean;
+                })[];
+                /**
+                 * @description The category of the reason.
+                 * @enum {string}
+                 * @example pricing
+                 */
+                category?: "pricing" | "competitor" | "product" | "support" | "not_needed" | "temporary" | "other";
+            })[];
+            /** @description The products the flow asks about after a competitor reason. Empty if none. */
+            competitors?: string[];
+            /** @description The titles of the flow steps. */
+            copy?: {
+                /**
+                 * @description The title of the reason step.
+                 * @example Why are you leaving?
+                 */
+                reason_title?: string;
+                /**
+                 * @description The title of the offers step.
+                 * @example Before you go
+                 */
+                offers_title?: string;
+                /**
+                 * @description The title of the confirm step.
+                 * @example Confirm your cancel
+                 */
+                confirm_title?: string;
+            };
+            /** @description True if the flow asks for the reason before it shows offers. */
+            reason_first?: boolean;
+            /** @description The offers the customer sees. */
+            offers: ({
+                /**
+                 * @description The kind of offer.
+                 * @enum {string}
+                 * @example pause
+                 */
+                offer?: "pause" | "downgrade" | "discount" | "contact";
+            })[];
+            /**
+             * @description The id of the rule that matched. Null when no rule matched.
+             * @example rrl_XXXXXXXXXXXX01
+             */
+            rule: string | null;
+            /**
+             * @description When a cancel takes effect.
+             * @example end_of_term
+             */
+            timing?: string;
+            /**
+             * Format: date-time
+             * @description The end of the current term.
+             */
+            period_end?: string | null;
+            /**
+             * @description The status of the subscription.
+             * @example active
+             */
+            status?: string;
+            /** @description True if the customer can undo the cancel until it takes effect. */
+            can_undo?: boolean;
+            /** @description The plan features that the customer loses. Empty unless `cancel_show_lost_benefits` is on. */
+            lost_benefits?: string[];
+        };
+        /** @description What a customer said when they cancelled in the cancel flow. */
+        CancellationFeedback: {
+            /**
+             * @description The object type; always `cancellation_feedback`.
+             * @enum {string}
+             */
+            object: "cancellation_feedback";
+            /**
+             * @description The id of the subscription.
+             * @example sub_XXXXXXXXXXXX01
+             */
+            subscription: string;
+            /**
+             * Format: date-time
+             * @description When the customer cancelled.
+             */
+            cancelled_at: string;
+            /**
+             * @description The reason code that the customer gave.
+             * @example too_expensive
+             */
+            reason_code?: string | null;
+            /** @description The words of the customer. Null if none. */
+            comment?: string | null;
+            /**
+             * @description The product the customer named when they left for a competitor.
+             * @example Example Product
+             */
+            competitor?: string | null;
+            /** @description The answers to the follow-up questions. Empty if none. */
+            answers: ({
+                /**
+                 * @description The key of the question.
+                 * @example budget
+                 */
+                key?: string;
+                /**
+                 * @description The question as the customer saw it.
+                 * @example What is your budget?
+                 */
+                label?: string;
+                /**
+                 * @description The kind of answer.
+                 * @enum {string}
+                 * @example text
+                 */
+                kind?: "text" | "yes_no";
+                /**
+                 * @description The answer. For `yes_no` it is `yes` or `no`.
+                 * @example under 50
+                 */
+                answer?: string;
+            })[];
+            /** @description True if the flow showed offers before the cancel. */
+            offers_shown?: boolean;
+        };
+        /** @description The offers that a customer would see in the cancel flow now. */
+        RetentionOffers: {
+            /**
+             * @description The object type; always `retention_offers`.
+             * @enum {string}
+             */
+            object: "retention_offers";
+            /**
+             * @description The id of the rule that matched. Null when no rule matched.
+             * @example rrl_XXXXXXXXXXXX01
+             */
+            rule: string | null;
+            /**
+             * @description The currency of the subscription.
+             * @example USD
+             */
+            currency: string;
+            /** @description The offers, the same as in the preview. */
+            offers: ({
+                /**
+                 * @description The kind of offer.
+                 * @enum {string}
+                 * @example pause
+                 */
+                offer?: "pause" | "downgrade" | "discount" | "contact";
+            })[];
+        };
+        /** @description The result of a retention offer that was taken. Other fields depend on `offer`. */
+        RetentionOfferAccepted: {
+            /**
+             * @description The object type; always `portal_retention_offer`.
+             * @enum {string}
+             */
+            object: "portal_retention_offer";
+            /**
+             * @description The offer that was taken.
+             * @enum {string}
+             * @example pause
+             */
+            offer: "pause" | "downgrade" | "discount" | "contact";
+        };
+        /** @description An offer that a customer took, or a cancel, in the cancel flow. */
+        RetentionEvent: {
+            /**
+             * @description The object type; always `retention_event`.
+             * @enum {string}
+             */
+            object: "retention_event";
+            /**
+             * @description The kind of event.
+             * @enum {string}
+             */
+            kind: "offer_accepted" | "cancelled";
+            /**
+             * @description What happened after the event.
+             * @enum {string}
+             * @example saved
+             */
+            outcome: "saved" | "pending" | "lost" | "cancelled";
+            /**
+             * @description The offer that was taken. Null for a cancel.
+             * @example pause
+             */
+            offer?: string | null;
+            /** @description True if the cancel flow showed offers. */
+            offers_shown?: boolean;
+            /**
+             * @description Who made the event: the customer, or a staff member.
+             * @enum {string}
+             * @example customer
+             */
+            by: "customer" | "staff";
+            /**
+             * @description The reason code that the customer gave.
+             * @example too_expensive
+             */
+            reason_code?: string | null;
+            /** @description The words of the customer, if any. */
+            comment?: string | null;
+            /**
+             * @description The id of the rule that matched. Null if none, or if the rule is deleted.
+             * @example rrl_XXXXXXXXXXXX01
+             */
+            rule?: string | null;
+            /**
+             * @description The name of that rule.
+             * @example Price reasons
+             */
+            rule_name?: string | null;
+            /**
+             * @description The test arm the customer saw. Null if the rule has no test.
+             * @enum {string}
+             * @example b
+             */
+            variant?: "a" | "b" | "control" | null;
+            /**
+             * @description The product the customer named when they left for a competitor.
+             * @example Example Product
+             */
+            competitor?: string | null;
+            /**
+             * @description The monthly recurring revenue of the subscription, in minor units.
+             * @example 2900
+             */
+            mrr_minor?: number | null;
+            /**
+             * @description The monthly revenue that a discount offer gives up, in minor units.
+             * @example 580
+             */
+            discount_mrr_minor?: number | null;
+            /**
+             * @description The currency code.
+             * @example USD
+             */
+            currency?: string;
+            /**
+             * @description The subscription id.
+             * @example sub_XXXXXXXXXXXX01
+             */
+            subscription: string;
+            /** @description The customer. */
+            customer: {
+                /**
+                 * @description The customer id.
+                 * @example cus_XXXXXXXXXXXX01
+                 */
+                id?: string;
+                /**
+                 * @description The customer name.
+                 * @example Sam Rivera
+                 */
+                name?: string | null;
+                /**
+                 * @description The customer email.
+                 * @example sam@example.com
+                 */
+                email?: string | null;
+            };
+            /**
+             * Format: date-time
+             * @description When the event happened.
+             */
+            created_at: string;
+        };
+        /** @description The figures of one window. */
+        RetentionReportTotals: {
+            /**
+             * @description Cancel flows opened. Null if a filter is set.
+             * @example 120
+             */
+            opened: number | null;
+            /**
+             * @description Subscriptions that gave a reason.
+             * @example 100
+             */
+            gave_reason: number;
+            /**
+             * @description Subscriptions that saw offers.
+             * @example 80
+             */
+            saw_offers: number;
+            /**
+             * @description Offers taken.
+             * @example 30
+             */
+            accepted: number;
+            /**
+             * @description Offers taken that held for `hold_days`.
+             * @example 20
+             */
+            saved: number;
+            /**
+             * @description Subscriptions behind the saves.
+             * @example 18
+             */
+            customers_saved: number;
+            /**
+             * @description Offers taken, then a cancel came within `hold_days`.
+             * @example 5
+             */
+            lost: number;
+            /**
+             * @description Cancels.
+             * @example 50
+             */
+            cancelled: number;
+            /**
+             * @description Flows with no offer taken and no cancel within 24 hours. Null if a filter is set.
+             * @example 10
+             */
+            left_without_choice: number | null;
+            /**
+             * @description Saved ÷ (saved + lost), in basis points.
+             * @example 8000
+             */
+            save_rate_bps: number | null;
+            /**
+             * @description Monthly recurring revenue of the saves, in minor units.
+             * @example 58000
+             */
+            saved_mrr_minor: number;
+            /**
+             * @description Monthly revenue that discount offers give up, in minor units.
+             * @example 5800
+             */
+            discount_mrr_minor: number;
+            /**
+             * @description `saved_mrr_minor` less `discount_mrr_minor`.
+             * @example 52200
+             */
+            net_saved_mrr_minor: number;
+        };
+        /** @description The cancel flow over a window of business days. */
+        RetentionReport: {
+            /**
+             * @description The object type; always `retention_report`.
+             * @enum {string}
+             */
+            object: "retention_report";
+            /**
+             * @description The business id.
+             * @example biz_XXXXXXXXXXXX01
+             */
+            business: string;
+            /**
+             * @description The first day of the window (YYYY-MM-DD).
+             * @example 2026-10-22
+             */
+            start: string;
+            /**
+             * @description The last day of the window (YYYY-MM-DD).
+             * @example 2026-11-18
+             */
+            end: string;
+            /**
+             * @description The first day of the previous window.
+             * @example 2026-09-24
+             */
+            previous_start: string;
+            /**
+             * @description The last day of the previous window.
+             * @example 2026-10-21
+             */
+            previous_end: string;
+            /**
+             * @description The business time zone.
+             * @example America/New_York
+             */
+            timezone: string;
+            /**
+             * @description The currency of the money figures.
+             * @example USD
+             */
+            currency: string;
+            /** @description Currencies with no exchange rate, left out of the money figures. */
+            missing_rates: string[];
+            /**
+             * @description The days that a taken offer must hold to count as saved.
+             * @example 30
+             */
+            hold_days: number;
+            /** @description The filters that were applied. Null means not set. */
+            filters: {
+                /**
+                 * @description The plan id.
+                 * @example prd_XXXXXXXXXXXX01
+                 */
+                plan?: string | null;
+                /**
+                 * @description The rule id, or `default`.
+                 * @example rrl_XXXXXXXXXXXX01
+                 */
+                rule?: string | null;
+                /**
+                 * @description The reason category.
+                 * @example pricing
+                 */
+                category?: string | null;
+                /**
+                 * @description The actor.
+                 * @enum {string}
+                 * @example customer
+                 */
+                by?: "customer" | "staff" | null;
+            };
+            /** @description The values that the filters accept. */
+            options: {
+                /** @description The rules of the business. */
+                rules?: {
+                    /**
+                     * @description The rule id.
+                     * @example rrl_XXXXXXXXXXXX01
+                     */
+                    id?: string;
+                    /**
+                     * @description The rule name.
+                     * @example Price reasons
+                     */
+                    name?: string;
+                    /** @description Whether the rule is in use. */
+                    enabled?: boolean;
+                }[];
+                /** @description The reason categories of the business. */
+                categories?: string[];
+            };
+            /** @description False if the window has no record of which offers were shown. Then `shown` and `take_rate_bps` are null. */
+            offers_shown_tracked: boolean;
+            totals: components["schemas"]["RetentionReportTotals"];
+            /** @description The same totals for the previous window. Null unless `compare=true`. */
+            previous: components["schemas"]["RetentionReportTotals"] | null;
+            /** @description The weeks of the window, oldest first. */
+            weeks: {
+                /**
+                 * @description The Monday of the week (YYYY-MM-DD).
+                 * @example 2026-11-02
+                 */
+                week?: string;
+                /**
+                 * @description Offers taken.
+                 * @example 6
+                 */
+                accepted?: number;
+                /**
+                 * @description Saves.
+                 * @example 4
+                 */
+                saved?: number;
+                /**
+                 * @description Cancels.
+                 * @example 9
+                 */
+                cancelled?: number;
+                /**
+                 * @description Monthly revenue of the saves, in minor units.
+                 * @example 11600
+                 */
+                saved_mrr_minor?: number;
+            }[];
+            /** @description The funnel steps, in order. */
+            funnel: ({
+                /**
+                 * @description The step key.
+                 * @enum {string}
+                 */
+                step?: "opened" | "gave_reason" | "saw_offers" | "accepted" | "saved";
+                /**
+                 * @description The step name.
+                 * @example Saw offers
+                 */
+                label?: string;
+                /**
+                 * @description The count. Null for `opened` if a filter is set.
+                 * @example 80
+                 */
+                count?: number | null;
+            })[];
+            /** @description The reasons, most used first. */
+            reasons: ({
+                /**
+                 * @description The reason code.
+                 * @example too_expensive
+                 */
+                reason?: string | null;
+                /**
+                 * @description The reason label.
+                 * @example Too expensive
+                 */
+                label?: string | null;
+                /**
+                 * @description The reason category.
+                 * @example pricing
+                 */
+                category?: string | null;
+                /**
+                 * @description Events with this reason.
+                 * @example 40
+                 */
+                started?: number;
+                /**
+                 * @description Offers taken.
+                 * @example 12
+                 */
+                accepted?: number;
+                /**
+                 * @description Saves.
+                 * @example 9
+                 */
+                saved?: number;
+                /**
+                 * @description Cancels.
+                 * @example 20
+                 */
+                cancelled?: number;
+                /**
+                 * @description Saved ÷ (saved + lost), in basis points.
+                 * @example 7500
+                 */
+                save_rate_bps?: number | null;
+            })[];
+            /** @description The categories, most used first. */
+            categories: ({
+                /**
+                 * @description The reason category.
+                 * @example pricing
+                 */
+                category?: string | null;
+                /**
+                 * @description Events in this category.
+                 * @example 60
+                 */
+                started?: number;
+                /**
+                 * @description Offers taken.
+                 * @example 18
+                 */
+                accepted?: number;
+                /**
+                 * @description Saves.
+                 * @example 14
+                 */
+                saved?: number;
+                /**
+                 * @description Cancels.
+                 * @example 30
+                 */
+                cancelled?: number;
+                /**
+                 * @description Saved ÷ (saved + lost), in basis points.
+                 * @example 7700
+                 */
+                save_rate_bps?: number | null;
+            })[];
+            /** @description The offers that were shown or taken. */
+            offers: ({
+                /**
+                 * @description The offer kind.
+                 * @enum {string}
+                 * @example pause
+                 */
+                offer?: "discount" | "pause" | "downgrade" | "contact";
+                /**
+                 * @description Times the offer was shown. Null if `offers_shown_tracked` is false.
+                 * @example 50
+                 */
+                shown?: number | null;
+                /**
+                 * @description Times the offer was taken.
+                 * @example 10
+                 */
+                accepted?: number;
+                /**
+                 * @description Taken ÷ shown, in basis points. Null if `shown` is null.
+                 * @example 2000
+                 */
+                take_rate_bps?: number | null;
+                /**
+                 * @description Saves.
+                 * @example 7
+                 */
+                saved?: number;
+                /**
+                 * @description Monthly revenue of the saves, in minor units.
+                 * @example 20300
+                 */
+                saved_mrr_minor?: number;
+                /**
+                 * @description Monthly revenue that the offer gives up, in minor units.
+                 * @example 0
+                 */
+                discount_mrr_minor?: number;
+            })[];
+            /** @description The rules and the default offers, most used first. */
+            rules: ({
+                /**
+                 * @description The rule id. Null for the default offers.
+                 * @example rrl_XXXXXXXXXXXX01
+                 */
+                rule?: string | null;
+                /**
+                 * @description The rule name. Null for the default offers.
+                 * @example Price reasons
+                 */
+                name?: string | null;
+                /**
+                 * @description Flows that showed the rule's offers.
+                 * @example 50
+                 */
+                saw?: number;
+                /**
+                 * @description Offers taken.
+                 * @example 10
+                 */
+                accepted?: number;
+                /**
+                 * @description Saves.
+                 * @example 7
+                 */
+                saved?: number;
+                /**
+                 * @description Cancels.
+                 * @example 15
+                 */
+                cancelled?: number;
+                /**
+                 * @description Saved ÷ (saved + lost), in basis points.
+                 * @example 7000
+                 */
+                save_rate_bps?: number | null;
+                /**
+                 * @description Monthly revenue of the saves, in minor units.
+                 * @example 20300
+                 */
+                saved_mrr_minor?: number;
+            })[];
+            /** @description The rules that run a test. */
+            tests: ({
+                /**
+                 * @description The rule id.
+                 * @example rrl_XXXXXXXXXXXX01
+                 */
+                rule?: string | null;
+                /**
+                 * @description The rule name.
+                 * @example Price reasons
+                 */
+                name?: string;
+                /**
+                 * @description The customers that each group needs for a result.
+                 * @example 30
+                 */
+                min_per_group?: number;
+                /** @description The control group, which saw no offers. */
+                control?: {
+                    /**
+                     * @description The test arm.
+                     * @enum {string}
+                     */
+                    variant?: "control" | "a" | "b";
+                    /**
+                     * @description Customers in the arm.
+                     * @example 40
+                     */
+                    saw?: number;
+                    /**
+                     * @description Offers taken.
+                     * @example 8
+                     */
+                    accepted?: number;
+                    /**
+                     * @description Cancels.
+                     * @example 12
+                     */
+                    cancelled?: number;
+                    /**
+                     * @description Saves.
+                     * @example 6
+                     */
+                    saved?: number;
+                    /**
+                     * @description Cancels ÷ customers, in basis points.
+                     * @example 3000
+                     */
+                    cancel_rate_bps?: number | null;
+                };
+                /** @description The arms `a` and `b`. */
+                arms?: ({
+                    /**
+                     * @description The test arm.
+                     * @enum {string}
+                     */
+                    variant?: "control" | "a" | "b";
+                    /**
+                     * @description Customers in the arm.
+                     * @example 40
+                     */
+                    saw?: number;
+                    /**
+                     * @description Offers taken.
+                     * @example 8
+                     */
+                    accepted?: number;
+                    /**
+                     * @description Cancels.
+                     * @example 12
+                     */
+                    cancelled?: number;
+                    /**
+                     * @description Saves.
+                     * @example 6
+                     */
+                    saved?: number;
+                    /**
+                     * @description Cancels ÷ customers, in basis points.
+                     * @example 3000
+                     */
+                    cancel_rate_bps?: number | null;
+                    /**
+                     * @description The drop in cancel rate against the control group, in basis points. Positive means fewer cancels.
+                     * @example 500
+                     */
+                    lift_bps?: number | null;
+                    /**
+                     * @description The result of the comparison, at 95% confidence.
+                     * @enum {string}
+                     * @example fewer_cancels
+                     */
+                    verdict?: "not_enough" | "no_clear_difference" | "fewer_cancels" | "more_cancels";
+                })[];
+            })[];
+            /** @description The competitors that customers named, most named first. */
+            competitors: {
+                /**
+                 * @description The product that customers named.
+                 * @example Example Product
+                 */
+                competitor?: string;
+                /**
+                 * @description Cancels that named it.
+                 * @example 4
+                 */
+                cancelled?: number;
+            }[];
+            /** @description The offers taken, by who took them. */
+            by: ({
+                /**
+                 * @description The actor.
+                 * @enum {string}
+                 */
+                by?: "customer" | "staff";
+                /**
+                 * @description Offers taken.
+                 * @example 8
+                 */
+                accepted?: number;
+                /**
+                 * @description Saves.
+                 * @example 6
+                 */
+                saved?: number;
+                /**
+                 * @description Monthly revenue of the saves, in minor units.
+                 * @example 17400
+                 */
+                saved_mrr_minor?: number;
+            })[];
+        };
+        /** @description The newest grouping of the cancel comments for a date range. */
+        RetentionCommentThemes: {
+            /**
+             * @description The object type; always `retention_comment_themes`.
+             * @enum {string}
+             */
+            object: "retention_comment_themes";
+            /** @description True if a new grouping can run now. */
+            available: boolean;
+            /**
+             * @description Why a new grouping cannot run. Null if `available` is true.
+             * @enum {string}
+             * @example cap_reached
+             */
+            unavailable_reason: "disabled" | "unavailable" | "cap_reached" | null;
+            /**
+             * @description The comments in the range.
+             * @example 42
+             */
+            comments_in_range: number;
+            /**
+             * @description The most comments that one run reads, newest first.
+             * @example 500
+             */
+            max_comments: number;
+            /** @description The newest saved run. Null if none. */
+            run: {
+                /**
+                 * Format: date-time
+                 * @description When the run happened.
+                 */
+                created_at: string;
+                /**
+                 * @description The comments the run read.
+                 * @example 42
+                 */
+                comment_count: number;
+                /**
+                 * @description The model that grouped them.
+                 * @example example-model
+                 */
+                model: string;
+                /** @description The themes, largest first. */
+                themes: {
+                    /**
+                     * @description The theme name.
+                     * @example Price is too high
+                     */
+                    title?: string;
+                    /** @description A short description of the theme. */
+                    summary?: string;
+                    /**
+                     * @description The comments in the theme.
+                     * @example 12
+                     */
+                    count?: number;
+                    /** @description Up to three comments. */
+                    examples?: string[];
+                }[];
+            } | null;
+        };
+        /** @description Retention events, newest first. */
+        RetentionEventList: {
+            /**
+             * @description The object type; always `list`.
+             * @enum {string}
+             */
+            object: "list";
+            /** @description The items. */
+            data: components["schemas"]["RetentionEvent"][];
+            /**
+             * @description The days that a taken offer must hold to count as saved.
+             * @example 30
+             */
+            hold_days?: number;
+            /** @description True if more events exist in the window than `limit` returns. */
+            has_more?: boolean;
         };
         /** @description Coupons. Without list-query parameters the page fields are absent. */
         CouponList: {

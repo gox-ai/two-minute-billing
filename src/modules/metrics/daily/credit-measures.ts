@@ -6,6 +6,7 @@ import {
   REFUNDABLE_CREDIT,
 } from "@/modules/customers/balances-read";
 import { horizonBand } from "./scheduled-measures";
+import { closePeriod, newSlot, periodState, stateBefore, type PrefixSlot } from "./lifetime-carry";
 import { RUNWAY_AMOUNT, RUNWAY_POOL } from "./credit-runway";
 import type { DimensionId } from "./measures";
 import type { MetricDailyRow } from "./write";
@@ -108,12 +109,50 @@ export const MONEY_UNIT = "money";
 
 const n = (v: string | number | bigint | null | undefined): bigint => BigInt(v ?? 0);
 
+/** The movement and ledger sums of one time range, as read. */
+interface CreditSums {
+  groups: Array<{
+    currency: string;
+    category: string;
+    source: string;
+    unit: string;
+    kind: string;
+    rated: boolean;
+    face: string;
+    cost: string;
+    units: string;
+  }>;
+  holders: Array<{ currency: string; customer: string | null; face: string; units: string }>;
+  prepaid: Array<{ currency: string; balance: string }>;
+}
+
+/** Credit movements and prepaid balance summed over every instant before a point in time. */
+export interface CreditLifetime {
+  groups: Map<
+    string,
+    {
+      currency: string;
+      category: string;
+      source: string;
+      unit: string;
+      kind: string;
+      rated: boolean;
+      face: bigint;
+      cost: bigint;
+      units: bigint;
+    }
+  >;
+  holders: Map<string, { currency: string; face: bigint; units: bigint }>;
+  prepaid: Map<string, bigint>;
+}
+
 export async function computeCreditMeasures(input: {
   tx: Tx;
   businessId: string;
   from: Date;
   toExclusive: Date;
   now: Date;
+  carry?: PrefixSlot<CreditLifetime>;
 }): Promise<MetricDailyRow[]> {
   const { tx, businessId, from, toExclusive, now } = input;
   const startsAt = sql`${from.toISOString()}::timestamptz`;
@@ -123,68 +162,118 @@ export async function computeCreditMeasures(input: {
       `not exists (select 1 from customers rx where rx.id = ${col} and rx.exclude_from_reporting)`,
     );
 
-  // Movements by kind in the window, and the remaining stock at the period's end, in one read.
-  const moved = (await tx.execute(sql`
-    select upper(g.currency) as currency, g.category, g.source,
-      coalesce(u.key, ${MONEY_UNIT}) as unit, m.kind, g.unit_rated as rated,
-      coalesce(sum(m.face_minor) filter (where m.created_at >= ${startsAt}), 0)::text as face_in,
-      coalesce(sum(m.cost_minor) filter (where m.created_at >= ${startsAt}), 0)::text as cost_in,
-      coalesce(sum(m.units) filter (where m.created_at >= ${startsAt}), 0)::text as units_in,
-      coalesce(sum(m.face_minor), 0)::text as face_all,
-      coalesce(sum(m.cost_minor), 0)::text as cost_all,
-      coalesce(sum(m.units), 0)::text as units_all
-    from credit_grant_movements m
-    join credit_grants g on g.id = m.grant_id
-    left join credit_units u on u.id = g.unit_id
-    where m.business_id = ${businessId} and m.created_at < ${endsAt}
-      and ${reportable("g.customer_id")}
-    group by 1, 2, 3, 4, 5, 6`)) as unknown as Array<{
-    currency: string;
-    category: string;
-    source: string;
-    unit: string;
-    kind: string;
-    rated: boolean;
-    face_in: string;
-    cost_in: string;
-    units_in: string;
-    face_all: string;
-    cost_all: string;
-    units_all: string;
-  }>;
-
-  // A holder of credit with no money rate holds units, not face value.
-  const holders = (await tx.execute(sql`
-    select currency, count(*)::text as customers from (
-      select upper(g.currency) as currency, g.customer_id
-      from credit_grant_movements m join credit_grants g on g.id = m.grant_id
-      where m.business_id = ${businessId} and m.created_at < ${endsAt}
+  // Everything before the window comes from the running total; only the window is read.
+  const slot = input.carry ?? newSlot<CreditLifetime>();
+  const readSums = async (lo: Date | null, hi: Date): Promise<CreditSums> => {
+    const range = (col: string) =>
+      sql`${lo == null ? sql`true` : sql`${sql.raw(col)} >= ${lo.toISOString()}::timestamptz`}
+        and ${sql.raw(col)} < ${hi.toISOString()}::timestamptz`;
+    const groups = (await tx.execute(sql`
+      select upper(g.currency) as currency, g.category, g.source,
+        coalesce(u.key, ${MONEY_UNIT}) as unit, m.kind, g.unit_rated as rated,
+        coalesce(sum(m.face_minor), 0)::text as face,
+        coalesce(sum(m.cost_minor), 0)::text as cost,
+        coalesce(sum(m.units), 0)::text as units
+      from credit_grant_movements m
+      join credit_grants g on g.id = m.grant_id
+      left join credit_units u on u.id = g.unit_id
+      where m.business_id = ${businessId} and ${range("m.created_at")}
         and ${reportable("g.customer_id")}
-      group by 1, 2
-      having sum(m.face_minor) > 0
-        or coalesce(sum(m.units) filter (where not g.unit_rated), 0) > 0
-    ) s group by currency`)) as unknown as Array<{ currency: string; customers: string }>;
+      group by 1, 2, 3, 4, 5, 6`)) as unknown as CreditSums["groups"];
+    // A holder of credit with no money rate holds units, not face value.
+    const holders = (await tx.execute(sql`
+      select upper(g.currency) as currency, g.customer_id::text as customer,
+        coalesce(sum(m.face_minor), 0)::text as face,
+        coalesce(sum(m.units) filter (where not g.unit_rated), 0)::text as units
+      from credit_grant_movements m join credit_grants g on g.id = m.grant_id
+      where m.business_id = ${businessId} and ${range("m.created_at")}
+        and ${reportable("g.customer_id")}
+      group by 1, 2`)) as unknown as CreditSums["holders"];
+    const prepaid = (await tx.execute(sql`
+      select upper(currency) as currency,
+        coalesce(sum(case when direction = 'credit' then amount_minor else -amount_minor end), 0)::text as balance
+      from ledger_entries
+      where business_id = ${businessId} and ${range("created_at")}
+        and account in (${PROMOTIONAL_CREDIT}, ${REFUNDABLE_CREDIT}, ${EXCESS_PAYMENT})
+        and (customer_id is null or ${reportable("customer_id")})
+      group by 1`)) as unknown as CreditSums["prepaid"];
+    return { groups, holders, prepaid };
+  };
+  const foldSums = (state: CreditLifetime, sums: CreditSums) => {
+    for (const r of sums.groups) {
+      const k = [r.currency, r.category, r.source, r.unit, r.kind, r.rated].join("\u0000");
+      const g = state.groups.get(k) ?? { ...r, face: 0n, cost: 0n, units: 0n };
+      g.face += n(r.face);
+      g.cost += n(r.cost);
+      g.units += n(r.units);
+      state.groups.set(k, g);
+    }
+    for (const r of sums.holders) {
+      const k = `${r.currency}\u0000${r.customer ?? ""}`;
+      const h = state.holders.get(k) ?? { currency: r.currency, face: 0n, units: 0n };
+      h.face += n(r.face);
+      h.units += n(r.units);
+      state.holders.set(k, h);
+    }
+    for (const r of sums.prepaid)
+      state.prepaid.set(r.currency, (state.prepaid.get(r.currency) ?? 0n) + n(r.balance));
+  };
+  const prefix = await stateBefore(
+    slot,
+    from,
+    () => ({ groups: new Map(), holders: new Map(), prepaid: new Map() }),
+    async (state, lo, hi) => foldSums(state, await readSums(lo, hi)),
+  );
+  const ever = periodState(slot, prefix);
+  const windowSums = await readSums(from, toExclusive);
+  const faceIn = new Map<string, { face: bigint; cost: bigint; units: bigint }>();
+  for (const r of windowSums.groups)
+    faceIn.set([r.currency, r.category, r.source, r.unit, r.kind, r.rated].join("\u0000"), {
+      face: n(r.face),
+      cost: n(r.cost),
+      units: n(r.units),
+    });
+  foldSums(ever, windowSums);
+  closePeriod(slot, toExclusive);
+
+  // Movements by kind in the window, and the remaining stock at the period's end.
+  const moved = [...ever.groups].map(([k, g]) => {
+    const w = faceIn.get(k);
+    return {
+      currency: g.currency,
+      category: g.category,
+      source: g.source,
+      unit: g.unit,
+      kind: g.kind,
+      rated: g.rated,
+      face_in: String(w?.face ?? 0n),
+      cost_in: String(w?.cost ?? 0n),
+      units_in: String(w?.units ?? 0n),
+      face_all: String(g.face),
+      cost_all: String(g.cost),
+      units_all: String(g.units),
+    };
+  });
+  const holderCounts = new Map<string, number>();
+  for (const h of ever.holders.values())
+    if (h.face > 0n || h.units > 0n)
+      holderCounts.set(h.currency, (holderCounts.get(h.currency) ?? 0) + 1);
+  const holders = [...holderCounts].map(([currency, customers]) => ({
+    currency,
+    customers: String(customers),
+  }));
 
   const packs = (await tx.execute(sql`
     select upper(i.currency) as currency, count(*)::text as lines
     from invoice_line_items li
     join invoices i on i.id = li.invoice_id
     join prices p on p.id = li.price_id
-    where li.business_id = ${businessId} and li.kind = 'one_time'
+    where li.business_id = ${businessId} and i.business_id = ${businessId} and li.kind = 'one_time'
       and p.grants_credit ->> 'kind' = 'pack'
       and i.status in ('posted', 'payment_due', 'not_paid', 'paid')
       and i.created_at >= ${startsAt} and i.created_at < ${endsAt}
       and ${reportable("i.customer_id")}
     group by 1`)) as unknown as Array<{ currency: string; lines: string }>;
-
-  const prepaid = (await tx.execute(sql`
-    select upper(currency) as currency,
-      coalesce(sum(case when direction = 'credit' then amount_minor else -amount_minor end), 0)::text as balance
-    from ledger_entries
-    where business_id = ${businessId} and created_at < ${endsAt}
-      and account in (${PROMOTIONAL_CREDIT}, ${REFUNDABLE_CREDIT}, ${EXCESS_PAYMENT})
-      and (customer_id is null or ${reportable("customer_id")})
-    group by 1`)) as unknown as Array<{ currency: string; balance: string }>;
 
   const reading = now >= from && now < toExclusive;
   const expiring = reading
@@ -237,7 +326,7 @@ export async function computeCreditMeasures(input: {
 
   const held = new Set<string>([
     ...moved.map((r) => r.currency),
-    ...prepaid.filter((r) => n(r.balance) !== 0n).map((r) => r.currency),
+    ...[...ever.prepaid].filter(([, v]) => v !== 0n).map(([c]) => c),
   ]);
   if (held.size === 0) return [];
 
@@ -319,8 +408,8 @@ export async function computeCreditMeasures(input: {
   for (const h of holders) add("credit_customers", "", "", h.currency, n(h.customers));
   for (const p of packs)
     if (held.has(p.currency)) add("credit_packs_sold", "", "", p.currency, n(p.lines));
-  for (const p of prepaid)
-    if (held.has(p.currency)) add("prepaid_balance", "", "", p.currency, n(p.balance));
+  for (const [currency, balance] of ever.prepaid)
+    if (held.has(currency)) add("prepaid_balance", "", "", currency, balance);
   for (const e of expiring) {
     if (!e.rated) continue;
     const at = e.expires_at == null ? null : new Date(e.expires_at);

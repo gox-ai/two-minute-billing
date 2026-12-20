@@ -67,9 +67,11 @@ export async function sendTestPush(input: {
           o.reason,
           "We could not send the test. Push notifications are not set up on this server.",
         );
+  // The push service's own text stays in the log: echoing it would make this endpoint
+  // report what answered at a URL the caller chose.
   return failed(
     "push_failed",
-    `We could not send the test. The push service refused it: ${why(o)}. Try again later.`,
+    "We could not send the test. The push service refused it. Try again later.",
   );
 }
 

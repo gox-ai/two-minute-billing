@@ -311,6 +311,14 @@ export const EMAIL_TYPES: EmailTypeMeta[] = [
     description:
       "Reminds a customer who gave their email at checkout and did not pay. We send it one hour after they leave, and again one day later. Off until you switch it on.",
   },
+  // Off until switched on, like the checkout reminder. Promotional: it has an unsubscribe link.
+  {
+    key: "winback_offer",
+    group: "Reminders",
+    label: "Win-back offer",
+    description:
+      "Emails a win-back offer to a customer whose plan ended, once, on the day the offer sets. The email has an unsubscribe link. Off until you switch it on.",
+  },
   // Same rule as the three above — no lead time stated here, the hub appends the real one.
   // The compliance note stays: this is the one reminder a merchant is legally obliged to
   // send, so switching it off has a consequence the others do not have.

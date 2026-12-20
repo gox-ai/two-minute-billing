@@ -608,7 +608,10 @@ await applyDunningFinalAction({
   invoicePublicId: dnFirst.inv.publicId,
   subscriptionId: dn.id,
   subscriptionPublicId: dn.sub.subscription.publicId,
-  config: { ...dnCfg, finalAction: { invoice: "not_paid", subscription: "cancel" } },
+  config: {
+    ...dnCfg,
+    finalAction: { invoice: "not_paid", subscription: "cancel", onLatePayment: "keep" },
+  },
 });
 const [dnSub] = await systemDb.select().from(subscriptions).where(eq(subscriptions.id, dn.id));
 check(

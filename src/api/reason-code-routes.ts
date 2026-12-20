@@ -12,10 +12,13 @@ import {
   ReasonCodeError,
   ReasonCodeConflictError,
   REASON_CODE_APPLIES_TO,
+  REASON_CATEGORIES,
+  isReasonCategory,
   type ReasonCodeAppliesTo,
 } from "@/modules/reason-codes/service";
 import { reasonCodes as reasonCodesTable } from "@db/schema";
 import { parseRequest } from "./strict-params";
+import { reasonQuestionsSchema, readQuestions } from "@/modules/reason-codes/questions";
 
 const APPLIES_TO = REASON_CODE_APPLIES_TO as unknown as [
   ReasonCodeAppliesTo,
@@ -28,12 +31,18 @@ const createBody = z.object({
   label: z.string().min(1).max(200),
   position: z.number().int().min(0).optional(),
   enabled: z.boolean().optional(),
+  category: z.enum(REASON_CATEGORIES).nullable().optional(),
+  staff_only: z.boolean().optional(),
+  questions: reasonQuestionsSchema.optional(),
 });
 
 const updateBody = z.object({
   label: z.string().min(1).max(200).optional(),
   position: z.number().int().min(0).optional(),
   enabled: z.boolean().optional(),
+  category: z.enum(REASON_CATEGORIES).nullable().optional(),
+  staff_only: z.boolean().optional(),
+  questions: reasonQuestionsSchema.optional(),
 });
 
 function serialize(r: typeof reasonCodesTable.$inferSelect) {
@@ -43,8 +52,11 @@ function serialize(r: typeof reasonCodesTable.$inferSelect) {
     applies_to: r.appliesTo,
     code: r.code,
     label: r.label,
+    category: isReasonCategory(r.category) ? r.category : null,
     position: r.position,
     enabled: r.enabled,
+    staff_only: r.staffOnly,
+    questions: readQuestions(r.questions),
     created_at: r.createdAt,
     updated_at: r.updatedAt,
     resource_version: r.resourceVersion,
@@ -82,6 +94,9 @@ export async function registerReasonCodeRoutes(app: FastifyInstance) {
           label: parsed.data.label,
           position: parsed.data.position,
           enabled: parsed.data.enabled,
+          category: parsed.data.category,
+          staffOnly: parsed.data.staff_only,
+          questions: parsed.data.questions,
         });
         return reply.code(201).send(serialize(row));
       } catch (e) {
@@ -134,7 +149,11 @@ export async function registerReasonCodeRoutes(app: FastifyInstance) {
       if (!parsed.success) return badRequest(reply, parsed.error);
       const { rsn } = req.params as { rsn: string };
       try {
-        const row = await updateReasonCode(req.organization!.id, business.id, rsn, parsed.data);
+        const { staff_only, ...rest } = parsed.data;
+        const row = await updateReasonCode(req.organization!.id, business.id, rsn, {
+          ...rest,
+          ...(staff_only !== undefined ? { staffOnly: staff_only } : {}),
+        });
         if (!row) return notFound(reply, `No such reason code: ${rsn}`);
         return serialize(row);
       } catch (e) {

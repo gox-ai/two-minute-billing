@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540" role="img" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" text-anchor="middle">
+  <title>A failed renewal can lead to scheduled retries, and saving a working card pays the balance at once.</title>
+  <rect x=".5" y=".5" width="959" height="539" rx="16" fill="#0b1220" stroke="#1f2a3d"/>
+  <g fill="#111a2b" stroke="#a9a9f4" stroke-opacity=".35" stroke-width="1.5">
+    <rect x="40" y="40" width="368" height="152" rx="16"/>
+    <rect x="40" y="248" width="368" height="102" rx="16"/>
+    <rect x="40" y="406" width="368" height="94" rx="16"/>
+    <rect x="464" y="248" width="456" height="252" rx="16"/>
+  </g>
+  <g fill="none" stroke="#a9a9f4" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M409 135H866q24 0 24 24v83m-9-9 9 9 9-9"/>
+    <path d="M224 193v49m-9-9 9 9 9-9M224 351v49m-9-9 9 9 9-9"/>
+    <g fill="#0b1220">
+      <circle cx="484" cy="135" r="8"/>
+      <circle cx="602" cy="135" r="8"/>
+      <circle cx="720" cy="135" r="8"/>
+      <circle cx="838" cy="135" r="8"/>
+    </g>
+  </g>
+  <g fill="#e6edf7" font-size="23" font-weight="700">
+    <text x="224" y="90">Failed renewal
+      <tspan x="224" y="127" font-size="18" font-weight="400" fill="#93a4bd">Default card, then up to two
+        <tspan x="224" dy="26">backup cards in the same attempt</tspan>
+      </tspan>
+    </text>
+    <text x="661" y="66">Default retry schedule
+      <tspan x="661" y="97" font-size="18" font-weight="400" fill="#93a4bd">Adjustable by each business</tspan>
+    </text>
+    <text x="224" y="294">Email after each failure
+      <tspan x="224" y="325" font-size="18" font-weight="400" fill="#93a4bd">Amount, reason and pay button</tspan>
+    </text>
+    <text x="224" y="478" fill="#5ed6e0">Balance paid at once</text>
+    <text x="692" y="297">If still unpaid after retries</text>
+    <g font-size="19">
+      <text x="484" y="180">Day 1</text>
+      <text x="602" y="180">Day 3</text>
+      <text x="720" y="180">Day 5</text>
+      <text x="838" y="180">Day 7</text>
+      <text x="692" y="350">Invoice
+        <tspan x="692" y="379" font-size="18" font-weight="400" fill="#93a4bd">Left owed, voided or written off</tspan>
+      </text>
+      <text x="692" y="431">Subscription
+        <tspan x="692" y="460" font-size="18" font-weight="400" fill="#93a4bd">Kept active or canceled</tspan>
+      </text>
+    </g>
+  </g>
+  <g fill="#93a4bd" font-size="18">
+    <text x="224" y="443">Working card saved</text>
+  </g>
+</svg>

@@ -32,6 +32,7 @@ export * from "./ledger";
 export * from "./mrr-movements";
 export * from "./metric-daily";
 export * from "./metric-windows";
+export * from "./invoice-billed-revenue";
 export * from "./exchange-rate-history";
 export * from "./platform";
 export * from "./emails";

@@ -8,6 +8,8 @@ import {
 } from "@/modules/emails/config";
 import { COMMON_TEMPLATE_VARS } from "@/modules/emails/templates";
 import { getTestBusinessUsage } from "@/modules/tenancy/test-limits";
+import { BILLING_MODELS, ONBOARDING_TRACKS } from "@/modules/tenancy/setup-readiness";
+import { registerBusinessSetupRoutes } from "./business-setup-routes";
 import { initialDocumentConfig } from "@/modules/invoicing/customization";
 import {
   CHARGE_TIMINGS,
@@ -47,6 +49,7 @@ import {
 } from "@/modules/checkout/address-field-rules";
 import { liveTaxRegimes } from "@/modules/tax/service";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { refuseUnlessSteppedUp, STEP_UP_MESSAGES } from "./step-up";
 import { z } from "zod";
 import { dunningConfigObject } from "./dunning-config-schema";
 // Aliased: this file also has its own pre-existing local `httpUrl` (below,
@@ -172,6 +175,7 @@ import {
   mergeReminderConfig,
   serializeReminderConfig,
 } from "@/modules/subscriptions/reminder-config";
+import { initialDunningConfig } from "@/modules/subscriptions/dunning-schedule";
 import { businessWallClock } from "@/platform/clock";
 import { registerCatalogRoutes } from "./catalog-routes";
 import { registerCustomerRoutes } from "./customer-routes";
@@ -249,6 +253,8 @@ import { registerCustomFieldRoutes } from "./custom-field-routes";
 import { registerMetadataRuleRoutes } from "./metadata-rule-routes";
 import { registerPaymentInstructionRoutes } from "./payment-instruction-routes";
 import { registerReasonCodeRoutes } from "./reason-code-routes";
+import { registerRetentionRuleRoutes } from "./retention-rule-routes";
+import { registerWinbackRoutes } from "./winback-routes";
 import { registerDunningPolicyRoutes } from "./dunning-policy-routes";
 import { registerReceiptRoutes } from "./receipt-routes";
 import { registerPaymentRequestRoutes } from "./payment-request-routes";
@@ -282,7 +288,7 @@ import type {
   webhookEndpoints as webhookEndpointsTable,
   businesses as businessesTable,
 } from "@db/schema";
-import { openapiDocument } from "./openapi";
+import { publicOpenapiDocument as openapiDocument } from "./openapi";
 import { registerRoleRoutes } from "./role-routes";
 import {
   apiKeyGrant,
@@ -325,6 +331,8 @@ const createBusinessBody = z.object({
   default_currency: z.string().length(3),
   // test = sandbox business; defaults to the creating key's mode ('all' → live).
   livemode: z.enum(["live", "test"]).optional(),
+  billing_models: z.array(z.enum(BILLING_MODELS)).max(4).nullable().optional(),
+  onboarding_tracks: z.array(z.enum(ONBOARDING_TRACKS)).max(2).nullable().optional(),
 });
 
 const createEndpointBody = z.object({
@@ -635,6 +643,9 @@ const USAGE_CLOSE_DELAY_MESSAGE = `Enter a whole number of minutes from 0 to ${U
 
 export const updateBusinessBody = z.object({
   name: z.string().min(1).max(200).optional(),
+  // How the business bills (0575); written to the live row and its test twin. null clears.
+  billing_models: z.array(z.enum(BILLING_MODELS)).max(4).nullable().optional(),
+  onboarding_tracks: z.array(z.enum(ONBOARDING_TRACKS)).max(2).nullable().optional(),
   default_currency: currencyCode.optional(),
   // Currencies this business transacts in; null = unrestricted.
   currencies: z.array(currencyCode).min(1).max(50).nullable().optional(),
@@ -1161,6 +1172,8 @@ export const updateBusinessBody = z.object({
       collect_po_number: z.boolean().optional(),
       fill_export_street: z.boolean().optional(),
       payment_form_early: z.boolean().optional(),
+      upi_app_buttons: z.boolean().optional(),
+      upi_qr_on_computers: z.boolean().optional(),
       // Scheme-restricted: zod 4's `.url()` accepts `javascript:` and `data:` (verified),
       // and while the providers reject those themselves — these are handed to Stripe /
       // PayPal / RazorPay, never navigated by us — a clear 400 here beats an opaque
@@ -1182,6 +1195,7 @@ export const updateBusinessBody = z.object({
       // `modules/checkout/storefront-config.ts` on why this default is the opposite of the
       // three above and still the same rule.
       allow_cancel_subscription: z.boolean().optional(),
+      cancel_in_portal: z.boolean().optional(),
       cancel_timing: z.enum(["immediately", "end_of_term"]).optional(),
       // Pause/resume is ONE key: splitting them would let a merchant offer pause without
       // resume, trapping a buyer in a state they cannot leave.
@@ -1199,6 +1213,8 @@ export const updateBusinessBody = z.object({
       portal_link_error_html: z.string().max(PORTAL_LINK_ERROR_HTML_MAX).nullable().optional(),
       // One-time purchases: keep the buyer's payment method? `ask` lets the buyer decide.
       one_time_save_payment_method: z.enum(["never", "always", "ask"]).optional(),
+      // A card the gateway cannot charge automatically (Razorpay: Amex): pay each invoice, or refuse.
+      cards_without_autopay: z.enum(["pay_each_invoice", "refuse"]).optional(),
       // Portal usage view: usage on by default, the projection off.
       portal_show_usage: z.boolean().optional(),
       portal_show_usage_projection: z.boolean().optional(),
@@ -1235,6 +1251,16 @@ export const updateBusinessBody = z.object({
       retention_coupon: z.string().max(200).min(1).nullable().optional(),
       retention_contact_url: sharedHttpUrl().nullable().optional(),
       retention_offer_once: z.boolean().optional(),
+      cancel_show_lost_benefits: z.boolean().optional(),
+      cancel_competitors: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
+      cancel_copy: z
+        .object({
+          reason_title: z.string().trim().min(1).max(80).nullable().optional(),
+          offers_title: z.string().trim().min(1).max(80).nullable().optional(),
+          confirm_title: z.string().trim().min(1).max(80).nullable().optional(),
+        })
+        .strict()
+        .optional(),
       // Portal access (storefront Phase 4). Unset = today: links only, built-in lifetimes.
       portal_email_code: z.boolean().optional(),
       portal_link_hours: z.number().int().min(1).max(24).nullable().optional(),
@@ -1631,6 +1657,9 @@ function serializeBusiness(
     live_business_id: pair?.liveBusinessId ?? null,
     test_business_id: pair?.testBusinessId ?? null,
     default_currency: b.defaultCurrency,
+    // How the business bills (0575); null = not answered. Selects the setup steps only.
+    billing_models: b.billingModels ?? null,
+    onboarding_tracks: b.onboardingTracks ?? null,
     currencies: (b.currencies as string[] | null) ?? null,
     exchange_rates: (b.exchangeRates as Record<string, number> | null) ?? null,
     /**
@@ -1903,6 +1932,8 @@ export async function registerRoutes(app: FastifyInstance) {
         name: parsed.data.name,
         defaultCurrency: parsed.data.default_currency,
         livemode,
+        billingModels: parsed.data.billing_models,
+        onboardingTracks: parsed.data.onboarding_tracks,
         // A person gets the recommended document settings; a key keeps the engine defaults.
         invoiceCustomization: initialDocumentConfig(req),
         // A person gets today's billing rules pinned; a key keeps the resolver defaults.
@@ -1910,6 +1941,8 @@ export async function registerRoutes(app: FastifyInstance) {
         // A business a signed-in person creates starts with the recommended reminders; a key
         // (any kind) keeps the engine defaults.
         reminderConfig: initialReminderConfig(req),
+        // A person gets the late-payment undo on; a key keeps the resolver defaults.
+        dunningConfig: initialDunningConfig(req),
         // A business a signed-in person creates starts with the recommended checkout
         // settings; a key (any kind) keeps the engine defaults.
         storefrontConfig: initialStorefrontConfig(req),
@@ -2142,6 +2175,8 @@ export async function registerRoutes(app: FastifyInstance) {
       try {
         b = await updateBusiness(req.organization!.id, bizPid, {
           name: d.name,
+          billingModels: d.billing_models,
+          onboardingTracks: d.onboarding_tracks,
           defaultCurrency: d.default_currency,
           currencies: d.currencies,
           exchangeRates: d.exchange_rates,
@@ -3047,11 +3082,27 @@ export async function registerRoutes(app: FastifyInstance) {
   // `revokeApiKey` refuses it (404), so the surface can't offer an operator a Revoke
   // button that would lock their dashboard out of the org. `POST` only ever mints
   // `kind='api'` — see `createApiKey`.
+  // A test or live key sees and manages only keys of its own mode, as every business route
+  // does: a leaked test key must never reach a live key. The dashboard credential spans both.
+  const keyModeHides = (req: FastifyRequest, livemode: string) =>
+    req.keyLivemode !== undefined && req.keyLivemode !== "all" && livemode !== req.keyLivemode;
+  /** The caller's view of key `id`, or null when it does not exist or is in the other mode. */
+  const visibleApiKey = async (req: FastifyRequest, id: string) => {
+    const [row] = (await listApiKeys(req.organization!.id)).filter((k) => k.publicId === id);
+    return row && !keyModeHides(req, row.livemode) ? row : null;
+  };
+  const noSuchApiKey = (reply: FastifyReply, id: string) =>
+    reply
+      .code(404)
+      .send({ error: { type: "invalid_request_error", message: `No such API key: ${id}` } });
+
   app.get(
     "/v1/api_keys",
     { preHandler: [authenticate, requirePerm("api_keys:view")] },
     async (req) => {
-      const rows = await listApiKeys(req.organization!.id);
+      const rows = (await listApiKeys(req.organization!.id)).filter(
+        (k) => !keyModeHides(req, k.livemode),
+      );
       return { object: "list", data: rows.map(serializeApiKey) };
     },
   );
@@ -3105,6 +3156,8 @@ export async function registerRoutes(app: FastifyInstance) {
           },
         });
       }
+      if (await refuseUnlessSteppedUp(req, reply, req.operatorUserId, STEP_UP_MESSAGES.apiKey))
+        return;
       // Values are validated one by one below; this only refuses keys the route has not got.
       const keys = parseRequest(
         z.object({
@@ -3119,6 +3172,14 @@ export async function registerRoutes(app: FastifyInstance) {
       if (!keys.success) return badRequest(reply, keys.error);
       const raw = (req.body as { livemode?: string } | undefined)?.livemode;
       const livemode = raw === "live" || raw === "all" ? raw : "test";
+      if (livemode !== "all" && keyModeHides(req, livemode)) {
+        return reply.code(403).send({
+          error: {
+            type: "permission_error",
+            message: `A ${req.keyLivemode} key cannot create a ${livemode} key. Use a ${livemode} key or the dashboard.`,
+          },
+        });
+      }
       // Scope (audit H1.3). Anything other than an explicit "read" mints a write key, so a
       // typo cannot silently produce a credential that is weaker than the caller believes —
       // a read key that was meant to be a write key fails loudly on first use, which is the
@@ -3234,6 +3295,10 @@ export async function registerRoutes(app: FastifyInstance) {
           },
         });
       }
+      if (
+        await refuseUnlessSteppedUp(req, reply, req.operatorUserId, STEP_UP_MESSAGES.apiKeyRotate)
+      )
+        return;
       const parsed = parseRequest(
         z.object({
           overlap_seconds: z
@@ -3246,6 +3311,7 @@ export async function registerRoutes(app: FastifyInstance) {
         req.body ?? {},
       );
       if (!parsed.success) return badRequest(reply, parsed.error);
+      if (!(await visibleApiKey(req, id))) return noSuchApiKey(reply, id);
       try {
         const rotated = await rotateApiKey(
           req.organization!.id,
@@ -3273,11 +3339,8 @@ export async function registerRoutes(app: FastifyInstance) {
   // front of it adds friction at the exact moment friction is most expensive. Destroying a
   // credential is fail-safe in the direction that matters.
   //
-  // ⚠ As of 2026-09-02 MINTING carries no re-authentication either: `requireStepUp` was removed
-  // from every route on our user's instruction (audit M3.3 rolled back — docs/PROGRESS.md). The
-  // asymmetry this comment used to describe is gone; the reasoning is kept because
-  // `checkout-routes.ts` and `customer-portal-routes.ts` both cite it, and it is still why
-  // revoke should never grow one back.
+  // Minting and rotating DO ask a signed-in person to step up again (2026-12-14): a stolen
+  // session must not plant a key that outlives logout and a password change.
   app.post(
     "/v1/api_keys/:id/revoke",
     {
@@ -3286,6 +3349,7 @@ export async function registerRoutes(app: FastifyInstance) {
     },
     async (req, reply) => {
       const id = (req.params as { id: string }).id;
+      if (!(await visibleApiKey(req, id))) return noSuchApiKey(reply, id);
       const row = await revokeApiKey(req.organization!.id, id);
       if (!row)
         return reply
@@ -3313,7 +3377,7 @@ export async function registerRoutes(app: FastifyInstance) {
         req.body ?? {},
       );
       if (!parsed.success) return badRequest(reply, parsed.error);
-      const [current] = (await listApiKeys(req.organization!.id)).filter((k) => k.publicId === id);
+      const current = await visibleApiKey(req, id);
       if (!current)
         return reply
           .code(404)
@@ -3419,6 +3483,8 @@ export async function registerRoutes(app: FastifyInstance) {
   await registerMetadataRuleRoutes(app);
   await registerPaymentInstructionRoutes(app);
   await registerReasonCodeRoutes(app);
+  await registerRetentionRuleRoutes(app);
+  await registerWinbackRoutes(app);
   await registerDunningPolicyRoutes(app);
   await registerReceiptRoutes(app);
   await registerPaymentRequestRoutes(app);
@@ -3426,4 +3492,5 @@ export async function registerRoutes(app: FastifyInstance) {
   await registerIntegrationRoutes(app);
   await registerHubSpotConflictRoutes(app);
   await registerHubSpotAppRoutes(app);
+  await registerBusinessSetupRoutes(app);
 }

@@ -227,6 +227,7 @@ const ownerDevice = await addDevice(owner.userId);
     ["subscription_cancelled", "subscription_canceled"],
     ["cancellation_scheduled", "subscription_cancel_scheduled"],
     ["subscription_reactivated", "subscription_reactivated"],
+    ["winback_claimed", "subscription_winback_offer_claimed"],
     ["trial_ending", "subscription_trial_ending"],
     ["spend_limit_reached", "spend_limit_reached"],
     ["usage_alert", "usage_alert_triggered"],
@@ -954,6 +955,72 @@ const S = await mkOrg("Summary");
     .from(events)
     .where(eq(events.organizationId, A.orgId));
   ok("events were emitted", evs.length > 0);
+}
+
+// ── SSRF: a push endpoint is a public push service on 443 (CWE-918) ──
+{
+  const { config } = await import("@/platform/config");
+  const webpush = (await import("web-push")).default;
+  const net = await import("node:net");
+  const { sendPush } = await import("@/modules/notifications/channels");
+  const savedPrivate = config.ALLOW_PRIVATE_OUTBOUND_URLS;
+  config.ALLOW_PRIVATE_OUTBOUND_URLS = "FALSE";
+  for (const endpoint of [
+    "https://127.0.0.1/x",
+    "https://localhost/x",
+    "https://169.254.169.254/latest/meta-data/",
+    "https://[::1]/x",
+    "https://push.example.com:5444/x",
+  ]) {
+    let e: unknown = null;
+    try {
+      await savePushSubscription(owner.userId, {
+        endpoint,
+        keys: { p256dh: "BPub", auth: "Auth" },
+      });
+    } catch (x) {
+      e = x;
+    }
+    ok(`SSRF: saving push endpoint ${endpoint} is refused`, e instanceof Error, endpoint);
+  }
+  // A stored endpoint is still checked when the real transport dials it.
+  let conns = 0;
+  const listener = net.createServer((sock) => {
+    conns++;
+    sock.destroy();
+  });
+  await new Promise<void>((res) => listener.listen(0, "127.0.0.1", res));
+  const port = (listener.address() as import("node:net").AddressInfo).port;
+  const keys = webpush.generateVAPIDKeys();
+  const savedVapid = [config.VAPID_PUBLIC_KEY, config.VAPID_PRIVATE_KEY, config.VAPID_SUBJECT];
+  Object.assign(config, {
+    VAPID_PUBLIC_KEY: keys.publicKey,
+    VAPID_PRIVATE_KEY: keys.privateKey,
+    VAPID_SUBJECT: "mailto:ops@example.com",
+  });
+  setNotificationTransports(null);
+  const sub = {
+    p256dh:
+      "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM",
+    auth: "tBHItJI5svbpez7KI4CCXg",
+  };
+  for (const host of [`127.0.0.1:${port}`, `localhost:${port}`]) {
+    const o = await sendPush(
+      { endpoint: `https://${host}/x`, keys: sub },
+      { title: "t", body: "b", url: null },
+    );
+    ok(`SSRF: the push transport never dials ${host}`, o.kind === "skipped" && conns === 0, {
+      o,
+      conns,
+    });
+  }
+  Object.assign(config, {
+    VAPID_PUBLIC_KEY: savedVapid[0],
+    VAPID_PRIVATE_KEY: savedVapid[1],
+    VAPID_SUBJECT: savedVapid[2],
+  });
+  config.ALLOW_PRIVATE_OUTBOUND_URLS = savedPrivate;
+  await new Promise<void>((res) => listener.close(() => res()));
 }
 
 setNotificationTransports(null);

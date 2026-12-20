@@ -1,5 +1,5 @@
 ---
-title: Webhooks
+title: Webhook integration guide
 description: "Register an endpoint and receive every billing state change as a signed, retried webhook, so your systems learn about renewals, failures and disputes at once."
 seo:
   title: "Webhooks for billing events"

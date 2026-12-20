@@ -118,6 +118,9 @@ export type EmailType =
   // A buyer left a checkout after giving their email (E6). Off until the business switches
   // it on: this is mail about a purchase the customer did not make.
   | "checkout_reminder"
+  // An offer to come back, N days after a subscription ended (win-back). Promotional:
+  // off until the business switches it on, and it honours an unsubscribe from offers.
+  | "winback_offer"
   // ── usage controls (design G5 §5); usage_alert and spend_limit_reached only when the
   // control has email on ──
   | "usage_alert"
@@ -183,6 +186,7 @@ export const EMAIL_TYPES: readonly EmailType[] = [
   "pre_debit_notification",
   "ach_authorization_copy",
   "checkout_reminder",
+  "winback_offer",
   "usage_alert",
   "spend_limit_reached",
   "credit_auto_topup_failed",
@@ -328,6 +332,7 @@ export const EMAIL_AUDIENCE: Record<EmailType, "billing" | "account"> = {
   pause_reminder: "account",
   resume_reminder: "account",
   checkout_reminder: "billing",
+  winback_offer: "account",
   usage_alert: "billing",
   spend_limit_reached: "billing",
   credit_auto_topup_failed: "billing",
@@ -544,6 +549,7 @@ export function applySubjectPrefix(cfg: EmailConfig, subject: string): string {
  */
 export const OPT_IN_EMAIL_TYPES: readonly EmailType[] = [
   "checkout_reminder",
+  "winback_offer",
   "spend_limit_reached",
   "subscription_reactivated",
 ];

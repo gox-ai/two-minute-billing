@@ -1,10 +1,83 @@
 {
+  "_notes": "The payment_method.card_automatically_updated / payment_method.automatically_updated envelopes are a stand-in: a real payment_method.updated from an expiry change, renamed, because test mode cannot raise the card updater's event.",
   "v2020": {
-    "charge.refunded#1": {
+    "payment_method.card_automatically_updated": {
       "id": "evt_XXXXXXXXXXXX01",
       "object": "event",
       "api_version": "2020-03-02",
-      "created": 1793012458,
+      "created": 1796897644,
+      "data": {
+        "object": {
+          "id": "pm_XXXXXXXXXXXX01",
+          "object": "payment_method",
+          "allow_redisplay": "unspecified",
+          "billing_details": {
+            "address": {
+              "city": null,
+              "country": null,
+              "line1": null,
+              "line2": null,
+              "postal_code": null,
+              "state": null
+            },
+            "email": null,
+            "name": null,
+            "phone": null,
+            "tax_id": null
+          },
+          "card": {
+            "brand": "visa",
+            "checks": {
+              "address_line1_check": null,
+              "address_postal_code_check": null,
+              "cvc_check": "pass"
+            },
+            "country": "US",
+            "display_brand": "visa",
+            "exp_month": 4,
+            "exp_year": 2030,
+            "fingerprint": "XXXXXXXXXXXXXXXX",
+            "funding": "credit",
+            "generated_from": null,
+            "last4": "4242",
+            "networks": {
+              "available": ["visa"],
+              "preferred": null
+            },
+            "regulated_status": "unregulated",
+            "three_d_secure_usage": {
+              "supported": true
+            },
+            "wallet": null
+          },
+          "created": 1796897639,
+          "customer": "cus_XXXXXXXXXXXX01",
+          "customer_account": null,
+          "livemode": false,
+          "metadata": {},
+          "shared_payment_granted_token": null,
+          "type": "card"
+        },
+        "previous_attributes": {
+          "card": {
+            "exp_month": 12,
+            "exp_year": 2027
+          }
+        }
+      },
+      "livemode": false,
+      "pending_webhooks": 0,
+      "request": {
+        "id": "req_XXXXXXXXXXXX01",
+        "idempotency_key": "00000000-0000-4000-8000-000000000001"
+      },
+      "type": "payment_method.card_automatically_updated"
+    },
+    "charge.refunded#1": {
+      "id": "evt_XXXXXXXXXXXX02",
+      "object": "event",
+      "api_version": "2020-03-02",
+      "created": 1796897589,
       "data": {
         "object": {
           "id": "ch_XXXXXXXXXXXX01",
@@ -30,12 +103,12 @@
             "phone": null,
             "tax_id": null
           },
-          "calculated_statement_descriptor": "TWO MINUTE REPORTS",
+          "calculated_statement_descriptor": "TEST MERCHANT",
           "captured": true,
-          "created": 1793012455,
+          "created": 1796897581,
           "currency": "usd",
-          "customer": null,
-          "description": "version capture",
+          "customer": "cus_XXXXXXXXXXXX01",
+          "description": "Test purchase",
           "destination": null,
           "dispute": null,
           "disputed": false,
@@ -55,17 +128,17 @@
             "network_status": "approved_by_network",
             "reason": null,
             "risk_level": "normal",
-            "risk_score": 57,
+            "risk_score": 60,
             "seller_message": "Payment complete.",
             "type": "authorized"
           },
           "paid": true,
           "payment_intent": "pi_XXXXXXXXXXXX01",
-          "payment_method": "pm_XXXXXXXXXXXX01",
+          "payment_method": "pm_XXXXXXXXXXXX02",
           "payment_method_details": {
             "card": {
               "amount_authorized": 3000,
-              "authorization_code": "XXXXXX",
+              "authorization_code": "000000",
               "brand": "visa",
               "checks": {
                 "address_line1_check": null,
@@ -74,7 +147,7 @@
               },
               "country": "US",
               "electronic_commerce_indicator": "07",
-              "exp_month": 10,
+              "exp_month": 12,
               "exp_year": 2027,
               "extended_authorization": {
                 "status": "disabled"
@@ -92,7 +165,7 @@
               },
               "network": "visa",
               "network_token": null,
-              "network_transaction_id": "XXXXXXXXXXXXXXX",
+              "network_transaction_id": "000000000000000",
               "overcapture": {
                 "maximum_amount_capturable": 3000,
                 "status": "unavailable"
@@ -107,7 +180,7 @@
           "radar_options": {},
           "receipt_email": null,
           "receipt_number": null,
-          "receipt_url": "https://pay.stripe.com/receipts/XXXXXXXX",
+          "receipt_url": "https://pay.stripe.com/receipts/payment/XXXXXXXXXXXX",
           "refunded": false,
           "refunds": {
             "object": "list",
@@ -116,11 +189,12 @@
                 "id": "re_XXXXXXXXXXXX01",
                 "object": "refund",
                 "amount": 1000,
+                "application": null,
                 "balance_transaction": "txn_XXXXXXXXXXXX02",
                 "charge": "ch_XXXXXXXXXXXX01",
-                "created": 1793012458,
+                "created": 1796897588,
                 "currency": "usd",
-                "customer": null,
+                "customer": "cus_XXXXXXXXXXXX01",
                 "customer_account": null,
                 "destination_details": {
                   "card": {
@@ -132,7 +206,7 @@
                 },
                 "metadata": {},
                 "payment_intent": "pi_XXXXXXXXXXXX01",
-                "payment_method": "pm_XXXXXXXXXXXX01",
+                "payment_method": "pm_XXXXXXXXXXXX02",
                 "reason": null,
                 "receipt_number": null,
                 "source_transfer_reversal": null,
@@ -145,20 +219,7 @@
             "url": "/v1/charges/ch_XXXXXXXXXXXX01/refunds"
           },
           "review": null,
-          "shipping": {
-            "address": {
-              "city": "Austin",
-              "country": "US",
-              "line1": "1 Test St",
-              "line2": null,
-              "postal_code": "78701",
-              "state": "TX"
-            },
-            "carrier": null,
-            "name": "Test Buyer",
-            "phone": null,
-            "tracking_number": null
-          },
+          "shipping": null,
           "source": null,
           "source_transfer": null,
           "statement_descriptor": null,
@@ -169,7 +230,7 @@
         },
         "previous_attributes": {
           "amount_refunded": 0,
-          "receipt_url": "https://pay.stripe.com/receipts/XXXXXXXX",
+          "receipt_url": "https://pay.stripe.com/receipts/payment/XXXXXXXXXXXX",
           "refunds": {
             "data": [],
             "total_count": 0
@@ -177,18 +238,18 @@
         }
       },
       "livemode": false,
-      "pending_webhooks": 3,
+      "pending_webhooks": 0,
       "request": {
-        "id": "req_XXXXXXXXXXXX01",
-        "idempotency_key": "00000000-0000-4000-8000-000000000001"
+        "id": "req_XXXXXXXXXXXX02",
+        "idempotency_key": "00000000-0000-4000-8000-000000000002"
       },
       "type": "charge.refunded"
     },
     "charge.refunded#2": {
-      "id": "evt_XXXXXXXXXXXX02",
+      "id": "evt_XXXXXXXXXXXX03",
       "object": "event",
       "api_version": "2020-03-02",
-      "created": 1793012461,
+      "created": 1796897598,
       "data": {
         "object": {
           "id": "ch_XXXXXXXXXXXX01",
@@ -214,12 +275,12 @@
             "phone": null,
             "tax_id": null
           },
-          "calculated_statement_descriptor": "TWO MINUTE REPORTS",
+          "calculated_statement_descriptor": "TEST MERCHANT",
           "captured": true,
-          "created": 1793012455,
+          "created": 1796897581,
           "currency": "usd",
-          "customer": null,
-          "description": "version capture",
+          "customer": "cus_XXXXXXXXXXXX01",
+          "description": "Test purchase",
           "destination": null,
           "dispute": null,
           "disputed": false,
@@ -239,17 +300,17 @@
             "network_status": "approved_by_network",
             "reason": null,
             "risk_level": "normal",
-            "risk_score": 57,
+            "risk_score": 60,
             "seller_message": "Payment complete.",
             "type": "authorized"
           },
           "paid": true,
           "payment_intent": "pi_XXXXXXXXXXXX01",
-          "payment_method": "pm_XXXXXXXXXXXX01",
+          "payment_method": "pm_XXXXXXXXXXXX02",
           "payment_method_details": {
             "card": {
               "amount_authorized": 3000,
-              "authorization_code": "XXXXXX",
+              "authorization_code": "000000",
               "brand": "visa",
               "checks": {
                 "address_line1_check": null,
@@ -258,7 +319,7 @@
               },
               "country": "US",
               "electronic_commerce_indicator": "07",
-              "exp_month": 10,
+              "exp_month": 12,
               "exp_year": 2027,
               "extended_authorization": {
                 "status": "disabled"
@@ -276,7 +337,7 @@
               },
               "network": "visa",
               "network_token": null,
-              "network_transaction_id": "XXXXXXXXXXXXXXX",
+              "network_transaction_id": "000000000000000",
               "overcapture": {
                 "maximum_amount_capturable": 3000,
                 "status": "unavailable"
@@ -291,7 +352,7 @@
           "radar_options": {},
           "receipt_email": null,
           "receipt_number": null,
-          "receipt_url": "https://pay.stripe.com/receipts/XXXXXXXX",
+          "receipt_url": "https://pay.stripe.com/receipts/payment/XXXXXXXXXXXX",
           "refunded": false,
           "refunds": {
             "object": "list",
@@ -300,11 +361,12 @@
                 "id": "re_XXXXXXXXXXXX02",
                 "object": "refund",
                 "amount": 500,
+                "application": null,
                 "balance_transaction": "txn_XXXXXXXXXXXX03",
                 "charge": "ch_XXXXXXXXXXXX01",
-                "created": 1793012460,
+                "created": 1796897597,
                 "currency": "usd",
-                "customer": null,
+                "customer": "cus_XXXXXXXXXXXX01",
                 "customer_account": null,
                 "destination_details": {
                   "card": {
@@ -316,7 +378,7 @@
                 },
                 "metadata": {},
                 "payment_intent": "pi_XXXXXXXXXXXX01",
-                "payment_method": "pm_XXXXXXXXXXXX01",
+                "payment_method": "pm_XXXXXXXXXXXX02",
                 "reason": null,
                 "receipt_number": null,
                 "source_transfer_reversal": null,
@@ -327,15 +389,16 @@
                 "id": "re_XXXXXXXXXXXX01",
                 "object": "refund",
                 "amount": 1000,
+                "application": null,
                 "balance_transaction": "txn_XXXXXXXXXXXX02",
                 "charge": "ch_XXXXXXXXXXXX01",
-                "created": 1793012458,
+                "created": 1796897588,
                 "currency": "usd",
-                "customer": null,
+                "customer": "cus_XXXXXXXXXXXX01",
                 "customer_account": null,
                 "destination_details": {
                   "card": {
-                    "reference": "XXXXXXXXXXXXXXXX",
+                    "reference": "000000000000000",
                     "reference_status": "available",
                     "reference_type": "acquirer_reference_number",
                     "type": "refund"
@@ -344,7 +407,7 @@
                 },
                 "metadata": {},
                 "payment_intent": "pi_XXXXXXXXXXXX01",
-                "payment_method": "pm_XXXXXXXXXXXX01",
+                "payment_method": "pm_XXXXXXXXXXXX02",
                 "reason": null,
                 "receipt_number": null,
                 "source_transfer_reversal": null,
@@ -357,20 +420,7 @@
             "url": "/v1/charges/ch_XXXXXXXXXXXX01/refunds"
           },
           "review": null,
-          "shipping": {
-            "address": {
-              "city": "Austin",
-              "country": "US",
-              "line1": "1 Test St",
-              "line2": null,
-              "postal_code": "78701",
-              "state": "TX"
-            },
-            "carrier": null,
-            "name": "Test Buyer",
-            "phone": null,
-            "tracking_number": null
-          },
+          "shipping": null,
           "source": null,
           "source_transfer": null,
           "statement_descriptor": null,
@@ -381,22 +431,23 @@
         },
         "previous_attributes": {
           "amount_refunded": 1000,
-          "receipt_url": "https://pay.stripe.com/receipts/XXXXXXXX",
+          "receipt_url": "https://pay.stripe.com/receipts/payment/XXXXXXXXXXXX",
           "refunds": {
             "data": [
               {
                 "id": "re_XXXXXXXXXXXX01",
                 "object": "refund",
                 "amount": 1000,
+                "application": null,
                 "balance_transaction": "txn_XXXXXXXXXXXX02",
                 "charge": "ch_XXXXXXXXXXXX01",
-                "created": 1793012458,
+                "created": 1796897588,
                 "currency": "usd",
-                "customer": null,
+                "customer": "cus_XXXXXXXXXXXX01",
                 "customer_account": null,
                 "destination_details": {
                   "card": {
-                    "reference": "XXXXXXXXXXXXXXXX",
+                    "reference": "000000000000000",
                     "reference_status": "available",
                     "reference_type": "acquirer_reference_number",
                     "type": "refund"
@@ -405,7 +456,7 @@
                 },
                 "metadata": {},
                 "payment_intent": "pi_XXXXXXXXXXXX01",
-                "payment_method": "pm_XXXXXXXXXXXX01",
+                "payment_method": "pm_XXXXXXXXXXXX02",
                 "reason": null,
                 "receipt_number": null,
                 "source_transfer_reversal": null,
@@ -418,28 +469,29 @@
         }
       },
       "livemode": false,
-      "pending_webhooks": 3,
+      "pending_webhooks": 0,
       "request": {
-        "id": "req_XXXXXXXXXXXX02",
-        "idempotency_key": "00000000-0000-4000-8000-000000000001"
+        "id": "req_XXXXXXXXXXXX03",
+        "idempotency_key": "00000000-0000-4000-8000-000000000003"
       },
       "type": "charge.refunded"
     },
     "refund.created#1": {
-      "id": "evt_XXXXXXXXXXXX03",
+      "id": "evt_XXXXXXXXXXXX04",
       "object": "event",
       "api_version": "2020-03-02",
-      "created": 1793012458,
+      "created": 1796897589,
       "data": {
         "object": {
           "id": "re_XXXXXXXXXXXX01",
           "object": "refund",
           "amount": 1000,
+          "application": null,
           "balance_transaction": "txn_XXXXXXXXXXXX02",
           "charge": "ch_XXXXXXXXXXXX01",
-          "created": 1793012458,
+          "created": 1796897588,
           "currency": "usd",
-          "customer": null,
+          "customer": "cus_XXXXXXXXXXXX01",
           "customer_account": null,
           "destination_details": {
             "card": {
@@ -451,7 +503,7 @@
           },
           "metadata": {},
           "payment_intent": "pi_XXXXXXXXXXXX01",
-          "payment_method": "pm_XXXXXXXXXXXX01",
+          "payment_method": "pm_XXXXXXXXXXXX02",
           "reason": null,
           "receipt_number": null,
           "source_transfer_reversal": null,
@@ -461,28 +513,29 @@
         "previous_attributes": {}
       },
       "livemode": false,
-      "pending_webhooks": 3,
+      "pending_webhooks": 0,
       "request": {
-        "id": "req_XXXXXXXXXXXX01",
-        "idempotency_key": "00000000-0000-4000-8000-000000000001"
+        "id": "req_XXXXXXXXXXXX02",
+        "idempotency_key": "00000000-0000-4000-8000-000000000002"
       },
       "type": "refund.created"
     },
     "refund.created#2": {
-      "id": "evt_XXXXXXXXXXXX04",
+      "id": "evt_XXXXXXXXXXXX05",
       "object": "event",
       "api_version": "2020-03-02",
-      "created": 1793012461,
+      "created": 1796897598,
       "data": {
         "object": {
           "id": "re_XXXXXXXXXXXX02",
           "object": "refund",
           "amount": 500,
+          "application": null,
           "balance_transaction": "txn_XXXXXXXXXXXX03",
           "charge": "ch_XXXXXXXXXXXX01",
-          "created": 1793012460,
+          "created": 1796897597,
           "currency": "usd",
-          "customer": null,
+          "customer": "cus_XXXXXXXXXXXX01",
           "customer_account": null,
           "destination_details": {
             "card": {
@@ -494,7 +547,7 @@
           },
           "metadata": {},
           "payment_intent": "pi_XXXXXXXXXXXX01",
-          "payment_method": "pm_XXXXXXXXXXXX01",
+          "payment_method": "pm_XXXXXXXXXXXX02",
           "reason": null,
           "receipt_number": null,
           "source_transfer_reversal": null,
@@ -504,32 +557,33 @@
         "previous_attributes": {}
       },
       "livemode": false,
-      "pending_webhooks": 3,
+      "pending_webhooks": 0,
       "request": {
-        "id": "req_XXXXXXXXXXXX02",
-        "idempotency_key": "00000000-0000-4000-8000-000000000001"
+        "id": "req_XXXXXXXXXXXX03",
+        "idempotency_key": "00000000-0000-4000-8000-000000000003"
       },
       "type": "refund.created"
     },
     "refund.updated#1": {
-      "id": "evt_XXXXXXXXXXXX05",
+      "id": "evt_XXXXXXXXXXXX06",
       "object": "event",
       "api_version": "2020-03-02",
-      "created": 1793012460,
+      "created": 1796897591,
       "data": {
         "object": {
           "id": "re_XXXXXXXXXXXX01",
           "object": "refund",
           "amount": 1000,
+          "application": null,
           "balance_transaction": "txn_XXXXXXXXXXXX02",
           "charge": "ch_XXXXXXXXXXXX01",
-          "created": 1793012458,
+          "created": 1796897588,
           "currency": "usd",
-          "customer": null,
+          "customer": "cus_XXXXXXXXXXXX01",
           "customer_account": null,
           "destination_details": {
             "card": {
-              "reference": "XXXXXXXXXXXXXXXX",
+              "reference": "000000000000000",
               "reference_status": "available",
               "reference_type": "acquirer_reference_number",
               "type": "refund"
@@ -538,7 +592,7 @@
           },
           "metadata": {},
           "payment_intent": "pi_XXXXXXXXXXXX01",
-          "payment_method": "pm_XXXXXXXXXXXX01",
+          "payment_method": "pm_XXXXXXXXXXXX02",
           "reason": null,
           "receipt_number": null,
           "source_transfer_reversal": null,
@@ -555,7 +609,7 @@
         }
       },
       "livemode": false,
-      "pending_webhooks": 3,
+      "pending_webhooks": 0,
       "request": {
         "id": null,
         "idempotency_key": null
@@ -563,24 +617,25 @@
       "type": "refund.updated"
     },
     "charge.refund.updated#1": {
-      "id": "evt_XXXXXXXXXXXX06",
+      "id": "evt_XXXXXXXXXXXX07",
       "object": "event",
       "api_version": "2020-03-02",
-      "created": 1793012460,
+      "created": 1796897591,
       "data": {
         "object": {
           "id": "re_XXXXXXXXXXXX01",
           "object": "refund",
           "amount": 1000,
+          "application": null,
           "balance_transaction": "txn_XXXXXXXXXXXX02",
           "charge": "ch_XXXXXXXXXXXX01",
-          "created": 1793012458,
+          "created": 1796897588,
           "currency": "usd",
-          "customer": null,
+          "customer": "cus_XXXXXXXXXXXX01",
           "customer_account": null,
           "destination_details": {
             "card": {
-              "reference": "XXXXXXXXXXXXXXXX",
+              "reference": "000000000000000",
               "reference_status": "available",
               "reference_type": "acquirer_reference_number",
               "type": "refund"
@@ -589,7 +644,7 @@
           },
           "metadata": {},
           "payment_intent": "pi_XXXXXXXXXXXX01",
-          "payment_method": "pm_XXXXXXXXXXXX01",
+          "payment_method": "pm_XXXXXXXXXXXX02",
           "reason": null,
           "receipt_number": null,
           "source_transfer_reversal": null,
@@ -606,7 +661,7 @@
         }
       },
       "livemode": false,
-      "pending_webhooks": 3,
+      "pending_webhooks": 0,
       "request": {
         "id": null,
         "idempotency_key": null
@@ -614,10 +669,10 @@
       "type": "charge.refund.updated"
     },
     "charge.refunded#failing": {
-      "id": "evt_XXXXXXXXXXXX07",
+      "id": "evt_XXXXXXXXXXXX08",
       "object": "event",
       "api_version": "2020-03-02",
-      "created": 1793012464,
+      "created": 1796897615,
       "data": {
         "object": {
           "id": "ch_XXXXXXXXXXXX02",
@@ -643,12 +698,12 @@
             "phone": null,
             "tax_id": null
           },
-          "calculated_statement_descriptor": "TWO MINUTE REPORTS",
+          "calculated_statement_descriptor": "TEST MERCHANT",
           "captured": true,
-          "created": 1793012462,
+          "created": 1796897607,
           "currency": "usd",
-          "customer": null,
-          "description": "version capture",
+          "customer": "cus_XXXXXXXXXXXX01",
+          "description": "Test purchase",
           "destination": null,
           "dispute": null,
           "disputed": false,
@@ -668,17 +723,17 @@
             "network_status": "approved_by_network",
             "reason": null,
             "risk_level": "normal",
-            "risk_score": 51,
+            "risk_score": 62,
             "seller_message": "Payment complete.",
             "type": "authorized"
           },
           "paid": true,
           "payment_intent": "pi_XXXXXXXXXXXX02",
-          "payment_method": "pm_XXXXXXXXXXXX02",
+          "payment_method": "pm_XXXXXXXXXXXX03",
           "payment_method_details": {
             "card": {
               "amount_authorized": 3000,
-              "authorization_code": "XXXXXX",
+              "authorization_code": "000000",
               "brand": "visa",
               "checks": {
                 "address_line1_check": null,
@@ -687,7 +742,7 @@
               },
               "country": "US",
               "electronic_commerce_indicator": "07",
-              "exp_month": 10,
+              "exp_month": 12,
               "exp_year": 2027,
               "extended_authorization": {
                 "status": "disabled"
@@ -705,7 +760,7 @@
               },
               "network": "visa",
               "network_token": null,
-              "network_transaction_id": "XXXXXXXXXXXXXXX",
+              "network_transaction_id": "000000000000000",
               "overcapture": {
                 "maximum_amount_capturable": 3000,
                 "status": "unavailable"
@@ -720,7 +775,7 @@
           "radar_options": {},
           "receipt_email": null,
           "receipt_number": null,
-          "receipt_url": "https://pay.stripe.com/receipts/XXXXXXXX",
+          "receipt_url": "https://pay.stripe.com/receipts/payment/XXXXXXXXXXXX",
           "refunded": true,
           "refunds": {
             "object": "list",
@@ -729,11 +784,12 @@
                 "id": "re_XXXXXXXXXXXX03",
                 "object": "refund",
                 "amount": 3000,
+                "application": null,
                 "balance_transaction": "txn_XXXXXXXXXXXX05",
                 "charge": "ch_XXXXXXXXXXXX02",
-                "created": 1793012464,
+                "created": 1796897614,
                 "currency": "usd",
-                "customer": null,
+                "customer": "cus_XXXXXXXXXXXX01",
                 "customer_account": null,
                 "destination_details": {
                   "card": {
@@ -745,7 +801,7 @@
                 },
                 "metadata": {},
                 "payment_intent": "pi_XXXXXXXXXXXX02",
-                "payment_method": "pm_XXXXXXXXXXXX02",
+                "payment_method": "pm_XXXXXXXXXXXX03",
                 "reason": null,
                 "receipt_number": null,
                 "source_transfer_reversal": null,
@@ -758,20 +814,7 @@
             "url": "/v1/charges/ch_XXXXXXXXXXXX02/refunds"
           },
           "review": null,
-          "shipping": {
-            "address": {
-              "city": "Austin",
-              "country": "US",
-              "line1": "1 Test St",
-              "line2": null,
-              "postal_code": "78701",
-              "state": "TX"
-            },
-            "carrier": null,
-            "name": "Test Buyer",
-            "phone": null,
-            "tracking_number": null
-          },
+          "shipping": null,
           "source": null,
           "source_transfer": null,
           "statement_descriptor": null,
@@ -782,7 +825,7 @@
         },
         "previous_attributes": {
           "amount_refunded": 0,
-          "receipt_url": "https://pay.stripe.com/receipts/XXXXXXXX",
+          "receipt_url": "https://pay.stripe.com/receipts/payment/XXXXXXXXXXXX",
           "refunded": false,
           "refunds": {
             "data": [],
@@ -791,28 +834,29 @@
         }
       },
       "livemode": false,
-      "pending_webhooks": 3,
+      "pending_webhooks": 0,
       "request": {
-        "id": "req_XXXXXXXXXXXX03",
-        "idempotency_key": "00000000-0000-4000-8000-000000000001"
+        "id": "req_XXXXXXXXXXXX04",
+        "idempotency_key": "00000000-0000-4000-8000-000000000004"
       },
       "type": "charge.refunded"
     },
     "refund.created#failing": {
-      "id": "evt_XXXXXXXXXXXX08",
+      "id": "evt_XXXXXXXXXXXX09",
       "object": "event",
       "api_version": "2020-03-02",
-      "created": 1793012464,
+      "created": 1796897615,
       "data": {
         "object": {
           "id": "re_XXXXXXXXXXXX03",
           "object": "refund",
           "amount": 3000,
+          "application": null,
           "balance_transaction": "txn_XXXXXXXXXXXX05",
           "charge": "ch_XXXXXXXXXXXX02",
-          "created": 1793012464,
+          "created": 1796897614,
           "currency": "usd",
-          "customer": null,
+          "customer": "cus_XXXXXXXXXXXX01",
           "customer_account": null,
           "destination_details": {
             "card": {
@@ -824,7 +868,7 @@
           },
           "metadata": {},
           "payment_intent": "pi_XXXXXXXXXXXX02",
-          "payment_method": "pm_XXXXXXXXXXXX02",
+          "payment_method": "pm_XXXXXXXXXXXX03",
           "reason": null,
           "receipt_number": null,
           "source_transfer_reversal": null,
@@ -834,28 +878,29 @@
         "previous_attributes": {}
       },
       "livemode": false,
-      "pending_webhooks": 3,
+      "pending_webhooks": 0,
       "request": {
-        "id": "req_XXXXXXXXXXXX03",
-        "idempotency_key": "00000000-0000-4000-8000-000000000001"
+        "id": "req_XXXXXXXXXXXX04",
+        "idempotency_key": "00000000-0000-4000-8000-000000000004"
       },
       "type": "refund.created"
     },
     "refund.failed": {
-      "id": "evt_XXXXXXXXXXXX09",
+      "id": "evt_XXXXXXXXXXXX10",
       "object": "event",
       "api_version": "2020-03-02",
-      "created": 1793012594,
+      "created": 1796897743,
       "data": {
         "object": {
           "id": "re_XXXXXXXXXXXX03",
           "object": "refund",
           "amount": 3000,
+          "application": null,
           "balance_transaction": "txn_XXXXXXXXXXXX05",
           "charge": "ch_XXXXXXXXXXXX02",
-          "created": 1793012464,
+          "created": 1796897614,
           "currency": "usd",
-          "customer": null,
+          "customer": "cus_XXXXXXXXXXXX01",
           "customer_account": null,
           "destination_details": {
             "card": {
@@ -869,7 +914,7 @@
           "failure_reason": "expired_or_canceled_card",
           "metadata": {},
           "payment_intent": "pi_XXXXXXXXXXXX02",
-          "payment_method": "pm_XXXXXXXXXXXX02",
+          "payment_method": "pm_XXXXXXXXXXXX03",
           "reason": null,
           "receipt_number": null,
           "source_transfer_reversal": null,
@@ -883,7 +928,7 @@
         }
       },
       "livemode": false,
-      "pending_webhooks": 3,
+      "pending_webhooks": 0,
       "request": {
         "id": null,
         "idempotency_key": null
@@ -891,20 +936,21 @@
       "type": "refund.failed"
     },
     "charge.refund.updated#failed": {
-      "id": "evt_XXXXXXXXXXXX10",
+      "id": "evt_XXXXXXXXXXXX11",
       "object": "event",
       "api_version": "2020-03-02",
-      "created": 1793012594,
+      "created": 1796897739,
       "data": {
         "object": {
           "id": "re_XXXXXXXXXXXX03",
           "object": "refund",
           "amount": 3000,
+          "application": null,
           "balance_transaction": "txn_XXXXXXXXXXXX05",
           "charge": "ch_XXXXXXXXXXXX02",
-          "created": 1793012464,
+          "created": 1796897614,
           "currency": "usd",
-          "customer": null,
+          "customer": "cus_XXXXXXXXXXXX01",
           "customer_account": null,
           "destination_details": {
             "card": {
@@ -914,36 +960,38 @@
             },
             "type": "card"
           },
-          "failure_balance_transaction": "txn_XXXXXXXXXXXX06",
-          "failure_reason": "expired_or_canceled_card",
           "metadata": {},
           "payment_intent": "pi_XXXXXXXXXXXX02",
-          "payment_method": "pm_XXXXXXXXXXXX02",
+          "payment_method": "pm_XXXXXXXXXXXX03",
           "reason": null,
           "receipt_number": null,
           "source_transfer_reversal": null,
-          "status": "failed",
+          "status": "succeeded",
           "transfer_reversal": null
         },
         "previous_attributes": {
-          "failure_balance_transaction": null,
-          "failure_reason": null,
-          "status": "succeeded"
+          "destination_details": {
+            "card": {
+              "reference_status": "pending"
+            }
+          }
         }
       },
       "livemode": false,
-      "pending_webhooks": 3,
+      "pending_webhooks": 0,
       "request": {
         "id": null,
         "idempotency_key": null
       },
       "type": "charge.refund.updated"
-    },
-    "payment_method.card_automatically_updated": {
-      "id": "evt_XXXXXXXXXXXX11",
+    }
+  },
+  "dahlia": {
+    "payment_method.automatically_updated": {
+      "id": "evt_XXXXXXXXXXXX01",
       "object": "event",
-      "api_version": "2020-03-02",
-      "created": 1793012518,
+      "api_version": "2026-05-27.dahlia",
+      "created": 1796897644,
       "data": {
         "object": {
           "id": "pm_XXXXXXXXXXXX01",
@@ -988,8 +1036,8 @@
             },
             "wallet": null
           },
-          "created": 1793012455,
-          "customer": null,
+          "created": 1796897639,
+          "customer": "cus_XXXXXXXXXXXX01",
           "customer_account": null,
           "livemode": false,
           "metadata": {},
@@ -998,26 +1046,24 @@
         },
         "previous_attributes": {
           "card": {
-            "exp_month": 10,
+            "exp_month": 12,
             "exp_year": 2027
           }
         }
       },
       "livemode": false,
-      "pending_webhooks": 3,
+      "pending_webhooks": 0,
       "request": {
         "id": "req_XXXXXXXXXXXX01",
         "idempotency_key": "00000000-0000-4000-8000-000000000001"
       },
-      "type": "payment_method.card_automatically_updated"
-    }
-  },
-  "dahlia": {
+      "type": "payment_method.automatically_updated"
+    },
     "charge.refunded#1": {
-      "id": "evt_XXXXXXXXXXXX12",
+      "id": "evt_XXXXXXXXXXXX02",
       "object": "event",
       "api_version": "2026-05-27.dahlia",
-      "created": 1793012458,
+      "created": 1796897589,
       "data": {
         "object": {
           "id": "ch_XXXXXXXXXXXX01",
@@ -1043,12 +1089,12 @@
             "phone": null,
             "tax_id": null
           },
-          "calculated_statement_descriptor": "TWO MINUTE REPORTS",
+          "calculated_statement_descriptor": "TEST MERCHANT",
           "captured": true,
-          "created": 1793012455,
+          "created": 1796897581,
           "currency": "usd",
-          "customer": null,
-          "description": "version capture",
+          "customer": "cus_XXXXXXXXXXXX01",
+          "description": "Test purchase",
           "destination": null,
           "dispute": null,
           "disputed": false,
@@ -1067,17 +1113,17 @@
             "network_status": "approved_by_network",
             "reason": null,
             "risk_level": "normal",
-            "risk_score": 57,
+            "risk_score": 60,
             "seller_message": "Payment complete.",
             "type": "authorized"
           },
           "paid": true,
           "payment_intent": "pi_XXXXXXXXXXXX01",
-          "payment_method": "pm_XXXXXXXXXXXX01",
+          "payment_method": "pm_XXXXXXXXXXXX02",
           "payment_method_details": {
             "card": {
               "amount_authorized": 3000,
-              "authorization_code": "XXXXXX",
+              "authorization_code": "000000",
               "brand": "visa",
               "checks": {
                 "address_line1_check": null,
@@ -1086,7 +1132,7 @@
               },
               "country": "US",
               "electronic_commerce_indicator": "07",
-              "exp_month": 10,
+              "exp_month": 12,
               "exp_year": 2027,
               "extended_authorization": {
                 "status": "disabled"
@@ -1104,7 +1150,7 @@
               },
               "network": "visa",
               "network_token": null,
-              "network_transaction_id": "XXXXXXXXXXXXXXX",
+              "network_transaction_id": "000000000000000",
               "overcapture": {
                 "maximum_amount_capturable": 3000,
                 "status": "unavailable"
@@ -1119,23 +1165,10 @@
           "radar_options": {},
           "receipt_email": null,
           "receipt_number": null,
-          "receipt_url": "https://pay.stripe.com/receipts/XXXXXXXX",
+          "receipt_url": "https://pay.stripe.com/receipts/payment/XXXXXXXXXXXX",
           "refunded": false,
           "review": null,
-          "shipping": {
-            "address": {
-              "city": "Austin",
-              "country": "US",
-              "line1": "1 Test St",
-              "line2": null,
-              "postal_code": "78701",
-              "state": "TX"
-            },
-            "carrier": null,
-            "name": "Test Buyer",
-            "phone": null,
-            "tracking_number": null
-          },
+          "shipping": null,
           "source": null,
           "source_transfer": null,
           "statement_descriptor": null,
@@ -1145,22 +1178,23 @@
           "transfer_group": null
         },
         "previous_attributes": {
-          "amount_refunded": 0
+          "amount_refunded": 0,
+          "receipt_url": "https://pay.stripe.com/receipts/payment/XXXXXXXXXXXX"
         }
       },
       "livemode": false,
-      "pending_webhooks": 3,
+      "pending_webhooks": 0,
       "request": {
-        "id": "req_XXXXXXXXXXXX01",
-        "idempotency_key": "00000000-0000-4000-8000-000000000001"
+        "id": "req_XXXXXXXXXXXX02",
+        "idempotency_key": "00000000-0000-4000-8000-000000000002"
       },
       "type": "charge.refunded"
     },
     "charge.refunded#2": {
-      "id": "evt_XXXXXXXXXXXX13",
+      "id": "evt_XXXXXXXXXXXX03",
       "object": "event",
       "api_version": "2026-05-27.dahlia",
-      "created": 1793012461,
+      "created": 1796897598,
       "data": {
         "object": {
           "id": "ch_XXXXXXXXXXXX01",
@@ -1186,12 +1220,12 @@
             "phone": null,
             "tax_id": null
           },
-          "calculated_statement_descriptor": "TWO MINUTE REPORTS",
+          "calculated_statement_descriptor": "TEST MERCHANT",
           "captured": true,
-          "created": 1793012455,
+          "created": 1796897581,
           "currency": "usd",
-          "customer": null,
-          "description": "version capture",
+          "customer": "cus_XXXXXXXXXXXX01",
+          "description": "Test purchase",
           "destination": null,
           "dispute": null,
           "disputed": false,
@@ -1210,17 +1244,17 @@
             "network_status": "approved_by_network",
             "reason": null,
             "risk_level": "normal",
-            "risk_score": 57,
+            "risk_score": 60,
             "seller_message": "Payment complete.",
             "type": "authorized"
           },
           "paid": true,
           "payment_intent": "pi_XXXXXXXXXXXX01",
-          "payment_method": "pm_XXXXXXXXXXXX01",
+          "payment_method": "pm_XXXXXXXXXXXX02",
           "payment_method_details": {
             "card": {
               "amount_authorized": 3000,
-              "authorization_code": "XXXXXX",
+              "authorization_code": "000000",
               "brand": "visa",
               "checks": {
                 "address_line1_check": null,
@@ -1229,7 +1263,7 @@
               },
               "country": "US",
               "electronic_commerce_indicator": "07",
-              "exp_month": 10,
+              "exp_month": 12,
               "exp_year": 2027,
               "extended_authorization": {
                 "status": "disabled"
@@ -1247,7 +1281,7 @@
               },
               "network": "visa",
               "network_token": null,
-              "network_transaction_id": "XXXXXXXXXXXXXXX",
+              "network_transaction_id": "000000000000000",
               "overcapture": {
                 "maximum_amount_capturable": 3000,
                 "status": "unavailable"
@@ -1262,23 +1296,10 @@
           "radar_options": {},
           "receipt_email": null,
           "receipt_number": null,
-          "receipt_url": "https://pay.stripe.com/receipts/XXXXXXXX",
+          "receipt_url": "https://pay.stripe.com/receipts/payment/XXXXXXXXXXXX",
           "refunded": false,
           "review": null,
-          "shipping": {
-            "address": {
-              "city": "Austin",
-              "country": "US",
-              "line1": "1 Test St",
-              "line2": null,
-              "postal_code": "78701",
-              "state": "TX"
-            },
-            "carrier": null,
-            "name": "Test Buyer",
-            "phone": null,
-            "tracking_number": null
-          },
+          "shipping": null,
           "source": null,
           "source_transfer": null,
           "statement_descriptor": null,
@@ -1288,36 +1309,38 @@
           "transfer_group": null
         },
         "previous_attributes": {
-          "amount_refunded": 1000
+          "amount_refunded": 1000,
+          "receipt_url": "https://pay.stripe.com/receipts/payment/XXXXXXXXXXXX"
         }
       },
       "livemode": false,
-      "pending_webhooks": 3,
+      "pending_webhooks": 0,
       "request": {
-        "id": "req_XXXXXXXXXXXX02",
-        "idempotency_key": "00000000-0000-4000-8000-000000000001"
+        "id": "req_XXXXXXXXXXXX03",
+        "idempotency_key": "00000000-0000-4000-8000-000000000003"
       },
       "type": "charge.refunded"
     },
     "refund.created#1": {
-      "id": "evt_XXXXXXXXXXXX14",
+      "id": "evt_XXXXXXXXXXXX04",
       "object": "event",
       "api_version": "2026-05-27.dahlia",
-      "created": 1793012458,
+      "created": 1796897589,
       "data": {
         "object": {
           "id": "re_XXXXXXXXXXXX01",
           "object": "refund",
           "amount": 1000,
+          "application": null,
           "balance_transaction": "txn_XXXXXXXXXXXX02",
           "charge": "ch_XXXXXXXXXXXX01",
-          "created": 1793012458,
+          "created": 1796897588,
           "currency": "usd",
-          "customer": null,
+          "customer": "cus_XXXXXXXXXXXX01",
           "customer_account": null,
           "destination_details": {
             "card": {
-              "reference": "XXXXXXXXXXXXXXXX",
+              "reference": "000000000000000",
               "reference_status": "available",
               "reference_type": "acquirer_reference_number",
               "type": "refund"
@@ -1326,7 +1349,7 @@
           },
           "metadata": {},
           "payment_intent": "pi_XXXXXXXXXXXX01",
-          "payment_method": "pm_XXXXXXXXXXXX01",
+          "payment_method": "pm_XXXXXXXXXXXX02",
           "reason": null,
           "receipt_number": null,
           "source_transfer_reversal": null,
@@ -1335,32 +1358,33 @@
         }
       },
       "livemode": false,
-      "pending_webhooks": 3,
+      "pending_webhooks": 0,
       "request": {
-        "id": "req_XXXXXXXXXXXX01",
-        "idempotency_key": "00000000-0000-4000-8000-000000000001"
+        "id": "req_XXXXXXXXXXXX02",
+        "idempotency_key": "00000000-0000-4000-8000-000000000002"
       },
       "type": "refund.created"
     },
     "refund.created#2": {
-      "id": "evt_XXXXXXXXXXXX15",
+      "id": "evt_XXXXXXXXXXXX05",
       "object": "event",
       "api_version": "2026-05-27.dahlia",
-      "created": 1793012461,
+      "created": 1796897598,
       "data": {
         "object": {
           "id": "re_XXXXXXXXXXXX02",
           "object": "refund",
           "amount": 500,
+          "application": null,
           "balance_transaction": "txn_XXXXXXXXXXXX03",
           "charge": "ch_XXXXXXXXXXXX01",
-          "created": 1793012460,
+          "created": 1796897597,
           "currency": "usd",
-          "customer": null,
+          "customer": "cus_XXXXXXXXXXXX01",
           "customer_account": null,
           "destination_details": {
             "card": {
-              "reference": "XXXXXXXXXXXXXXXX",
+              "reference": "000000000000000",
               "reference_status": "available",
               "reference_type": "acquirer_reference_number",
               "type": "refund"
@@ -1369,7 +1393,7 @@
           },
           "metadata": {},
           "payment_intent": "pi_XXXXXXXXXXXX01",
-          "payment_method": "pm_XXXXXXXXXXXX01",
+          "payment_method": "pm_XXXXXXXXXXXX02",
           "reason": null,
           "receipt_number": null,
           "source_transfer_reversal": null,
@@ -1378,32 +1402,33 @@
         }
       },
       "livemode": false,
-      "pending_webhooks": 3,
+      "pending_webhooks": 0,
       "request": {
-        "id": "req_XXXXXXXXXXXX02",
-        "idempotency_key": "00000000-0000-4000-8000-000000000001"
+        "id": "req_XXXXXXXXXXXX03",
+        "idempotency_key": "00000000-0000-4000-8000-000000000003"
       },
       "type": "refund.created"
     },
     "refund.updated#1": {
-      "id": "evt_XXXXXXXXXXXX16",
+      "id": "evt_XXXXXXXXXXXX06",
       "object": "event",
       "api_version": "2026-05-27.dahlia",
-      "created": 1793012460,
+      "created": 1796897591,
       "data": {
         "object": {
           "id": "re_XXXXXXXXXXXX01",
           "object": "refund",
           "amount": 1000,
+          "application": null,
           "balance_transaction": "txn_XXXXXXXXXXXX02",
           "charge": "ch_XXXXXXXXXXXX01",
-          "created": 1793012458,
+          "created": 1796897588,
           "currency": "usd",
-          "customer": null,
+          "customer": "cus_XXXXXXXXXXXX01",
           "customer_account": null,
           "destination_details": {
             "card": {
-              "reference": "XXXXXXXXXXXXXXXX",
+              "reference": "000000000000000",
               "reference_status": "available",
               "reference_type": "acquirer_reference_number",
               "type": "refund"
@@ -1412,7 +1437,7 @@
           },
           "metadata": {},
           "payment_intent": "pi_XXXXXXXXXXXX01",
-          "payment_method": "pm_XXXXXXXXXXXX01",
+          "payment_method": "pm_XXXXXXXXXXXX02",
           "reason": null,
           "receipt_number": null,
           "source_transfer_reversal": null,
@@ -1429,7 +1454,7 @@
         }
       },
       "livemode": false,
-      "pending_webhooks": 3,
+      "pending_webhooks": 0,
       "request": {
         "id": null,
         "idempotency_key": null
@@ -1437,24 +1462,25 @@
       "type": "refund.updated"
     },
     "charge.refund.updated#1": {
-      "id": "evt_XXXXXXXXXXXX17",
+      "id": "evt_XXXXXXXXXXXX07",
       "object": "event",
       "api_version": "2026-05-27.dahlia",
-      "created": 1793012460,
+      "created": 1796897591,
       "data": {
         "object": {
           "id": "re_XXXXXXXXXXXX01",
           "object": "refund",
           "amount": 1000,
+          "application": null,
           "balance_transaction": "txn_XXXXXXXXXXXX02",
           "charge": "ch_XXXXXXXXXXXX01",
-          "created": 1793012458,
+          "created": 1796897588,
           "currency": "usd",
-          "customer": null,
+          "customer": "cus_XXXXXXXXXXXX01",
           "customer_account": null,
           "destination_details": {
             "card": {
-              "reference": "XXXXXXXXXXXXXXXX",
+              "reference": "000000000000000",
               "reference_status": "available",
               "reference_type": "acquirer_reference_number",
               "type": "refund"
@@ -1463,7 +1489,7 @@
           },
           "metadata": {},
           "payment_intent": "pi_XXXXXXXXXXXX01",
-          "payment_method": "pm_XXXXXXXXXXXX01",
+          "payment_method": "pm_XXXXXXXXXXXX02",
           "reason": null,
           "receipt_number": null,
           "source_transfer_reversal": null,
@@ -1480,7 +1506,7 @@
         }
       },
       "livemode": false,
-      "pending_webhooks": 3,
+      "pending_webhooks": 0,
       "request": {
         "id": null,
         "idempotency_key": null
@@ -1488,10 +1514,10 @@
       "type": "charge.refund.updated"
     },
     "charge.refunded#failing": {
-      "id": "evt_XXXXXXXXXXXX18",
+      "id": "evt_XXXXXXXXXXXX08",
       "object": "event",
       "api_version": "2026-05-27.dahlia",
-      "created": 1793012464,
+      "created": 1796897615,
       "data": {
         "object": {
           "id": "ch_XXXXXXXXXXXX02",
@@ -1517,12 +1543,12 @@
             "phone": null,
             "tax_id": null
           },
-          "calculated_statement_descriptor": "TWO MINUTE REPORTS",
+          "calculated_statement_descriptor": "TEST MERCHANT",
           "captured": true,
-          "created": 1793012462,
+          "created": 1796897607,
           "currency": "usd",
-          "customer": null,
-          "description": "version capture",
+          "customer": "cus_XXXXXXXXXXXX01",
+          "description": "Test purchase",
           "destination": null,
           "dispute": null,
           "disputed": false,
@@ -1541,17 +1567,17 @@
             "network_status": "approved_by_network",
             "reason": null,
             "risk_level": "normal",
-            "risk_score": 51,
+            "risk_score": 62,
             "seller_message": "Payment complete.",
             "type": "authorized"
           },
           "paid": true,
           "payment_intent": "pi_XXXXXXXXXXXX02",
-          "payment_method": "pm_XXXXXXXXXXXX02",
+          "payment_method": "pm_XXXXXXXXXXXX03",
           "payment_method_details": {
             "card": {
               "amount_authorized": 3000,
-              "authorization_code": "XXXXXX",
+              "authorization_code": "000000",
               "brand": "visa",
               "checks": {
                 "address_line1_check": null,
@@ -1560,7 +1586,7 @@
               },
               "country": "US",
               "electronic_commerce_indicator": "07",
-              "exp_month": 10,
+              "exp_month": 12,
               "exp_year": 2027,
               "extended_authorization": {
                 "status": "disabled"
@@ -1578,7 +1604,7 @@
               },
               "network": "visa",
               "network_token": null,
-              "network_transaction_id": "XXXXXXXXXXXXXXX",
+              "network_transaction_id": "000000000000000",
               "overcapture": {
                 "maximum_amount_capturable": 3000,
                 "status": "unavailable"
@@ -1593,23 +1619,10 @@
           "radar_options": {},
           "receipt_email": null,
           "receipt_number": null,
-          "receipt_url": "https://pay.stripe.com/receipts/XXXXXXXX",
+          "receipt_url": "https://pay.stripe.com/receipts/payment/XXXXXXXXXXXX",
           "refunded": true,
           "review": null,
-          "shipping": {
-            "address": {
-              "city": "Austin",
-              "country": "US",
-              "line1": "1 Test St",
-              "line2": null,
-              "postal_code": "78701",
-              "state": "TX"
-            },
-            "carrier": null,
-            "name": "Test Buyer",
-            "phone": null,
-            "tracking_number": null
-          },
+          "shipping": null,
           "source": null,
           "source_transfer": null,
           "statement_descriptor": null,
@@ -1617,35 +1630,41 @@
           "status": "succeeded",
           "transfer_data": null,
           "transfer_group": null
+        },
+        "previous_attributes": {
+          "amount_refunded": 0,
+          "receipt_url": "https://pay.stripe.com/receipts/payment/XXXXXXXXXXXX",
+          "refunded": false
         }
       },
       "livemode": false,
-      "pending_webhooks": 3,
+      "pending_webhooks": 0,
       "request": {
-        "id": "req_XXXXXXXXXXXX03",
-        "idempotency_key": "00000000-0000-4000-8000-000000000001"
+        "id": "req_XXXXXXXXXXXX04",
+        "idempotency_key": "00000000-0000-4000-8000-000000000004"
       },
       "type": "charge.refunded"
     },
     "refund.created#failing": {
-      "id": "evt_XXXXXXXXXXXX19",
+      "id": "evt_XXXXXXXXXXXX09",
       "object": "event",
       "api_version": "2026-05-27.dahlia",
-      "created": 1793012464,
+      "created": 1796897615,
       "data": {
         "object": {
           "id": "re_XXXXXXXXXXXX03",
           "object": "refund",
           "amount": 3000,
+          "application": null,
           "balance_transaction": "txn_XXXXXXXXXXXX05",
           "charge": "ch_XXXXXXXXXXXX02",
-          "created": 1793012464,
+          "created": 1796897614,
           "currency": "usd",
-          "customer": null,
+          "customer": "cus_XXXXXXXXXXXX01",
           "customer_account": null,
           "destination_details": {
             "card": {
-              "reference_status": "unavailable",
+              "reference_status": "pending",
               "reference_type": "acquirer_reference_number",
               "type": "refund"
             },
@@ -1653,7 +1672,7 @@
           },
           "metadata": {},
           "payment_intent": "pi_XXXXXXXXXXXX02",
-          "payment_method": "pm_XXXXXXXXXXXX02",
+          "payment_method": "pm_XXXXXXXXXXXX03",
           "reason": null,
           "receipt_number": null,
           "source_transfer_reversal": null,
@@ -1662,28 +1681,29 @@
         }
       },
       "livemode": false,
-      "pending_webhooks": 3,
+      "pending_webhooks": 0,
       "request": {
-        "id": "req_XXXXXXXXXXXX03",
-        "idempotency_key": "00000000-0000-4000-8000-000000000001"
+        "id": "req_XXXXXXXXXXXX04",
+        "idempotency_key": "00000000-0000-4000-8000-000000000004"
       },
       "type": "refund.created"
     },
     "refund.failed": {
-      "id": "evt_XXXXXXXXXXXX20",
+      "id": "evt_XXXXXXXXXXXX10",
       "object": "event",
       "api_version": "2026-05-27.dahlia",
-      "created": 1793012594,
+      "created": 1796897743,
       "data": {
         "object": {
           "id": "re_XXXXXXXXXXXX03",
           "object": "refund",
           "amount": 3000,
+          "application": null,
           "balance_transaction": "txn_XXXXXXXXXXXX05",
           "charge": "ch_XXXXXXXXXXXX02",
-          "created": 1793012464,
+          "created": 1796897614,
           "currency": "usd",
-          "customer": null,
+          "customer": "cus_XXXXXXXXXXXX01",
           "customer_account": null,
           "destination_details": {
             "card": {
@@ -1697,51 +1717,7 @@
           "failure_reason": "expired_or_canceled_card",
           "metadata": {},
           "payment_intent": "pi_XXXXXXXXXXXX02",
-          "payment_method": "pm_XXXXXXXXXXXX02",
-          "reason": null,
-          "receipt_number": null,
-          "source_transfer_reversal": null,
-          "status": "failed",
-          "transfer_reversal": null
-        }
-      },
-      "livemode": false,
-      "pending_webhooks": 3,
-      "request": {
-        "id": null,
-        "idempotency_key": null
-      },
-      "type": "refund.failed"
-    },
-    "charge.refund.updated#failed": {
-      "id": "evt_XXXXXXXXXXXX21",
-      "object": "event",
-      "api_version": "2026-05-27.dahlia",
-      "created": 1793012594,
-      "data": {
-        "object": {
-          "id": "re_XXXXXXXXXXXX03",
-          "object": "refund",
-          "amount": 3000,
-          "balance_transaction": "txn_XXXXXXXXXXXX05",
-          "charge": "ch_XXXXXXXXXXXX02",
-          "created": 1793012464,
-          "currency": "usd",
-          "customer": null,
-          "customer_account": null,
-          "destination_details": {
-            "card": {
-              "reference_status": "unavailable",
-              "reference_type": "acquirer_reference_number",
-              "type": "refund"
-            },
-            "type": "card"
-          },
-          "failure_balance_transaction": "txn_XXXXXXXXXXXX06",
-          "failure_reason": "expired_or_canceled_card",
-          "metadata": {},
-          "payment_intent": "pi_XXXXXXXXXXXX02",
-          "payment_method": "pm_XXXXXXXXXXXX02",
+          "payment_method": "pm_XXXXXXXXXXXX03",
           "reason": null,
           "receipt_number": null,
           "source_transfer_reversal": null,
@@ -1755,18 +1731,72 @@
         }
       },
       "livemode": false,
-      "pending_webhooks": 3,
+      "pending_webhooks": 0,
+      "request": {
+        "id": null,
+        "idempotency_key": null
+      },
+      "type": "refund.failed"
+    },
+    "charge.refund.updated#failed": {
+      "id": "evt_XXXXXXXXXXXX11",
+      "object": "event",
+      "api_version": "2026-05-27.dahlia",
+      "created": 1796897739,
+      "data": {
+        "object": {
+          "id": "re_XXXXXXXXXXXX03",
+          "object": "refund",
+          "amount": 3000,
+          "application": null,
+          "balance_transaction": "txn_XXXXXXXXXXXX05",
+          "charge": "ch_XXXXXXXXXXXX02",
+          "created": 1796897614,
+          "currency": "usd",
+          "customer": "cus_XXXXXXXXXXXX01",
+          "customer_account": null,
+          "destination_details": {
+            "card": {
+              "reference_status": "unavailable",
+              "reference_type": "acquirer_reference_number",
+              "type": "refund"
+            },
+            "type": "card"
+          },
+          "failure_balance_transaction": "txn_XXXXXXXXXXXX06",
+          "failure_reason": "expired_or_canceled_card",
+          "metadata": {},
+          "payment_intent": "pi_XXXXXXXXXXXX02",
+          "payment_method": "pm_XXXXXXXXXXXX03",
+          "reason": null,
+          "receipt_number": null,
+          "source_transfer_reversal": null,
+          "status": "failed",
+          "transfer_reversal": null
+        },
+        "previous_attributes": {
+          "destination_details": {
+            "card": {
+              "reference_status": "pending"
+            }
+          }
+        }
+      },
+      "livemode": false,
+      "pending_webhooks": 0,
       "request": {
         "id": null,
         "idempotency_key": null
       },
       "type": "charge.refund.updated"
-    },
+    }
+  },
+  "pinned": {
     "payment_method.automatically_updated": {
-      "id": "evt_XXXXXXXXXXXX22",
+      "id": "evt_XXXXXXXXXXXX01",
       "object": "event",
-      "api_version": "2026-05-27.dahlia",
-      "created": 1793012518,
+      "api_version": "2026-11-18.endive",
+      "created": 1796897644,
       "data": {
         "object": {
           "id": "pm_XXXXXXXXXXXX01",
@@ -1811,8 +1841,8 @@
             },
             "wallet": null
           },
-          "created": 1793012455,
-          "customer": null,
+          "created": 1796897639,
+          "customer": "cus_XXXXXXXXXXXX01",
           "customer_account": null,
           "livemode": false,
           "metadata": {},
@@ -1821,21 +1851,752 @@
         },
         "previous_attributes": {
           "card": {
-            "exp_month": 10,
+            "exp_month": 12,
             "exp_year": 2027
           }
         }
       },
       "livemode": false,
-      "pending_webhooks": 3,
+      "pending_webhooks": 0,
       "request": {
         "id": "req_XXXXXXXXXXXX01",
         "idempotency_key": "00000000-0000-4000-8000-000000000001"
       },
       "type": "payment_method.automatically_updated"
+    },
+    "charge.refunded#1": {
+      "id": "evt_XXXXXXXXXXXX02",
+      "object": "event",
+      "api_version": "2026-11-18.endive",
+      "created": 1796897589,
+      "data": {
+        "object": {
+          "id": "ch_XXXXXXXXXXXX01",
+          "object": "charge",
+          "amount": 3000,
+          "amount_captured": 3000,
+          "amount_refunded": 1000,
+          "application": null,
+          "application_fee": null,
+          "application_fee_amount": null,
+          "balance_transaction": "txn_XXXXXXXXXXXX01",
+          "billing_details": {
+            "address": {
+              "city": null,
+              "country": null,
+              "line1": null,
+              "line2": null,
+              "postal_code": null,
+              "state": null
+            },
+            "email": null,
+            "name": null,
+            "phone": null,
+            "tax_id": null
+          },
+          "calculated_statement_descriptor": "TEST MERCHANT",
+          "captured": true,
+          "created": 1796897581,
+          "currency": "usd",
+          "customer": "cus_XXXXXXXXXXXX01",
+          "description": "Test purchase",
+          "destination": null,
+          "dispute": null,
+          "disputed": false,
+          "failure_balance_transaction": null,
+          "failure_code": null,
+          "failure_message": null,
+          "fraud_details": {},
+          "livemode": false,
+          "metadata": {},
+          "on_behalf_of": null,
+          "order": null,
+          "outcome": {
+            "advice_code": null,
+            "network_advice_code": null,
+            "network_decline_code": null,
+            "network_status": "approved_by_network",
+            "reason": null,
+            "risk_level": "normal",
+            "risk_score": 60,
+            "seller_message": "Payment complete.",
+            "type": "authorized"
+          },
+          "paid": true,
+          "payment_intent": "pi_XXXXXXXXXXXX01",
+          "payment_method": "pm_XXXXXXXXXXXX02",
+          "payment_method_details": {
+            "card": {
+              "amount_authorized": 3000,
+              "authorization_code": "000000",
+              "brand": "visa",
+              "checks": {
+                "address_line1_check": null,
+                "address_postal_code_check": null,
+                "cvc_check": "pass"
+              },
+              "country": "US",
+              "electronic_commerce_indicator": "07",
+              "exp_month": 12,
+              "exp_year": 2027,
+              "extended_authorization": {
+                "status": "disabled"
+              },
+              "fingerprint": "XXXXXXXXXXXXXXXX",
+              "funding": "credit",
+              "incremental_authorization": {
+                "status": "unavailable"
+              },
+              "installments": null,
+              "last4": "4242",
+              "mandate": null,
+              "multicapture": {
+                "status": "unavailable"
+              },
+              "network": "visa",
+              "network_token": null,
+              "network_transaction_id": "000000000000000",
+              "overcapture": {
+                "maximum_amount_capturable": 3000,
+                "status": "unavailable"
+              },
+              "regulated_status": "unregulated",
+              "three_d_secure": null,
+              "transaction_link_id": null,
+              "wallet": null
+            },
+            "type": "card"
+          },
+          "radar_options": {},
+          "receipt_email": null,
+          "receipt_number": null,
+          "receipt_url": "https://pay.stripe.com/receipts/payment/XXXXXXXXXXXX",
+          "refunded": false,
+          "review": null,
+          "shipping": null,
+          "source": null,
+          "source_transfer": null,
+          "statement_descriptor": null,
+          "statement_descriptor_suffix": null,
+          "status": "succeeded",
+          "transfer_data": null,
+          "transfer_group": null
+        },
+        "previous_attributes": {
+          "amount_refunded": 0,
+          "receipt_url": "https://pay.stripe.com/receipts/payment/XXXXXXXXXXXX"
+        }
+      },
+      "livemode": false,
+      "pending_webhooks": 0,
+      "request": {
+        "id": "req_XXXXXXXXXXXX02",
+        "idempotency_key": "00000000-0000-4000-8000-000000000002"
+      },
+      "type": "charge.refunded"
+    },
+    "charge.refunded#2": {
+      "id": "evt_XXXXXXXXXXXX03",
+      "object": "event",
+      "api_version": "2026-11-18.endive",
+      "created": 1796897598,
+      "data": {
+        "object": {
+          "id": "ch_XXXXXXXXXXXX01",
+          "object": "charge",
+          "amount": 3000,
+          "amount_captured": 3000,
+          "amount_refunded": 1500,
+          "application": null,
+          "application_fee": null,
+          "application_fee_amount": null,
+          "balance_transaction": "txn_XXXXXXXXXXXX01",
+          "billing_details": {
+            "address": {
+              "city": null,
+              "country": null,
+              "line1": null,
+              "line2": null,
+              "postal_code": null,
+              "state": null
+            },
+            "email": null,
+            "name": null,
+            "phone": null,
+            "tax_id": null
+          },
+          "calculated_statement_descriptor": "TEST MERCHANT",
+          "captured": true,
+          "created": 1796897581,
+          "currency": "usd",
+          "customer": "cus_XXXXXXXXXXXX01",
+          "description": "Test purchase",
+          "destination": null,
+          "dispute": null,
+          "disputed": false,
+          "failure_balance_transaction": null,
+          "failure_code": null,
+          "failure_message": null,
+          "fraud_details": {},
+          "livemode": false,
+          "metadata": {},
+          "on_behalf_of": null,
+          "order": null,
+          "outcome": {
+            "advice_code": null,
+            "network_advice_code": null,
+            "network_decline_code": null,
+            "network_status": "approved_by_network",
+            "reason": null,
+            "risk_level": "normal",
+            "risk_score": 60,
+            "seller_message": "Payment complete.",
+            "type": "authorized"
+          },
+          "paid": true,
+          "payment_intent": "pi_XXXXXXXXXXXX01",
+          "payment_method": "pm_XXXXXXXXXXXX02",
+          "payment_method_details": {
+            "card": {
+              "amount_authorized": 3000,
+              "authorization_code": "000000",
+              "brand": "visa",
+              "checks": {
+                "address_line1_check": null,
+                "address_postal_code_check": null,
+                "cvc_check": "pass"
+              },
+              "country": "US",
+              "electronic_commerce_indicator": "07",
+              "exp_month": 12,
+              "exp_year": 2027,
+              "extended_authorization": {
+                "status": "disabled"
+              },
+              "fingerprint": "XXXXXXXXXXXXXXXX",
+              "funding": "credit",
+              "incremental_authorization": {
+                "status": "unavailable"
+              },
+              "installments": null,
+              "last4": "4242",
+              "mandate": null,
+              "multicapture": {
+                "status": "unavailable"
+              },
+              "network": "visa",
+              "network_token": null,
+              "network_transaction_id": "000000000000000",
+              "overcapture": {
+                "maximum_amount_capturable": 3000,
+                "status": "unavailable"
+              },
+              "regulated_status": "unregulated",
+              "three_d_secure": null,
+              "transaction_link_id": null,
+              "wallet": null
+            },
+            "type": "card"
+          },
+          "radar_options": {},
+          "receipt_email": null,
+          "receipt_number": null,
+          "receipt_url": "https://pay.stripe.com/receipts/payment/XXXXXXXXXXXX",
+          "refunded": false,
+          "review": null,
+          "shipping": null,
+          "source": null,
+          "source_transfer": null,
+          "statement_descriptor": null,
+          "statement_descriptor_suffix": null,
+          "status": "succeeded",
+          "transfer_data": null,
+          "transfer_group": null
+        },
+        "previous_attributes": {
+          "amount_refunded": 1000,
+          "receipt_url": "https://pay.stripe.com/receipts/payment/XXXXXXXXXXXX"
+        }
+      },
+      "livemode": false,
+      "pending_webhooks": 0,
+      "request": {
+        "id": "req_XXXXXXXXXXXX03",
+        "idempotency_key": "00000000-0000-4000-8000-000000000003"
+      },
+      "type": "charge.refunded"
+    },
+    "refund.created#1": {
+      "id": "evt_XXXXXXXXXXXX04",
+      "object": "event",
+      "api_version": "2026-11-18.endive",
+      "created": 1796897589,
+      "data": {
+        "object": {
+          "id": "re_XXXXXXXXXXXX01",
+          "object": "refund",
+          "amount": 1000,
+          "application": null,
+          "balance_transaction": "txn_XXXXXXXXXXXX02",
+          "charge": "ch_XXXXXXXXXXXX01",
+          "created": 1796897588,
+          "currency": "usd",
+          "customer": "cus_XXXXXXXXXXXX01",
+          "customer_account": null,
+          "destination_details": {
+            "card": {
+              "reference": "000000000000000",
+              "reference_status": "available",
+              "reference_type": "acquirer_reference_number",
+              "type": "refund"
+            },
+            "type": "card"
+          },
+          "metadata": {},
+          "payment_intent": "pi_XXXXXXXXXXXX01",
+          "payment_method": "pm_XXXXXXXXXXXX02",
+          "reason": null,
+          "receipt_number": null,
+          "source_transfer_reversal": null,
+          "status": "succeeded",
+          "transfer_reversal": null
+        }
+      },
+      "livemode": false,
+      "pending_webhooks": 0,
+      "request": {
+        "id": "req_XXXXXXXXXXXX02",
+        "idempotency_key": "00000000-0000-4000-8000-000000000002"
+      },
+      "type": "refund.created"
+    },
+    "refund.created#2": {
+      "id": "evt_XXXXXXXXXXXX05",
+      "object": "event",
+      "api_version": "2026-11-18.endive",
+      "created": 1796897598,
+      "data": {
+        "object": {
+          "id": "re_XXXXXXXXXXXX02",
+          "object": "refund",
+          "amount": 500,
+          "application": null,
+          "balance_transaction": "txn_XXXXXXXXXXXX03",
+          "charge": "ch_XXXXXXXXXXXX01",
+          "created": 1796897597,
+          "currency": "usd",
+          "customer": "cus_XXXXXXXXXXXX01",
+          "customer_account": null,
+          "destination_details": {
+            "card": {
+              "reference": "000000000000000",
+              "reference_status": "available",
+              "reference_type": "acquirer_reference_number",
+              "type": "refund"
+            },
+            "type": "card"
+          },
+          "metadata": {},
+          "payment_intent": "pi_XXXXXXXXXXXX01",
+          "payment_method": "pm_XXXXXXXXXXXX02",
+          "reason": null,
+          "receipt_number": null,
+          "source_transfer_reversal": null,
+          "status": "succeeded",
+          "transfer_reversal": null
+        }
+      },
+      "livemode": false,
+      "pending_webhooks": 0,
+      "request": {
+        "id": "req_XXXXXXXXXXXX03",
+        "idempotency_key": "00000000-0000-4000-8000-000000000003"
+      },
+      "type": "refund.created"
+    },
+    "refund.updated#1": {
+      "id": "evt_XXXXXXXXXXXX06",
+      "object": "event",
+      "api_version": "2026-11-18.endive",
+      "created": 1796897591,
+      "data": {
+        "object": {
+          "id": "re_XXXXXXXXXXXX01",
+          "object": "refund",
+          "amount": 1000,
+          "application": null,
+          "balance_transaction": "txn_XXXXXXXXXXXX02",
+          "charge": "ch_XXXXXXXXXXXX01",
+          "created": 1796897588,
+          "currency": "usd",
+          "customer": "cus_XXXXXXXXXXXX01",
+          "customer_account": null,
+          "destination_details": {
+            "card": {
+              "reference": "000000000000000",
+              "reference_status": "available",
+              "reference_type": "acquirer_reference_number",
+              "type": "refund"
+            },
+            "type": "card"
+          },
+          "metadata": {},
+          "payment_intent": "pi_XXXXXXXXXXXX01",
+          "payment_method": "pm_XXXXXXXXXXXX02",
+          "reason": null,
+          "receipt_number": null,
+          "source_transfer_reversal": null,
+          "status": "succeeded",
+          "transfer_reversal": null
+        },
+        "previous_attributes": {
+          "destination_details": {
+            "card": {
+              "reference": null,
+              "reference_status": "pending"
+            }
+          }
+        }
+      },
+      "livemode": false,
+      "pending_webhooks": 0,
+      "request": {
+        "id": null,
+        "idempotency_key": null
+      },
+      "type": "refund.updated"
+    },
+    "charge.refund.updated#1": {
+      "id": "evt_XXXXXXXXXXXX07",
+      "object": "event",
+      "api_version": "2026-11-18.endive",
+      "created": 1796897591,
+      "data": {
+        "object": {
+          "id": "re_XXXXXXXXXXXX01",
+          "object": "refund",
+          "amount": 1000,
+          "application": null,
+          "balance_transaction": "txn_XXXXXXXXXXXX02",
+          "charge": "ch_XXXXXXXXXXXX01",
+          "created": 1796897588,
+          "currency": "usd",
+          "customer": "cus_XXXXXXXXXXXX01",
+          "customer_account": null,
+          "destination_details": {
+            "card": {
+              "reference": "000000000000000",
+              "reference_status": "available",
+              "reference_type": "acquirer_reference_number",
+              "type": "refund"
+            },
+            "type": "card"
+          },
+          "metadata": {},
+          "payment_intent": "pi_XXXXXXXXXXXX01",
+          "payment_method": "pm_XXXXXXXXXXXX02",
+          "reason": null,
+          "receipt_number": null,
+          "source_transfer_reversal": null,
+          "status": "succeeded",
+          "transfer_reversal": null
+        },
+        "previous_attributes": {
+          "destination_details": {
+            "card": {
+              "reference": null,
+              "reference_status": "pending"
+            }
+          }
+        }
+      },
+      "livemode": false,
+      "pending_webhooks": 0,
+      "request": {
+        "id": null,
+        "idempotency_key": null
+      },
+      "type": "charge.refund.updated"
+    },
+    "charge.refunded#failing": {
+      "id": "evt_XXXXXXXXXXXX08",
+      "object": "event",
+      "api_version": "2026-11-18.endive",
+      "created": 1796897615,
+      "data": {
+        "object": {
+          "id": "ch_XXXXXXXXXXXX02",
+          "object": "charge",
+          "amount": 3000,
+          "amount_captured": 3000,
+          "amount_refunded": 3000,
+          "application": null,
+          "application_fee": null,
+          "application_fee_amount": null,
+          "balance_transaction": "txn_XXXXXXXXXXXX04",
+          "billing_details": {
+            "address": {
+              "city": null,
+              "country": null,
+              "line1": null,
+              "line2": null,
+              "postal_code": null,
+              "state": null
+            },
+            "email": null,
+            "name": null,
+            "phone": null,
+            "tax_id": null
+          },
+          "calculated_statement_descriptor": "TEST MERCHANT",
+          "captured": true,
+          "created": 1796897607,
+          "currency": "usd",
+          "customer": "cus_XXXXXXXXXXXX01",
+          "description": "Test purchase",
+          "destination": null,
+          "dispute": null,
+          "disputed": false,
+          "failure_balance_transaction": null,
+          "failure_code": null,
+          "failure_message": null,
+          "fraud_details": {},
+          "livemode": false,
+          "metadata": {},
+          "on_behalf_of": null,
+          "order": null,
+          "outcome": {
+            "advice_code": null,
+            "network_advice_code": null,
+            "network_decline_code": null,
+            "network_status": "approved_by_network",
+            "reason": null,
+            "risk_level": "normal",
+            "risk_score": 62,
+            "seller_message": "Payment complete.",
+            "type": "authorized"
+          },
+          "paid": true,
+          "payment_intent": "pi_XXXXXXXXXXXX02",
+          "payment_method": "pm_XXXXXXXXXXXX03",
+          "payment_method_details": {
+            "card": {
+              "amount_authorized": 3000,
+              "authorization_code": "000000",
+              "brand": "visa",
+              "checks": {
+                "address_line1_check": null,
+                "address_postal_code_check": null,
+                "cvc_check": "pass"
+              },
+              "country": "US",
+              "electronic_commerce_indicator": "07",
+              "exp_month": 12,
+              "exp_year": 2027,
+              "extended_authorization": {
+                "status": "disabled"
+              },
+              "fingerprint": "XXXXXXXXXXXXXXXX",
+              "funding": "credit",
+              "incremental_authorization": {
+                "status": "unavailable"
+              },
+              "installments": null,
+              "last4": "5126",
+              "mandate": null,
+              "multicapture": {
+                "status": "unavailable"
+              },
+              "network": "visa",
+              "network_token": null,
+              "network_transaction_id": "000000000000000",
+              "overcapture": {
+                "maximum_amount_capturable": 3000,
+                "status": "unavailable"
+              },
+              "regulated_status": "unregulated",
+              "three_d_secure": null,
+              "transaction_link_id": null,
+              "wallet": null
+            },
+            "type": "card"
+          },
+          "radar_options": {},
+          "receipt_email": null,
+          "receipt_number": null,
+          "receipt_url": "https://pay.stripe.com/receipts/payment/XXXXXXXXXXXX",
+          "refunded": true,
+          "review": null,
+          "shipping": null,
+          "source": null,
+          "source_transfer": null,
+          "statement_descriptor": null,
+          "statement_descriptor_suffix": null,
+          "status": "succeeded",
+          "transfer_data": null,
+          "transfer_group": null
+        },
+        "previous_attributes": {
+          "amount_refunded": 0,
+          "receipt_url": "https://pay.stripe.com/receipts/payment/XXXXXXXXXXXX",
+          "refunded": false
+        }
+      },
+      "livemode": false,
+      "pending_webhooks": 0,
+      "request": {
+        "id": "req_XXXXXXXXXXXX04",
+        "idempotency_key": "00000000-0000-4000-8000-000000000004"
+      },
+      "type": "charge.refunded"
+    },
+    "refund.created#failing": {
+      "id": "evt_XXXXXXXXXXXX09",
+      "object": "event",
+      "api_version": "2026-11-18.endive",
+      "created": 1796897615,
+      "data": {
+        "object": {
+          "id": "re_XXXXXXXXXXXX03",
+          "object": "refund",
+          "amount": 3000,
+          "application": null,
+          "balance_transaction": "txn_XXXXXXXXXXXX05",
+          "charge": "ch_XXXXXXXXXXXX02",
+          "created": 1796897614,
+          "currency": "usd",
+          "customer": "cus_XXXXXXXXXXXX01",
+          "customer_account": null,
+          "destination_details": {
+            "card": {
+              "reference_status": "pending",
+              "reference_type": "acquirer_reference_number",
+              "type": "refund"
+            },
+            "type": "card"
+          },
+          "metadata": {},
+          "payment_intent": "pi_XXXXXXXXXXXX02",
+          "payment_method": "pm_XXXXXXXXXXXX03",
+          "reason": null,
+          "receipt_number": null,
+          "source_transfer_reversal": null,
+          "status": "succeeded",
+          "transfer_reversal": null
+        }
+      },
+      "livemode": false,
+      "pending_webhooks": 0,
+      "request": {
+        "id": "req_XXXXXXXXXXXX04",
+        "idempotency_key": "00000000-0000-4000-8000-000000000004"
+      },
+      "type": "refund.created"
+    },
+    "refund.failed": {
+      "id": "evt_XXXXXXXXXXXX10",
+      "object": "event",
+      "api_version": "2026-11-18.endive",
+      "created": 1796897743,
+      "data": {
+        "object": {
+          "id": "re_XXXXXXXXXXXX03",
+          "object": "refund",
+          "amount": 3000,
+          "application": null,
+          "balance_transaction": "txn_XXXXXXXXXXXX05",
+          "charge": "ch_XXXXXXXXXXXX02",
+          "created": 1796897614,
+          "currency": "usd",
+          "customer": "cus_XXXXXXXXXXXX01",
+          "customer_account": null,
+          "destination_details": {
+            "card": {
+              "reference_status": "unavailable",
+              "reference_type": "acquirer_reference_number",
+              "type": "refund"
+            },
+            "type": "card"
+          },
+          "failure_balance_transaction": "txn_XXXXXXXXXXXX06",
+          "failure_reason": "expired_or_canceled_card",
+          "metadata": {},
+          "payment_intent": "pi_XXXXXXXXXXXX02",
+          "payment_method": "pm_XXXXXXXXXXXX03",
+          "reason": null,
+          "receipt_number": null,
+          "source_transfer_reversal": null,
+          "status": "failed",
+          "transfer_reversal": null
+        },
+        "previous_attributes": {
+          "failure_balance_transaction": null,
+          "failure_reason": null,
+          "status": "succeeded"
+        }
+      },
+      "livemode": false,
+      "pending_webhooks": 0,
+      "request": {
+        "id": null,
+        "idempotency_key": null
+      },
+      "type": "refund.failed"
+    },
+    "charge.refund.updated#failed": {
+      "id": "evt_XXXXXXXXXXXX11",
+      "object": "event",
+      "api_version": "2026-11-18.endive",
+      "created": 1796897739,
+      "data": {
+        "object": {
+          "id": "re_XXXXXXXXXXXX03",
+          "object": "refund",
+          "amount": 3000,
+          "application": null,
+          "balance_transaction": "txn_XXXXXXXXXXXX05",
+          "charge": "ch_XXXXXXXXXXXX02",
+          "created": 1796897614,
+          "currency": "usd",
+          "customer": "cus_XXXXXXXXXXXX01",
+          "customer_account": null,
+          "destination_details": {
+            "card": {
+              "reference_status": "unavailable",
+              "reference_type": "acquirer_reference_number",
+              "type": "refund"
+            },
+            "type": "card"
+          },
+          "failure_balance_transaction": "txn_XXXXXXXXXXXX06",
+          "failure_reason": "expired_or_canceled_card",
+          "metadata": {},
+          "payment_intent": "pi_XXXXXXXXXXXX02",
+          "payment_method": "pm_XXXXXXXXXXXX03",
+          "reason": null,
+          "receipt_number": null,
+          "source_transfer_reversal": null,
+          "status": "failed",
+          "transfer_reversal": null
+        },
+        "previous_attributes": {
+          "destination_details": {
+            "card": {
+              "reference_status": "pending"
+            }
+          }
+        }
+      },
+      "livemode": false,
+      "pending_webhooks": 0,
+      "request": {
+        "id": null,
+        "idempotency_key": null
+      },
+      "type": "charge.refund.updated"
     }
   },
-  "dahliaRefundList": {
+  "pinnedRefundList": {
     "object": "list",
     "count": 2,
     "data": [
@@ -1843,15 +2604,16 @@
         "id": "re_XXXXXXXXXXXX02",
         "object": "refund",
         "amount": 500,
+        "application": null,
         "balance_transaction": "txn_XXXXXXXXXXXX03",
         "charge": "ch_XXXXXXXXXXXX01",
-        "created": 1793012460,
+        "created": 1796897597,
         "currency": "usd",
-        "customer": null,
+        "customer": "cus_XXXXXXXXXXXX01",
         "customer_account": null,
         "destination_details": {
           "card": {
-            "reference": "XXXXXXXXXXXXXXXX",
+            "reference": "000000000000000",
             "reference_status": "available",
             "reference_type": "acquirer_reference_number",
             "type": "refund"
@@ -1860,7 +2622,7 @@
         },
         "metadata": {},
         "payment_intent": "pi_XXXXXXXXXXXX01",
-        "payment_method": "pm_XXXXXXXXXXXX01",
+        "payment_method": "pm_XXXXXXXXXXXX02",
         "reason": null,
         "receipt_number": null,
         "source_transfer_reversal": null,
@@ -1871,15 +2633,16 @@
         "id": "re_XXXXXXXXXXXX01",
         "object": "refund",
         "amount": 1000,
+        "application": null,
         "balance_transaction": "txn_XXXXXXXXXXXX02",
         "charge": "ch_XXXXXXXXXXXX01",
-        "created": 1793012458,
+        "created": 1796897588,
         "currency": "usd",
-        "customer": null,
+        "customer": "cus_XXXXXXXXXXXX01",
         "customer_account": null,
         "destination_details": {
           "card": {
-            "reference": "XXXXXXXXXXXXXXXX",
+            "reference": "000000000000000",
             "reference_status": "available",
             "reference_type": "acquirer_reference_number",
             "type": "refund"
@@ -1888,7 +2651,7 @@
         },
         "metadata": {},
         "payment_intent": "pi_XXXXXXXXXXXX01",
-        "payment_method": "pm_XXXXXXXXXXXX01",
+        "payment_method": "pm_XXXXXXXXXXXX02",
         "reason": null,
         "receipt_number": null,
         "source_transfer_reversal": null,

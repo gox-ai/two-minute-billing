@@ -28,6 +28,7 @@ import { createCustomer } from "@/modules/customers/service";
 import { vaultPaymentMethod } from "@/modules/payment-methods/service";
 import { createPrice, createProduct } from "@/modules/catalog/service";
 import { createSubscription } from "@/modules/subscriptions/service";
+import { createFeature, setPlanEntitlement } from "@/modules/entitlements/service";
 import { startTimeTravel } from "@/modules/time-travel/service";
 import { createPortalSession } from "@/modules/customer-portal/service";
 import { createManualInvoice, recordOfflinePayment } from "@/modules/invoicing/ops";
@@ -52,6 +53,7 @@ import {
   creditUsageSettlements,
   events,
   invoices,
+  meters,
   paymentMethods,
   timeTravels,
   usageCostDaily,
@@ -406,7 +408,103 @@ console.log("1. the access check in units");
     unit: "credit",
     credits_per_unit: "1",
   });
+  // Several live subscriptions: the oldest decides the access check, as before the
+  // per-subscription feature reads were dropped (they could only ever pick the oldest).
+  const strip = (b: Record<string, unknown>) => JSON.stringify({ ...b, as_of: null });
+  const before = await access(T, member, "meter=illustration&estimate_quantity=3");
+  const other = await createProduct({ ...ids, name: `chu-other-${Date.now()}` });
+  const otherPlan = await createPrice({
+    ...ids,
+    productId: other.id,
+    id: `chu-other-plan-${Date.now()}`,
+    type: "recurring",
+    model: "flat",
+    currency: "USD",
+    interval: "month",
+    amountMinor: 500,
+  });
+  await createSubscription({
+    ...ids,
+    customerId: member.id,
+    now: new Date(),
+    items: [{ price: otherPlan, quantity: 1 }],
+  });
+  const after = await access(T, member, "meter=illustration&estimate_quantity=3");
+  check(
+    "a newer live subscription leaves the access answer unchanged: the oldest decides",
+    before.status === 200 && after.status === 200 && strip(before.body) === strip(after.body),
+    { before: before.body, after: after.body },
+  );
   await inStep("after the access checks");
+}
+
+// ── 1b. Entitlement across several live subscriptions ────────────────────────────
+console.log("1b. the meter feature follows the subscription whose plan grants it");
+{
+  const T = plus(HOUR);
+  await must(201, "POST", "meters", {
+    id: "ent",
+    name: "ent",
+    event_name: "ent",
+    aggregation: "count",
+  });
+  await must(200, "PUT", "meters/ent/credit_cost", { unit: "credit", credits_per_unit: "1" });
+  const [entMeter] = await systemDb
+    .select({ id: meters.id })
+    .from(meters)
+    .where(and(eq(meters.businessId, biz.id), eq(meters.key, "ent")));
+  const feat = await createFeature({
+    ...ids,
+    key: `ent_${Date.now()}`,
+    name: "Ent",
+    type: "switch",
+    meterId: entMeter!.id,
+  });
+  const mkPlan = async (name: string, withFeature: boolean) => {
+    const p = await createProduct({ ...ids, name: `chu-${name}-${Date.now()}` });
+    if (withFeature)
+      await setPlanEntitlement({ ...ids, productId: p.id, featureId: feat.id, value: "true" });
+    return createPrice({
+      ...ids,
+      productId: p.id,
+      id: `chu-${name}-plan-${Date.now()}`,
+      type: "recurring",
+      model: "flat",
+      currency: "USD",
+      interval: "month",
+      amountMinor: 500,
+    });
+  };
+  const sub = (c: { id: string }, price: Awaited<ReturnType<typeof mkPlan>>) =>
+    createSubscription({
+      ...ids,
+      customerId: c.id,
+      now: new Date(),
+      items: [{ price, quantity: 1 }],
+    });
+  const without = await mkPlan("without", false);
+  const withF = await mkPlan("with", true);
+
+  const only = await customer("ent-only-old");
+  await give(only, 20);
+  await sub(only, without);
+  const o = await access(T, only, "meter=ent");
+  check(
+    "no live plan grants the meter feature: not_entitled",
+    o.body.code === "not_entitled",
+    o.body,
+  );
+
+  const two = await customer("ent-newer-grants");
+  await give(two, 20);
+  await sub(two, without);
+  await sub(two, withF);
+  const t = await access(T, two, "meter=ent");
+  check(
+    "an older plan without the feature and a newer plan with it: ok, not not_entitled",
+    t.body.code === "ok" && t.body.allowed === true,
+    t.body,
+  );
 }
 
 // ── 2. A hold reserves units ─────────────────────────────────────────────────────

@@ -53,7 +53,13 @@ export interface BalanceSnapshot {
  */
 export async function loadBalanceSnapshot(
   tx: Tx,
-  input: { customerId: string; currency: string; now: Date },
+  input: {
+    customerId: string;
+    currency: string;
+    now: Date;
+    /** The customer's business, when the caller has it: saves its two lookups. */
+    business?: { id: string; creditConfig: BusinessCreditConfig | null };
+  },
 ): Promise<BalanceSnapshot> {
   const cur = input.currency.toUpperCase();
   const rows = (await tx.execute(sql`
@@ -125,7 +131,13 @@ export async function loadBalanceSnapshot(
     });
   }
   return {
-    grants: await resolveGrantScopes(tx, { customerId: input.customerId }, grants),
+    grants: await resolveGrantScopes(
+      tx,
+      input.business
+        ? { businessId: input.business.id, creditConfig: input.business.creditConfig }
+        : { customerId: input.customerId },
+      grants,
+    ),
     openHoldsMinor,
     openHoldCount,
   };

@@ -87,3 +87,10 @@ deploy/nginx/nginx.local
 
 # Load-test harness output (scripts/loadtest): book metadata, run samples, reports.
 .loadtest/
+
+# Playwright output (docs-site browser tests)
+test-results/
+playwright-report/
+
+# Plan catalogue read before a Cloud docs build (scripts/gen-plans-snapshot.ts)
+docs-site/server/assets/plans-snapshot.json

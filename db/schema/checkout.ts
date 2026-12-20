@@ -23,6 +23,10 @@ export interface CheckoutChargeCompletion {
   paymentMethodId?: string;
   gatewayAccountId?: string;
   poNumber?: string;
+  /** The charge is a UPI QR on the page (`CheckoutCompleteInput.upiQr`). */
+  upiQr?: boolean;
+  /** The first invoice is paid once with this brand (`CheckoutCompleteInput.payOnce`). */
+  payOnce?: string;
   consent: {
     answer: { recurring?: boolean; recurring_text?: string; terms?: boolean; marketing?: boolean };
     ip: string | null;
@@ -220,6 +224,12 @@ export const checkoutSessions = pgTable(
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
     /** First time the buyer reached the payment step (`/setup` or `/complete`). Set once. */
     paymentStartedAt: timestamp("payment_started_at", { withTimezone: true }),
+    /** First time the charge needed the buyer to authenticate (0569): 3-D Secure, a provider sheet. */
+    authRequestedAt: timestamp("auth_requested_at", { withTimezone: true }),
+    /** Times the charge asked the buyer to authenticate. */
+    authRequestCount: integer("auth_request_count").notNull().default(0),
+    /** The last kind asked: the `next_action.mode` (`client_secret`, `checkout`, `redirect`, …). */
+    authMode: text("auth_mode"),
     /** First time the page was shown to the buyer (0478). Set once. */
     firstViewedAt: timestamp("first_viewed_at", { withTimezone: true }),
     /** First time the buyer sent their details (0478). Set once. */

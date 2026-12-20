@@ -57,9 +57,12 @@ export function SortableList<T extends string>({
     onReorder(arrayMove([...items], from, to));
   };
   const label = (id: string) => itemLabel(id as T);
+  // A stable id: dnd-kit's own counter differs between the server and the browser render.
+  const dndId = React.useId();
 
   return (
     <DndContext
+      id={dndId}
       sensors={sensors}
       collisionDetection={closestCenter}
       modifiers={[restrictToVerticalAxis, restrictToParentElement]}

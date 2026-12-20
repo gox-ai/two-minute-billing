@@ -4061,6 +4061,11 @@ const moneyRowCounts = async () =>
   } as never);
   // Comfortably more than the taxed term, so the invoice settles entirely from the bucket
   // and no cash is ever behind it — the precondition the routing branches on.
+  // Above the default free-credit maximum: this business sets its own, as an admin would.
+  await systemDb
+    .update(businesses)
+    .set({ creditConfig: { grant_limits: { USD: { max_minor: 10_000_000 } } } })
+    .where(eq(businesses.id, ctx.businessId));
   await addPromotionalCredits({
     ...ctx,
     customer,

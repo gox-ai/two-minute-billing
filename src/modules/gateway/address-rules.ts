@@ -1,5 +1,6 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { withTenant } from "@/platform/db";
+import { requestMemo } from "@/platform/request-memo";
 import { createLogger } from "@/platform/logger";
 import { businesses, gatewayAccounts } from "@db/schema";
 import { resolveAdapter } from "@/providers/registry";
@@ -25,6 +26,15 @@ export async function gatewayAddressRules(
 
 /** `gatewayAddressRules` for several businesses, with one read of their accounts. */
 export async function gatewayAddressRulesByBusiness(
+  organizationId: string,
+  businessIds: readonly string[],
+): Promise<Map<string, GatewayAddressRules>> {
+  return requestMemo(`address-rules:${organizationId}:${[...businessIds].sort().join(",")}`, () =>
+    readAddressRules(organizationId, businessIds),
+  );
+}
+
+async function readAddressRules(
   organizationId: string,
   businessIds: readonly string[],
 ): Promise<Map<string, GatewayAddressRules>> {

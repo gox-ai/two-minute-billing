@@ -6,9 +6,9 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { addServerTemplate } from "nuxt/kit";
 import { STATIC_OG, staticOgPath } from "./app/utils/og";
-import { MARKETING_ROUTES } from "./app/utils/routes";
+import { MARKETING_ROUTES, markdownTwinPath, markdownTwinRoute } from "./app/utils/routes";
 import { COMPARE } from "./app/utils/compare";
-import { SOLUTIONS } from "./app/utils/site";
+import { GUIDES, SOLUTIONS } from "./app/utils/site";
 import { isMarketingPath, parseEdition, stripMarketingLinks } from "./app/utils/edition";
 import { COOKIE_CONSENT_KEY } from "./app/utils/cookie-consent";
 import { CONSENT_COUNTRIES } from "./app/utils/regions";
@@ -17,6 +17,17 @@ import { blogFiles, isScheduled } from "./server/lib/blog-files";
 
 /** The canonical origin, in one place: site config, llms.txt and the sitemap all use it. */
 const SITE_URL = "https://twominutebilling.com";
+/** The gateways the engine connects, from the same file as /integrations: "12 payment gateways". */
+const GATEWAYS: string[] = JSON.parse(
+  readFileSync(new URL("./data/gateways.json", import.meta.url), "utf8"),
+).gateways.map((g: { name: string }) => g.name);
+const GATEWAYS_LINE = `${GATEWAYS.length} payment gateways (${GATEWAYS.join(", ")})`;
+
+/** Analytics runs on these hosts only: previews and localhost send nothing. */
+const GA_HOSTS = [new URL(SITE_URL).hostname, `www.${new URL(SITE_URL).hostname}`];
+
+/** A marketing page's Markdown copy (server/plugins/marketing-markdown.ts), as an absolute URL. */
+const twin = (route: string) => `${SITE_URL}${markdownTwinPath(route)}`;
 
 /**
  * Studio is OFF unless you ask for it: `DOCS_STUDIO=1 pnpm docs-site:dev`.
@@ -70,6 +81,23 @@ if (GA_ID && !/^G-[A-Z0-9]+$/.test(GA_ID)) {
   throw new Error(`NUXT_PUBLIC_GA_ID must look like G-XXXXXXX, got "${GA_ID}"`);
 }
 
+/** Microsoft Clarity: the same rule as GA_ID, its project ID from deploy/docs-deploy.local. */
+const CLARITY_ID = CLOUD ? (process.env.NUXT_PUBLIC_CLARITY_ID ?? "").trim() : "";
+if (CLARITY_ID && !/^[a-z0-9]{6,16}$/.test(CLARITY_ID)) {
+  throw new Error(
+    `NUXT_PUBLIC_CLARITY_ID must be the project ID from clarity.ms/tag/<id>, got "${CLARITY_ID}"`,
+  );
+}
+
+/**
+ * Skald, our self-hosted analytics: the server's origin from deploy/docs-deploy.local, Cloud
+ * production builds only. Cookieless and keeps no visitor ID, so it waits for no consent.
+ */
+const SKALD_URL = CLOUD ? (process.env.NUXT_PUBLIC_SKALD_URL ?? "").trim().replace(/\/+$/, "") : "";
+if (SKALD_URL && !/^https:\/\/[a-z0-9.-]+$/.test(SKALD_URL)) {
+  throw new Error(`NUXT_PUBLIC_SKALD_URL must be an https origin, got "${SKALD_URL}"`);
+}
+
 /**
  * Real dates per route, for sitemap `<lastmod>` and the JSON-LD dates: the newest (`m`) and
  * oldest (`p`) commit that touched the page's source file. A build without git history (a
@@ -92,7 +120,7 @@ function contentDates(): ContentDates {
         "--",
         "content",
         "app/pages",
-        "app/utils/compare.ts",
+        "app/utils/compare",
       ],
       { cwd: root, encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "ignore"] },
     );
@@ -106,6 +134,79 @@ function contentDates(): ContentDates {
       if (!name || !date) continue;
       files[name] = { m: files[name]?.m ?? date, p: date }; // log is newest first
     }
+  }
+  // A file renamed in a merge commit (a folder renumbered while resolving it) has no non-merge
+  // commit under its new path; date it by the merge.
+  try {
+    const tracked = execFileSync(
+      "git",
+      ["ls-files", "--", "content", "app/pages", "app/utils/compare"],
+      {
+        cwd: root,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      },
+    )
+      .split("\n")
+      .filter((f) => f && !files[f]);
+    if (tracked.length) {
+      const merged = execFileSync(
+        "git",
+        [
+          "log",
+          "--diff-merges=first-parent",
+          "--format=%x00%cs",
+          "--name-only",
+          "--relative",
+          "--",
+          ...tracked,
+        ],
+        { cwd: root, encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "ignore"] },
+      );
+      for (const commit of merged.split("\0").slice(1)) {
+        const [date, ...names] = commit.split("\n");
+        for (const name of names) {
+          if (!name || !date) continue;
+          files[name] = { m: files[name]?.m ?? date, p: date };
+        }
+      }
+    }
+  } catch {
+    // keep what the first pass found
+  }
+  // A page with uncommitted changes was modified today, not at its last commit (a local preview).
+  // A deploy builds from a clean checkout, so this never changes production dates.
+  try {
+    const status = execFileSync(
+      "git",
+      ["status", "--porcelain", "--", "content", "app/pages", "app/utils/compare"],
+      { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    );
+    const today = new Date().toISOString().slice(0, 10);
+    for (const line of status.split("\n")) {
+      const name = line
+        .slice(3)
+        .split(" -> ")
+        .pop()
+        ?.replace(/^docs-site\//, "");
+      if (name) files[name] = { m: today, p: files[name]?.p ?? today };
+    }
+  } catch {
+    // no git: keep the commit dates
+  }
+  // A page that declares its own `const UPDATED = "YYYY-MM-DD"` (the legal pages) is dated by
+  // it, not by git: an edit to a pricing bullet is not a change to the legal text. One source
+  // for the byline, the JSON-LD and the sitemap.
+  try {
+    for (const file of Object.keys(files)) {
+      if (!/^app\/pages\/[^[]+\.vue$/.test(file) || !existsSync(join(root, file))) continue;
+      const own = /\bconst UPDATED = "(\d{4}-\d{2}-\d{2})"/.exec(
+        readFileSync(join(root, file), "utf8"),
+      );
+      if (own) files[file] = { m: own[1]!, p: files[file]!.p };
+    }
+  } catch {
+    // keep the git dates
   }
   const toRoute = (rel: string) => {
     const segs = rel.split("/").map((s) => s.replace(/^\d+\./, ""));
@@ -125,13 +226,12 @@ function contentDates(): ContentDates {
         : undefined;
     if (route) dates[route] = d;
   }
-  // One template and one data file make every comparison page: the newer of the two counts.
-  const tpl = files["app/pages/compare/[slug].vue"];
-  const data = files["app/utils/compare.ts"];
+  // A comparison page is dated by its own data file (compare/<name>.ts), so editing one page
+  // moves only its date; edits to the shared template or compare.ts move none.
   for (const { to } of COMPARE) {
-    const ms = [tpl?.m, data?.m].filter(Boolean).sort() as string[];
-    const ps = [tpl?.p, data?.p].filter(Boolean).sort() as string[];
-    if (ms.length) dates[to] = { m: ms.at(-1)!, p: ps[0]! };
+    const own =
+      files[`app/utils/compare/${to.replace(/^\/compare\//, "").replace(/-alternative$/, "")}.ts`];
+    if (own) dates[to] = own;
   }
   return dates;
 }
@@ -157,7 +257,13 @@ function llmsSections<T extends { links?: { href: string }[]; contentCollection?
   return sections
     .map((s) =>
       s.links
-        ? { ...s, links: s.links.filter((l) => !isMarketingPath(l.href.slice(SITE_URL.length))) }
+        ? {
+            ...s,
+            links: s.links.filter((l) => {
+              const path = l.href.slice(SITE_URL.length);
+              return !isMarketingPath(markdownTwinRoute(path) ?? path);
+            }),
+          }
         : s,
     )
     .filter((s) => s.contentCollection || (s.links?.length ?? 0) > 0);
@@ -197,7 +303,7 @@ const SEO_DEFAULTS = {
   titleTemplate: "%s | Two Minute Billing",
   title: "Subscription billing documentation",
   description:
-    "Guides, recipes and the API reference for Two Minute Billing: subscription billing on your own Stripe, Razorpay or PayPal account, on Cloud or self-hosted.",
+    "Guides, recipes and the API reference for Two Minute Billing: subscription billing on your own payment gateway account, on Cloud or self-hosted.",
 };
 
 const ASSET_DIR = process.argv.includes("build") ? `/_nuxt/${BUILT_AT.toString(36)}/` : undefined;
@@ -265,6 +371,14 @@ export default defineNuxtConfig({
   ],
 
   hooks: {
+    // PROPOSAL (speed): stop the ~80 modulepreload and ~120 prefetch links on every page. They
+    // start before first paint and compete with the CSS and the hero font on a slow phone.
+    "build:manifest"(manifest) {
+      for (const chunk of Object.values(manifest)) {
+        chunk.prefetch = false;
+        if (!chunk.isEntry) chunk.preload = false;
+      }
+    },
     // A component that wraps a Docus one imports it as `docus/app/…`. Type-check that import at
     // Docus's real directory: through the node_modules symlink its own imports do not resolve.
     "prepare:types"({ tsConfig }) {
@@ -341,22 +455,44 @@ export default defineNuxtConfig({
 
   // Never under `nuxt dev`; see GA_ID above. In CONSENT_COUNTRIES analytics storage stays denied
   // until the visitor accepts in CookieBar; elsewhere it is on. Ad storage is always off. The
-  // inline script runs before gtag.js, so a saved choice applies on page load.
-  $production: GA_ID
-    ? {
-        app: {
-          head: {
-            script: [
-              {
-                innerHTML: `window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}var c;try{c=localStorage.getItem('${COOKIE_CONSENT_KEY}')}catch(e){}var d={ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied'};gtag('consent','default',Object.assign({analytics_storage:'denied',region:${JSON.stringify(CONSENT_COUNTRIES)}},d));gtag('consent','default',Object.assign({analytics_storage:'granted'},d));if(c==='granted'||c==='denied')gtag('consent','update',{analytics_storage:c});gtag('js',new Date());gtag('config','${GA_ID}');`,
-              },
-              { src: `https://www.googletagmanager.com/gtag/js?id=${GA_ID}`, async: true },
-            ],
+  // inline script runs before gtag.js, so a saved choice applies on page load. gtag.js loads only
+  // on the real domain (never a preview) and only at the first interaction; calls queue until then.
+  // Clarity: the same hosts and first-interaction load as gtag.js. The consent signal goes in
+  // before its script: a saved choice, else /api/region (an unknown country is denied).
+  // Skald: loaded on every page of the real domain only, never a preview or localhost.
+  $production:
+    GA_ID || CLARITY_ID || SKALD_URL
+      ? {
+          app: {
+            head: {
+              script: [
+                ...(SKALD_URL
+                  ? [
+                      {
+                        innerHTML: `(function(){if(${JSON.stringify(GA_HOSTS)}.indexOf(location.hostname)<0)return;var s=document.createElement('script');s.defer=true;s.src=${JSON.stringify(`${SKALD_URL}/traffic-js/skald.js`)};s.setAttribute('data-site',${JSON.stringify(new URL(SITE_URL).hostname)});document.head.appendChild(s)})()`,
+                      },
+                    ]
+                  : []),
+                ...(GA_ID
+                  ? [
+                      {
+                        innerHTML: `window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}var c;try{c=localStorage.getItem('${COOKIE_CONSENT_KEY}')}catch(e){}var d={ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied'};gtag('consent','default',Object.assign({analytics_storage:'denied',region:${JSON.stringify(CONSENT_COUNTRIES)}},d));gtag('consent','default',Object.assign({analytics_storage:'granted'},d));if(c==='granted'||c==='denied')gtag('consent','update',{analytics_storage:c});gtag('js',new Date());gtag('config','${GA_ID}');if(${JSON.stringify(GA_HOSTS)}.indexOf(location.hostname)>-1){var E=['pointerdown','keydown','scroll','touchstart'],o={passive:true,capture:true},L=function(){E.forEach(function(e){removeEventListener(e,L,o)});var s=document.createElement('script');s.async=true;s.src='https://www.googletagmanager.com/gtag/js?id=${GA_ID}';document.head.appendChild(s)};E.forEach(function(e){addEventListener(e,L,o)})}`,
+                      },
+                    ]
+                  : []),
+                ...(CLARITY_ID
+                  ? [
+                      {
+                        innerHTML: `(function(){if(${JSON.stringify(GA_HOSTS)}.indexOf(location.hostname)<0)return;window.clarity=window.clarity||function(){(window.clarity.q=window.clarity.q||[]).push(arguments)};var c;try{c=localStorage.getItem('${COOKIE_CONSENT_KEY}')}catch(e){}var E=['pointerdown','keydown','scroll','touchstart'],o={passive:true,capture:true},go=function(a){window.clarity('consentv2',{ad_Storage:'denied',analytics_Storage:a});var s=document.createElement('script');s.async=true;s.src='https://www.clarity.ms/tag/${CLARITY_ID}';document.head.appendChild(s)},L=function(){E.forEach(function(e){removeEventListener(e,L,o)});if(c==='granted'||c==='denied')return go(c);fetch('/api/region').then(function(r){return r.json()}).then(function(j){go(j&&j.consent_required===false?'granted':'denied')},function(){go('denied')})};E.forEach(function(e){addEventListener(e,L,o)})})()`,
+                      },
+                    ]
+                  : []),
+              ],
+            },
           },
-        },
-        runtimeConfig: { public: { gaId: GA_ID } },
-      }
-    : {},
+          runtimeConfig: { public: { gaId: GA_ID, clarityId: CLARITY_ID } },
+        }
+      : {},
 
   // Nuxt UI turns on @nuxt/fonts, which generated two conflicting sets of Inter fallbacks (the
   // wrong one won for Helvetica Neue and Noto Sans). The fonts are self-hosted, and
@@ -368,6 +504,8 @@ export default defineNuxtConfig({
     "@fontsource-variable/inter/opsz.css",
     "~/assets/css/tmbilling.css",
     "~/assets/css/marketing.css",
+    "~/assets/css/marketing-kit.css",
+    "~/assets/css/marketing-compare.css",
     "~/assets/css/ill.css",
   ],
 
@@ -402,6 +540,7 @@ export default defineNuxtConfig({
       turnstileSiteKey: "",
       /** Set only by a production build with analytics on (see $production); shows CookieBar. */
       gaId: "",
+      clarityId: "",
       /** The dashboard, for Sign in and Start for free. Production sets NUXT_PUBLIC_APP_URL. */
       appUrl: "http://localhost:4100",
       // Our sitemap route reads this. `useSiteConfig` is not auto-imported in the
@@ -429,6 +568,7 @@ export default defineNuxtConfig({
         "/product",
         "/solutions",
         "/compare",
+        "/guides",
         "/integrations",
         "/open-source",
         "/contact",
@@ -458,11 +598,10 @@ export default defineNuxtConfig({
   llms: {
     domain: SITE_URL,
     title: "Two Minute Billing",
-    description:
-      "Subscription billing software that collects through the merchant's own Stripe, Razorpay or PayPal account. It runs plans, trials, proration, invoices, credit notes, tax, dunning, hosted checkout, a customer portal and MRR reporting, with a documented REST API. Run it on Two Minute Billing Cloud, or self-host the open-source engine (AGPL-3.0).",
+    description: `Subscription billing software that collects through the merchant's own account on one of ${GATEWAYS_LINE}. It runs plans, trials, proration, invoices, credit notes, tax, dunning, hosted checkout, a customer portal and MRR reporting, with a documented REST API. Run it on Two Minute Billing Cloud, or self-host the open-source engine (AGPL-3.0).`,
     notes: [
-      "Two Minute Billing is not a payment gateway. The merchant's own Stripe, Razorpay or PayPal account charges the card and holds the money; Two Minute Billing decides what to charge and when, raises the invoices, retries failed payments and keeps the records.",
-      "Two ways to run it. Two Minute Billing Cloud: we host it. The Free plan is free while you make less than $1,000 a month, in live mode, with every feature and no time limit. No credit card required. Above that, flat monthly plans by billing volume (yearly is 20% off) and an Enterprise plan on request. The pricing page shows the current prices and the free band in each currency. Self-hosted: the same engine, open source under the AGPL-3.0, with every feature and no limits. The public repository opens with the v0.1.0 release.",
+      "Two Minute Billing is not a payment gateway. The merchant's own gateway account charges the card and holds the money; Two Minute Billing decides what to charge and when, raises the invoices, retries failed payments and keeps the records.",
+      "Two ways to run it. Two Minute Billing Cloud: we host it. The Free plan is free while you bill less than $1,000 a month, in live mode, with every feature and no time limit. No credit card required. Two Minute Billing Cloud is free below the monthly billing threshold. Once you reach it, the monthly price adjusts automatically in steps. Above the highest step, the price stays the same and we offer an agreement. The pricing page shows the current prices and the free band in each currency. Self-hosted: the same engine, open source under the AGPL-3.0, with every feature and no limits. The public repository opens with the v0.1.0 release.",
       "No percentage of revenue and no per-transaction fee. Gateway fees are the gateway's own.",
       "India: GST by place of supply (CGST and SGST inside a state, IGST across states), GSTIN and HSN or SAC codes on invoices, one continuous invoice series, TDS withholding recorded on the invoice, and Razorpay mandates for recurring INR. The same business can also sell in USD and EUR.",
       "Money is an append-only, double-entry ledger. Issued invoices never change; a correction is a credit note. Every API write takes an Idempotency-Key. Webhooks are signed with HMAC-SHA256.",
@@ -476,73 +615,71 @@ export default defineNuxtConfig({
         links: [
           {
             title: "Two Minute Billing",
-            href: `${SITE_URL}/`,
+            href: twin("/"),
             description:
               "Subscription billing software on your own payment gateway, Cloud or self-hosted.",
           },
           {
             title: "Product overview",
-            href: `${SITE_URL}/product`,
+            href: twin("/product"),
             description: "The billing lifecycle from trial to paid invoice.",
           },
           {
             title: "Subscription management",
-            href: `${SITE_URL}/product/subscriptions`,
+            href: twin("/product/subscriptions"),
             description: "Eight pricing models, trials, proration, pauses and scheduled changes.",
           },
           {
             title: "Recurring invoicing",
-            href: `${SITE_URL}/product/invoicing`,
+            href: twin("/product/invoicing"),
             description: "Invoices, statuses, credit notes and branded PDFs.",
           },
           {
             title: "Payments",
-            href: `${SITE_URL}/product/payments`,
-            description:
-              "Stripe, Razorpay and PayPal on the merchant's own accounts, routed by currency.",
+            href: twin("/product/payments"),
+            description: `${GATEWAYS_LINE} on the merchant's own accounts, routed by currency.`,
           },
           {
             title: "Dunning and recovery",
-            href: `${SITE_URL}/product/recovery`,
+            href: twin("/product/recovery"),
             description: "Backup cards, smart retries and recovery emails.",
           },
           {
             title: "Tax",
-            href: `${SITE_URL}/product/tax`,
+            href: twin("/product/tax"),
             description:
               "GST by place of supply, VAT reverse charge, inclusive prices and withholding.",
           },
           {
             title: "Hosted checkout and customer portal",
-            href: `${SITE_URL}/product/checkout-portal`,
+            href: twin("/product/checkout-portal"),
             description: "Branded pages; card details go straight to the gateway.",
           },
           {
             title: "Reporting",
-            href: `${SITE_URL}/product/reporting`,
+            href: twin("/product/reporting"),
             description: "MRR, churn, cohorts and receivables from the ledger.",
           },
           {
             title: "Billy, the AI assistant",
-            href: `${SITE_URL}/product/ai-assistant`,
+            href: twin("/product/ai-assistant"),
             description:
               "Answers questions from your own billing data, checks every figure, and prepares changes that a member confirms. Read-only MCP server for AI tools.",
           },
           {
             title: "AI billing",
-            href: `${SITE_URL}/solutions/ai-billing`,
+            href: twin("/solutions/ai-billing"),
             description:
               "Model prices with a markup on list or on cost, prepaid credits checked before each call, spend limits and margin after model cost.",
           },
           {
             title: "Integrations",
-            href: `${SITE_URL}/integrations`,
-            description:
-              "Stripe, Razorpay and PayPal for payments, HubSpot sync, FirstPromoter and webhooks.",
+            href: twin("/integrations"),
+            description: `${GATEWAYS.length} payment gateways, HubSpot sync, FirstPromoter and webhooks.`,
           },
           {
             title: "Changelog",
-            href: `${SITE_URL}/changelog`,
+            href: twin("/changelog"),
             description: "Every release, newest first.",
           },
         ],
@@ -552,43 +689,43 @@ export default defineNuxtConfig({
         links: [
           {
             title: "Pricing",
-            href: `${SITE_URL}/pricing`,
+            href: twin("/pricing"),
             description:
-              "Free in live mode while you make less than $1,000 a month, then flat monthly Cloud plans. Prices are read live from our catalogue.",
+              "Free in live mode while you bill less than $1,000 a month, then flat monthly Cloud plans. Prices are read live from our catalog.",
           },
           {
             title: "Self-hosted",
-            href: `${SITE_URL}/open-source`,
+            href: twin("/open-source"),
             description:
               "The open-source engine under the AGPL-3.0, with every feature and no limits.",
           },
           {
             title: "Security",
-            href: `${SITE_URL}/security`,
+            href: twin("/security"),
             description:
               "PCI DSS SAQ-A scope, the ledger, roles, two-factor sign-in and the audit log.",
           },
           {
             title: "Sub-processors",
-            href: `${SITE_URL}/sub-processors`,
+            href: twin("/sub-processors"),
             description:
               "The companies that process customer data for Two Minute Billing Cloud: what each receives and where.",
           },
           {
             title: "Privacy Policy",
-            href: `${SITE_URL}/privacy`,
+            href: twin("/privacy"),
             description:
               "What data we collect, why, who receives it, cookies and analytics, and your rights.",
           },
           {
             title: "Terms of Service",
-            href: `${SITE_URL}/terms`,
+            href: twin("/terms"),
             description:
               "Accounts, plans and the billing limit, fees, cancellation, refunds and governing law.",
           },
           {
             title: "Contact",
-            href: `${SITE_URL}/contact`,
+            href: twin("/contact"),
             description: "Enterprise volume, self-hosted support or moving your billing.",
           },
         ],
@@ -599,25 +736,41 @@ export default defineNuxtConfig({
         links: [
           {
             title: "Compare subscription billing software",
-            href: `${SITE_URL}/compare`,
+            href: twin("/compare"),
             description:
               "Pricing model, revenue share, self-hosting, tax and gateways, side by side.",
           },
           ...COMPARE.map((c) => ({
             title: c.label,
-            href: `${SITE_URL}${c.to}`,
+            href: twin(c.to),
             description: c.description ?? "",
+          })),
+        ],
+      },
+      {
+        title: "Guides",
+        description:
+          "How to choose subscription billing software, what it costs and how proration works.",
+        links: [
+          { title: "Guides", href: twin("/guides"), description: "All the guides." },
+          ...GUIDES.map((l) => ({
+            title: l.label,
+            href: twin(l.to),
+            description: l.description ?? "",
           })),
         ],
       },
       {
         title: "Solutions",
         description: "The same engine, set up for one kind of business.",
-        links: SOLUTIONS.map((l) => ({
-          title: l.label,
-          href: `${SITE_URL}${l.to}`,
-          description: l.description ?? "",
-        })),
+        links: [
+          { title: "Solutions", href: twin("/solutions"), description: "All the solutions." },
+          ...SOLUTIONS.map((l) => ({
+            title: l.label,
+            href: twin(l.to),
+            description: l.description ?? "",
+          })),
+        ],
       },
       // Cloud only: the blog is marketing. Published posts only (content.config.ts); no empty heading.
       ...(BLOG_POSTS.length
@@ -700,6 +853,34 @@ export default defineNuxtConfig({
     // build's 2000 routes; the build takes about half as long. (Their social card falls back to
     // the brand image; cards only render while prerendering.)
     "/help/developers/api-reference/**": { prerender: false, swr: 3600 },
+    // Generated API slugs renamed when two endpoints shared a summary (the "-2" pages).
+    "/help/developers/api-reference/entitlements/archive-a-feature-2": {
+      redirect: {
+        to: "/help/developers/api-reference/entitlements/archive-a-feature",
+        statusCode: 301,
+      },
+    },
+    "/help/developers/api-reference/hubspot/workflow-action-2": {
+      redirect: {
+        to: "/help/developers/api-reference/hubspot/edit-the-deal-s-subscription",
+        statusCode: 301,
+      },
+    },
+    "/help/developers/api-reference/webhooks/receive-ses-bounce-and-complaint-notifications": {
+      redirect: { to: "/help/developers/api-reference/webhooks", statusCode: 301 },
+    },
+    "/help/developers/api-reference/webhooks/flush-pending-tm-test-gateway-async-webhooks": {
+      redirect: { to: "/help/developers/api-reference/webhooks", statusCode: 301 },
+    },
+    "/help/developers/api-reference/webhooks/tm-test-gateway-form-post-challenge-page": {
+      redirect: { to: "/help/developers/api-reference/webhooks", statusCode: 301 },
+    },
+    "/help/developers/api-reference/webhooks/inbound-provider-webhook-endpoint-2": {
+      redirect: {
+        to: "/help/developers/api-reference/webhooks/inbound-provider-webhook-endpoint-with-account-i",
+        statusCode: 301,
+      },
+    },
     "/help/developers/recipes/migrate-your-billing": {
       redirect: { to: "/help/developers/recipes", statusCode: 301 },
     },

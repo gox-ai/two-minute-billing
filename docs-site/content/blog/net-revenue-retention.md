@@ -3,6 +3,7 @@ title: "Net revenue retention (NRR): formula, examples and NRR vs GRR"
 seoTitle: "Net revenue retention (NRR) formula"
 description: "Net revenue retention (NRR) shows how much recurring revenue your existing customers keep paying. Learn the formula, NRR vs GRR, and monthly vs annual NRR."
 date: "2026-10-22"
+updated: "2026-12-12"
 category: Revenue metrics
 type: Guide
 draft: false
@@ -31,8 +32,13 @@ bridge:
 sources:
   - title: "US SEC, Release 33-10751, Commission Guidance on MD&A of Key Performance Indicators and Metrics (effective February 25, 2020)"
     url: "https://www.sec.gov/files/rules/interp/2020/33-10751.pdf"
-    checked: "2026-11-02"
+    checked: "2026-12-12"
+  - title: "SaaS Capital, What is a Good Retention Rate for a Private SaaS Company in 2025? (September 18, 2025)"
+    url: "https://www.saas-capital.com/research/saas-retention-benchmarks-for-private-b2b-companies/"
+    checked: "2026-12-12"
 ---
+
+Net revenue retention (NRR) is the share of recurring revenue you keep from the customers you already had, after their upgrades, downgrades and cancellations. The formula is NRR = (starting MRR + expansion − contraction − churn) ÷ starting MRR. Gross revenue retention (GRR) is the same without expansion, so it can never go above 100%; NRR can.
 
 ::in-short
 - NRR = (starting MRR + expansion − contraction − churn) ÷ starting MRR, counting only the customers you had at the start of the period.
@@ -113,9 +119,33 @@ Yes. NRR is above 100% whenever expansion from your starting customers is larger
 | 100% | $10,000 | Losses and expansion cancel out. All growth must come from new customers. |
 | 120% | $12,000 | Existing customers add $2,000. You grow even with no new sales. |
 
+## What is a good net revenue retention rate?
+
+There is no single good number: the benchmark depends on your contract size and on the period. SaaS Capital's 2025 survey of private B2B companies ([September 18, 2025](https://www.saas-capital.com/research/saas-retention-benchmarks-for-private-b2b-companies/)) found that companies with an average annual contract value of $25,000 to $50,000 had a median NRR of 102%, with the top quartile at 111% and the lowest quartile at 97%. The same survey found that higher NRR goes with higher contract values.
+
+Three things to check before you compare your NRR with a benchmark:
+
+- **The period.** Survey figures are annual. Compare them with your annual NRR, never with a monthly figure.
+- **The contract size.** The same survey found that NRR rises with contract size. Compare with companies that sell at a similar price.
+- **The definition.** Check that the survey counts the same things you do, for example whether a customer who joined during the year is left out.
+
 ### Is 95% NRR good?
 
-Whether 95% NRR is good depends on the period it covers, because the same figure means very different losses monthly and annually. As a monthly figure it means losing a twentieth of your existing revenue every month. As an annual figure it means losing a twentieth over the whole year. Always say which period an NRR covers.
+Whether 95% NRR is good depends on the period it covers, because the same figure means very different losses monthly and annually. As a monthly figure it means losing a twentieth of your existing revenue every month. As an annual figure it means losing a twentieth over the whole year. In the survey above, 95% annual NRR would sit below the lowest quartile for companies with contracts of $25,000 to $50,000. Always say which period an NRR covers.
+
+## How do you improve net revenue retention?
+
+You improve NRR by losing less revenue from existing customers and by giving them more reasons to pay more. Five places to look:
+
+1. **Failed payments.** Some churn is a card that declined, not a customer who chose to leave. Retries and dunning emails recover part of it.
+2. **Cancellations you can see coming.** Look at usage before each renewal. A customer who stopped using the product is a churn risk you can still talk to.
+3. **Downgrades.** Ask why. A plan that is too large for a customer today may be right again in six months, if the move back up is easy.
+4. **A path to expand.** Seats, usage, add-ons and higher plans give a customer who grows a way to pay more. A product with only one price has no expansion, so its NRR cannot go above its GRR.
+5. **Annual plans.** A customer on a yearly plan decides to stay once a year, not twelve times. That can lower churn, although it does not change how you calculate NRR.
+
+### What are the limitations of NRR?
+
+NRR can hide heavy churn behind a few large upgrades, as the example above shows, so always read it with GRR. It has no standard definition, so two companies can report different NRR for the same business. And with only a few customers, one large upgrade or cancellation moves it a lot, so look at the trend over several periods, not one month.
 
 ## Is monthly NRR the same as annual NRR?
 
@@ -163,3 +193,5 @@ The SEC's 2020 guidance on business metrics ([Release 33-10751](https://www.sec.
 - How are pauses, reactivations and failed payments treated?
 - Which exchange rate converts other currencies?
 - Why does the number matter, and how do you use it?
+
+[Two Minute Billing's reports](/product/reporting) calculate NRR and GRR this way for the last complete month, from the same MRR history as your MRR, and leave new business out of both.

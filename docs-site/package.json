@@ -8,7 +8,8 @@
     "build": "NODE_OPTIONS=--max-old-space-size=4096 nuxt build",
     "generate": "NODE_OPTIONS=--max-old-space-size=4096 nuxt generate",
     "start": "nuxt preview",
-    "typecheck": "nuxt typecheck"
+    "typecheck": "nuxt typecheck",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@fontsource-variable/inter": "5.2.8",
@@ -19,9 +20,16 @@
     "nodemailer": "10.2.1",
     "nuxt": "4.6.3",
     "nuxt-studio": "1.8.0",
+    "rehype-parse": "9.0.1",
+    "rehype-remark": "10.0.1",
+    "remark-gfm": "4.0.1",
+    "remark-stringify": "11.0.0",
+    "unified": "11.0.5",
     "vue": "3.5.44"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@types/hast": "3.0.5",
     "@types/nodemailer": "8.0.1",
     "typescript": "^5.9.3",
     "vue-tsc": "^3.2.0"

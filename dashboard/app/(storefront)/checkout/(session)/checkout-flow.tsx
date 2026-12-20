@@ -1,5 +1,6 @@
 "use client";
 
+import { brandLabel } from "@/lib/labels";
 import { useEmbed } from "@/components/embed-bridge";
 import * as React from "react";
 import { paymentMethodTypeLabel } from "@/lib/filter-options";
@@ -7,10 +8,11 @@ import { toast } from "sonner";
 import { AlertCircle, CheckCircle2, Clock, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Alert } from "@/components/ui/alert";
 import { NO_SESSION } from "@/lib/checkout-strings";
 import { CouponBox, CouponRefusals } from "./coupon-box";
-import { CheckoutSessionContext, useCheckoutSession } from "./session-context";
+import { CheckoutLogoContext, CheckoutSessionContext, useCheckoutSession } from "./session-context";
 import { RollingNumber } from "@/components/ui/rolling-number";
 import { BusyLabel } from "../../storefront-motion";
 import { Input } from "@/components/ui/input";
@@ -20,6 +22,7 @@ import type { Country } from "@/lib/api/geo";
 import {
   checkoutSetCustomerAction,
   checkoutBeginSetupAction,
+  checkoutCardCheckAction,
   checkoutCompleteAction,
   checkoutGatewaysAction,
   checkoutPaymentMethodsAction,
@@ -29,13 +32,19 @@ import {
   checkoutRecordViewAction,
 } from "./actions";
 import { RadioGroup, RadioOption } from "@/components/ui/radio-group";
+import { OPTION_LIST, optionRow } from "@/components/ui/option-list";
 import { CheckboxField } from "@/components/ui/checkbox";
 import { Turnstile } from "@/components/turnstile";
 import { useRouter } from "next/navigation";
 import { MethodTypeChoice, type MethodType } from "../../method-choice";
 import { privacyText, railsForCurrency } from "../../storefront-text";
 import { useDefaultState } from "@/lib/use-default-state";
-import { SecurePaymentNote, useReportInstrument, useReportProvider } from "../../storefront-footer";
+import {
+  ProviderBadge,
+  SecurePaymentNote,
+  useReportInstrument,
+  useReportProvider,
+} from "../../storefront-footer";
 import { AchAuthorization } from "../../ach-authorization";
 import { PaymentMark, paymentMarkKey } from "@/components/brand/payment-mark";
 import {
@@ -51,6 +60,14 @@ import {
   vaultSetupDescription,
   type RazorpayCheckoutDescriptor,
 } from "@/lib/razorpay-checkout";
+import {
+  isPhone,
+  payWithUpiApp,
+  UPI_APPS,
+  upiAppLabel,
+  availableUpiApps,
+  type UpiApp,
+} from "@/lib/razorpay-upi";
 import {
   formPostTargetIsSafe,
   openGatewaySdk,
@@ -84,6 +101,7 @@ import {
   type DeferredStripeApi,
 } from "../../payment-dialog";
 import { TruncatedText } from "../../truncated-text";
+import { UpiQrPanel, UpiQrPlaceholder } from "../../upi-qr-panel";
 import { CHALLENGE_UNFINISHED, contactBusiness, NOT_YET_APPROVED_TEXT } from "@/lib/gateway-errors";
 import { clearActiveIntent, reportBuyerError, setActiveIntent } from "@/lib/buyer-error-report";
 import type {
@@ -152,6 +170,13 @@ interface BuyerPrefill {
  */
 /** The engine's refusal while a gateway's approval has not reached us yet (checkout/service.ts). */
 const NOT_YET_APPROVED = /Complete the (payment step|authentication) first/;
+/**
+ * The engine's answer while ANOTHER completion of this payment runs (the gateway's webhook
+ * finishing it): wait and ask again, it is about to be done. Not a refusal.
+ */
+const STILL_COMPLETING = /already in progress\. Wait a moment/;
+/** How often a page showing a UPI QR asks whether it was paid. */
+const UPI_QR_POLL_MS = 4000;
 const RETURN_AUTO_RETRIES = 4;
 
 /** `url` with the session id and outcome appended, keeping its own query. Null if unparseable. */
@@ -841,7 +866,10 @@ function usePaymentChallenge({
   po: poOverride,
   consent: consentOverride,
   confirmInline,
+  logoUrl: logoOverride,
 }: {
+  /** The business icon, where the hook runs outside `CheckoutLogoContext`. */
+  logoUrl?: string | null;
   /**
    * The card is already in a Payment Element on the page (deferred mode): confirm Stripe's
    * challenge with it, instead of opening the card form in a dialog.
@@ -876,6 +904,8 @@ function usePaymentChallenge({
   /** For a caller outside `ConsentContext` (the flow's own return leg). */
   consent?: ConsentState;
 }) {
+  const logoFromContext = React.useContext(CheckoutLogoContext);
+  const logoUrl = logoOverride ?? logoFromContext;
   const embedded = useEmbed().origin != null;
   const poFromContext = React.useContext(PoNumberContext);
   const po = poOverride ?? poFromContext;
@@ -895,6 +925,46 @@ function usePaymentChallenge({
     intentId: string;
   } | null>(null);
   const [busy, setBusy] = React.useState(false);
+  /** The UPI app the buyer tapped, for the next RazorPay challenge only (`upi_app_buttons`). */
+  const upiApp = React.useRef<UpiApp | null>(null);
+  /** The page offered UPI and the buyer chose another method: the sheet opens on cards. */
+  const startOnCard = React.useRef(false);
+  /**
+   * The buyer's details as of NOW. A charge that started earlier (a UPI QR shown the moment the
+   * details saved) opens the gateway's sheet later, and must not send the details of then.
+   */
+  const latestPrefill = React.useRef(prefill);
+  latestPrefill.current = prefill;
+  /** A UPI QR on the page waits for the buyer's scan (`next_action.mode: upi_qr`). */
+  const [upiQr, setUpiQr] = React.useState<{
+    imageUrl: string;
+    closesAt: number | null;
+    leave: (why: "cancel" | "other") => void;
+  } | null>(null);
+  /** A UPI app payment waits for the buyer's approval in that app. */
+  const [upiWaiting, setUpiWaiting] = React.useState<{ app: UpiApp; cancel: () => void } | null>(
+    null,
+  );
+  /**
+   * A bank page or provider sheet is open over the checkout. In an embed the loader then hides
+   * its close button: on a phone it sat on the provider's own Cancel, and closing there drops
+   * the payment half-way.
+   */
+  const [authOpen, setAuthOpen] = React.useState(false);
+  const authenticating = async <T,>(run: () => Promise<T>): Promise<T> => {
+    setAuthOpen(true);
+    try {
+      return await run();
+    } finally {
+      setAuthOpen(false);
+    }
+  };
+  const embedPost = useEmbed().post;
+  const authShown = authOpen || stripeChallenge != null;
+  React.useEffect(() => {
+    if (!embedded) return;
+    embedPost("busy", { busy: authShown });
+  }, [embedded, embedPost, authShown]);
   /** The last refusal, kept on the page beside Pay: a toast closes itself, and a buyer reading
    *  the card after it would see an unchanged page with no reason the payment did not happen. */
   const [refusal, setRefusal] = React.useState<string | null>(null);
@@ -935,20 +1005,22 @@ function usePaymentChallenge({
       }
       if (poNumber) completion = { ...given, poNumber };
     }
+    // Paid once: nothing is charged automatically, so there is no recurring charge to agree to.
+    const asked = given.payOnce ? { ...consent, recurringText: null } : consent;
     if (
       given.consent === undefined &&
-      (consent.recurringText || consent.termsRequired || consent.marketingOffered)
+      (asked.recurringText || asked.termsRequired || asked.marketingOffered)
     ) {
       const answers = consent.current();
-      const refusal = consentRefusal(consent, answers);
+      const refusal = consentRefusal(asked, answers);
       if (refusal) {
         // On the boxes themselves, not a toast at the top of the page.
         consent.flag();
         onFailed?.(refusal);
         return refusal;
       }
-      const post: ConsentPost = consent.recurringText
-        ? { ...answers, recurring_text: consent.recurringText }
+      const post: ConsentPost = asked.recurringText
+        ? { ...answers, recurring_text: asked.recurringText }
         : answers;
       completion = { ...completion, consent: post };
     }
@@ -1047,7 +1119,7 @@ function usePaymentChallenge({
           true,
         );
         if (error == null) return null;
-        if (!NOT_YET_APPROVED.test(error)) return refuse(error);
+        if (!NOT_YET_APPROVED.test(error) && !STILL_COMPLETING.test(error)) return refuse(error);
         if (retries < RETURN_AUTO_RETRIES) {
           await new Promise((wake) => setTimeout(wake, 2500 * (retries + 1)));
           continue;
@@ -1058,21 +1130,108 @@ function usePaymentChallenge({
       }
     };
 
+    // A UPI QR on the page (a computer): show it and ask until it is paid, the buyer leaves
+    // it, or it closes. Paying another way starts a new charge; the engine closes this QR.
+    if (nextAction.mode === "upi_qr" && nextAction.upiQr) {
+      const qr = nextAction.upiQr;
+      let left: "cancel" | "other" | null = null;
+      let wake: (() => void) | null = null;
+      setUpiQr({
+        imageUrl: qr.imageUrl,
+        closesAt: qr.closesAt,
+        leave: (why) => {
+          left = why;
+          wake?.();
+        },
+      });
+      try {
+        for (;;) {
+          // Leaving wakes the wait at once: Pay opens the window without a poll's delay.
+          await new Promise<void>((done) => {
+            wake = done;
+            setTimeout(done, UPI_QR_POLL_MS);
+          });
+          if (left) break;
+          if (qr.closesAt != null && Date.now() / 1000 > qr.closesAt)
+            return refuse("The QR code expired. To try again, show a new QR code.");
+          const error = await post(
+            { ...completion, paymentIntent: paymentIntentId },
+            gatewayAccount,
+            2,
+            true,
+          );
+          if (error == null) return null;
+          if (!NOT_YET_APPROVED.test(error) && !STILL_COMPLETING.test(error)) return refuse(error);
+        }
+      } finally {
+        setUpiQr(null);
+      }
+      // "Pay with a card or another method": the gateway's own form, as a new charge.
+      if (left === "other") {
+        startOnCard.current = true;
+        const other = { ...completion };
+        delete other.upiQr;
+        return post(other, gatewayAccount, 1);
+      }
+      return null;
+    }
+
     // RazorPay: the challenge is their embedded sheet, opened over this page — the same
     // component the portal's "Pay now" opens for exactly this.
     if (nextAction.mode === "checkout" && nextAction.checkout) {
-      const result = await openRazorpayCheckout(nextAction.checkout, {
-        purpose: "payment",
-        businessName,
-        // A CHARGE, not a vault setup: this sheet is where the money moves, so it must
-        // not borrow the add-card caption (see `vaultSetupDescription`).
-        description: purchase
-          ? "Confirm your payment"
-          : isChange && !reactivate
-            ? "Confirm your plan change"
-            : "Confirm your subscription payment",
-        ...(prefill ? { prefill } : {}),
-      });
+      const sheet = nextAction.checkout;
+      // The buyer tapped a UPI app button: start the payment in that app, no window. Null =
+      // this order cannot (no amount, phone or email), so the window opens as before.
+      const app = upiApp.current;
+      upiApp.current = null;
+      /** Our own check finished the purchase while the buyer was in the app. */
+      let finishedHere = false;
+      // Not `authenticating`: no provider sheet covers the page, only our own "approve in the
+      // app" note with its Cancel, so an embed keeps its close button.
+      const viaApp = app
+        ? await (async () => {
+            try {
+              return await payWithUpiApp(
+                sheet,
+                app,
+                latestPrefill.current ?? {},
+                (cancel) => setUpiWaiting({ app, cancel }),
+                // razorpay.js often never reports back after the app switch: ask our engine.
+                async () => {
+                  const error = await post(
+                    { ...completion, paymentIntent: paymentIntentId },
+                    gatewayAccount,
+                    2,
+                    true,
+                  );
+                  finishedHere = error == null;
+                  return finishedHere;
+                },
+              );
+            } finally {
+              setUpiWaiting(null);
+            }
+          })()
+        : null;
+      if (finishedHere) return null;
+      const result =
+        viaApp ??
+        (await authenticating(() =>
+          openRazorpayCheckout(sheet, {
+            purpose: "payment",
+            businessName,
+            logoUrl,
+            // A CHARGE, not a vault setup: this sheet is where the money moves, so it must
+            // not borrow the add-card caption (see `vaultSetupDescription`).
+            description: purchase
+              ? "Confirm your payment"
+              : isChange && !reactivate
+                ? "Confirm your plan change"
+                : "Confirm your subscription payment",
+            ...(latestPrefill.current ? { prefill: latestPrefill.current } : {}),
+            ...(startOnCard.current ? { startOnCard: true } : {}),
+          }),
+        ));
       // Closed without the sheet's answer. The answer can be lost (a bank popup that cannot
       // reach this page), so ask once, quietly: the engine reads the order at the gateway,
       // and a paid one completes here. Otherwise the buyer is where they were, with no
@@ -1086,7 +1245,23 @@ function usePaymentChallenge({
         }
         return null;
       }
-      if (result.status === "failed")
+      if (result.status === "failed") {
+        // A UPI app can approve after the page heard "failed" (the buyer came back late): ask
+        // once before saying so, so a paid buyer is never told to pay again.
+        if (viaApp) {
+          setBusy(true);
+          try {
+            const late = await post(
+              { ...completion, paymentIntent: paymentIntentId },
+              gatewayAccount,
+              2,
+              true,
+            );
+            if (late == null) return null;
+          } finally {
+            setBusy(false);
+          }
+        }
         return refuse(
           refusalMessage(
             "We could not take your payment.",
@@ -1094,6 +1269,7 @@ function usePaymentChallenge({
             "Try again, or use a different payment method.",
           ),
         );
+      }
       setBusy(true);
       try {
         return await second(result.status === "authorized" ? result.clientResult : undefined);
@@ -1143,9 +1319,9 @@ function usePaymentChallenge({
           ...(gatewayAccount ? { gatewayAccount } : {}),
           paymentIntent: paymentIntentId,
         });
-      const confirmed = await confirmInline(
-        nextAction.clientSecret,
-        `${window.location.origin}${checkoutPath(scope)}&pay=return`,
+      const clientSecret = nextAction.clientSecret;
+      const confirmed = await authenticating(() =>
+        confirmInline(clientSecret, `${window.location.origin}${checkoutPath(scope)}&pay=return`),
       );
       if (!confirmed.ok) {
         clearPendingPaymentChallenge(scope);
@@ -1234,9 +1410,15 @@ function usePaymentChallenge({
    */
   const inFlight = React.useRef(false);
   const run = React.useCallback(
-    async (completion: CheckoutCompletion, gatewayAccount?: string): Promise<string | null> => {
+    async (
+      completion: CheckoutCompletion,
+      gatewayAccount?: string,
+      options?: { upiApp?: UpiApp; startOnCard?: boolean },
+    ): Promise<string | null> => {
       if (inFlight.current) return null;
       inFlight.current = true;
+      upiApp.current = options?.upiApp ?? null;
+      startOnCard.current = options?.startOnCard ?? false;
       setRefusal(null);
       setBusy(true);
       try {
@@ -1404,11 +1586,32 @@ function usePaymentChallenge({
         </Button>
       </div>
     </div>
+  ) : upiQr ? (
+    <UpiQrPanel
+      imageUrl={upiQr.imageUrl}
+      closesAt={upiQr.closesAt}
+      onOther={() => upiQr.leave("other")}
+      onCancel={() => upiQr.leave("cancel")}
+    />
+  ) : upiWaiting ? (
+    <div className="flex flex-col gap-3">
+      <Alert tone="info" title={`Approve the payment in ${upiAppLabel(upiWaiting.app)}`}>
+        <p>
+          {upiWaiting.app === "any"
+            ? "Select your UPI app on this phone. Approve the payment there."
+            : `${upiAppLabel(upiWaiting.app)} opens on this phone. Approve the payment there.`}{" "}
+          Then come back to this page. It completes by itself.
+        </p>
+      </Alert>
+      <Button variant="outline" className="self-start" onClick={upiWaiting.cancel}>
+        Cancel and select a different method
+      </Button>
+    </div>
   ) : null;
 
   /** For a gateway step outside `run` (its own sheet refused): beside Pay, like a refusal. */
   const showRefusal = setRefusal;
-  return { run, resume, dialog, panel, busy, refusal, showRefusal };
+  return { run, resume, dialog, panel, busy, refusal, showRefusal, upiQr };
 }
 
 /**
@@ -1619,6 +1822,10 @@ export function CheckoutFlow({ view, countries }: { view: CheckoutView; countrie
    */
   const po = usePoNumberState(scope, view);
   const consent = useConsentState(scope, view);
+  /** Saved without the name (`partial`): the UPI QR may show before the details are done. */
+  const [earlySaved, setEarlySaved] = React.useState(false);
+  /** The saved fields that set the amount: a change makes a new UPI QR. */
+  const [amountKey, setAmountKey] = React.useState<string | null>(null);
   const [details, setDetails] = React.useState<CheckoutCustomerDetails | null>(
     view.customer ?? null,
   );
@@ -1743,6 +1950,7 @@ export function CheckoutFlow({ view, countries }: { view: CheckoutView; countrie
     consent,
     businessName: view.business.name,
     brandColor: view.business.brand_color,
+    logoUrl: view.business.icon_url ?? view.business.logo_url,
     isChange,
     reactivate,
     purchase: isPurchase,
@@ -2011,6 +2219,8 @@ export function CheckoutFlow({ view, countries }: { view: CheckoutView; countrie
       : view.dueToday
         ? { minor: view.dueToday.amountDueMinor, currency: view.dueToday.currency }
         : null;
+  /** A rupee checkout starts on India (and so +91) when the buyer has no country yet. */
+  const rupeeCountry = dueNow?.currency.toUpperCase() === "INR" ? "IN" : null;
   const live = step !== "done" && !sessionEnded && !returning && !returnError;
   /** A change's money, priced, ABOVE its confirm button: the buyer reads the total first. */
   // Confirm would refuse this change: show why instead of figures for a change that cannot happen.
@@ -2048,7 +2258,11 @@ export function CheckoutFlow({ view, countries }: { view: CheckoutView; countrie
    */
   const couponSection =
     view.allow_coupons && !sessionEnded && step !== "done" && (onePage || step !== "details") ? (
-      <CouponBox applied={view.coupons} refusals={view.coupon_refusals ?? {}} />
+      <CouponBox
+        applied={view.coupons}
+        refusals={view.coupon_refusals ?? {}}
+        codesLeft={view.coupon_codes_left}
+      />
     ) : null;
 
   /** A priced reactivation with no coupon box and no regular cost has no order card of its
@@ -2064,225 +2278,228 @@ export function CheckoutFlow({ view, countries }: { view: CheckoutView; countrie
   return (
     <BrandTheme brand={view.business}>
       <CheckoutSessionContext.Provider value={scope}>
-        <PoNumberContext.Provider value={po}>
-          <ConsentContext.Provider value={consent}>
-            <OpenDetailsContext.Provider value={openDetails}>
-              <div
-                className="flex w-full flex-col gap-4 pb-20 sm:gap-5 sm:pb-0"
-                data-checkout-step={step}
-              >
-                <StorefrontHeader
-                  brand={view.business}
-                  subtitle={
-                    // A purchase has none: "Your order" says what is bought, and the line
-                    // pushed the Pay button further down a pop-over.
-                    isPurchase
-                      ? undefined
-                      : reactivate
-                        ? "Reactivate your subscription."
-                        : isChange
-                          ? changeBlocked
-                            ? "Review your plan change."
-                            : "Review and confirm your plan change."
-                          : trialInfo?.trialPeriod
-                            ? `Start your ${trialInfo.trialPeriod.count}-${trialInfo.trialPeriod.unit} free trial${name ? ` of ${name}` : ""}.`
-                            : name
-                              ? `Subscribe to ${name}.`
-                              : "Subscribe."
-                  }
-                  aside={
-                    // Embedded: the loader draws the close button, in every state.
-                    cancelUrl && step !== "done" && !sessionEnded && !embed.origin ? (
-                      <a
-                        data-document-link
-                        href={cancelUrl}
-                        className="text-sm text-muted-foreground hover:underline"
-                      >
-                        {/* On a change or reactivation, "Cancel" reads as "cancel my subscription". */}
-                        {isChange ? "Go back" : "Cancel"}
-                      </a>
-                    ) : undefined
-                  }
-                />
+        <CheckoutLogoContext.Provider value={view.business.icon_url ?? view.business.logo_url}>
+          <PoNumberContext.Provider value={po}>
+            <ConsentContext.Provider value={consent}>
+              <OpenDetailsContext.Provider value={openDetails}>
+                <div
+                  className="flex w-full flex-col gap-4 pb-20 sm:gap-5 sm:pb-0"
+                  data-checkout-step={step}
+                >
+                  <StorefrontHeader
+                    brand={view.business}
+                    subtitle={
+                      // A purchase has none: "Your order" says what is bought, and the line
+                      // pushed the Pay button further down a pop-over.
+                      isPurchase
+                        ? undefined
+                        : reactivate
+                          ? "Reactivate your subscription."
+                          : isChange
+                            ? changeBlocked
+                              ? "Review your plan change."
+                              : "Review and confirm your plan change."
+                            : trialInfo?.trialPeriod
+                              ? `Start your ${trialInfo.trialPeriod.count}-${trialInfo.trialPeriod.unit} free trial${name ? ` of ${name}` : ""}.`
+                              : name
+                                ? `Subscribe to ${name}.`
+                                : "Subscribe."
+                    }
+                    aside={
+                      // Embedded: the loader draws the close button, in every state.
+                      cancelUrl && step !== "done" && !sessionEnded && !embed.origin ? (
+                        <a
+                          data-document-link
+                          href={cancelUrl}
+                          className="text-sm text-muted-foreground hover:underline"
+                        >
+                          {/* On a change or reactivation, "Cancel" reads as "cancel my subscription". */}
+                          {isChange ? "Go back" : "Cancel"}
+                        </a>
+                      ) : undefined
+                    }
+                  />
 
-                {/* Only with two or more real steps: a review that is one press needs no map
+                  {/* Only with two or more real steps: a review that is one press needs no map
                 (decided 2026-11-17). "Confirmation" is a result, not a step. */}
-                {onePage || steps.filter((st) => st.key !== "done").length < 2 ? null : (
-                  <Steps steps={steps} current={stepperAt} />
-                )}
+                  {onePage || steps.filter((st) => st.key !== "done").length < 2 ? null : (
+                    <Steps steps={steps} current={stepperAt} />
+                  )}
 
-                {/*
+                  {/*
           Two columns above 1000px: what the buyer ACTS on down the left, what they are
           buying down the right, sticky while they fill in a card. Below that the order
           comes first, then the step. Layout lives in `globals.css` under `.checkout-panes`.
         */}
-                <div className="checkout-panes sf-enter">
-                  <div className="checkout-rail">
-                    {previewInRail ? (
-                      changePreview
-                    ) : (
-                      <OrderCard
-                        view={view}
-                        locked={step === "done" || sessionEnded}
-                        couponShown={couponSection != null}
-                        title={
-                          isPurchase
-                            ? "Your order"
-                            : reactivate
-                              ? "Your subscription"
-                              : isChange
-                                ? "Your plan change"
-                                : "Your order"
-                        }
-                      />
-                    )}
-                    {/* One page: the coupon goes with the order it discounts, which keeps the
+                  <div className="checkout-panes sf-enter">
+                    <div className="checkout-rail">
+                      {previewInRail ? (
+                        changePreview
+                      ) : (
+                        <OrderCard
+                          view={view}
+                          locked={step === "done" || sessionEnded}
+                          couponShown={couponSection != null}
+                          title={
+                            isPurchase
+                              ? "Your order"
+                              : reactivate
+                                ? "Your subscription"
+                                : isChange
+                                  ? "Your plan change"
+                                  : "Your order"
+                          }
+                        />
+                      )}
+                      {/* One page: the coupon goes with the order it discounts, which keeps the
                         form column short enough for Pay to show on a laptop screen. */}
-                    {onePage ? couponSection : null}
-                    {onePage && live && dueNow ? (
-                      <div className="hidden min-[1000px]:block">
-                        <RailPayButton label={commit.label} />
-                      </div>
-                    ) : null}
-                  </div>
+                      {onePage ? couponSection : null}
+                      {onePage && live && dueNow ? (
+                        <div className="hidden min-[1000px]:block">
+                          <RailPayButton label={commit.label} />
+                        </div>
+                      ) : null}
+                    </div>
 
-                  <div className="checkout-main">
-                    {/* TERMINAL, and checked first: once the session is gone nothing below can succeed, so
+                    <div className="checkout-main">
+                      {/* TERMINAL, and checked first: once the session is gone nothing below can succeed, so
             drawing the steps would just invite clicks that all fail the same way. Same wording
             as the entry path's expired card — the two must not drift. */}
-                    {sessionEnded ? (
-                      <NoticeCard
-                        icon={<Clock />}
-                        title="This checkout link is not valid or is expired"
-                      >
-                        Checkout links are valid for a limited time. Ask for a new link.
-                      </NoticeCard>
-                    ) : returnChallenge.panel ? (
-                      /* An authentication challenge raised by the RETURN leg — the vault approval came
+                      {sessionEnded ? (
+                        <NoticeCard
+                          icon={<Clock />}
+                          title="This checkout link is not valid or is expired"
+                        >
+                          Checkout links are valid for a limited time. Ask for a new link.
+                        </NoticeCard>
+                      ) : returnChallenge.panel ? (
+                        /* An authentication challenge raised by the RETURN leg — the vault approval came
              back and the first charge then asked for one. It replaces the step it
              interrupted, the way the e-mandate panel does, because the buyer has exactly
              one thing to do and it is not on this page. */
-                      <StorefrontSection title="Payment">{returnChallenge.panel}</StorefrontSection>
-                    ) : payReturnOrphan ? (
-                      /* They approved, but in a tab that is not the one holding the checkout — see the
+                        <StorefrontSection title="Payment">
+                          {returnChallenge.panel}
+                        </StorefrontSection>
+                      ) : payReturnOrphan ? (
+                        /* They approved, but in a tab that is not the one holding the checkout — see the
              charge-return effect. `info`, not an error: nothing is wrong, and the one tab
              that can finish this is still open. Deliberately offers no "start again": doing
              so from here is how the same payment gets approved twice. */
-                      <NoticeCard icon={<CheckCircle2 />} title="Payment approved">
-                        Return to the tab where you started this checkout. Select{" "}
-                        <span className="font-medium">Continue after approval</span> to finish. You
-                        can close this tab.
-                      </NoticeCard>
-                    ) : returnError ? (
-                      /* The buyer has ALREADY approved at the provider, so this offers a real retry of the
+                        <NoticeCard icon={<CheckCircle2 />} title="Payment approved">
+                          Return to the tab where you started this checkout. Select{" "}
+                          <span className="font-medium">Continue after approval</span> to finish.
+                          You can close this tab.
+                        </NoticeCard>
+                      ) : returnError ? (
+                        /* The buyer has ALREADY approved at the provider, so this offers a real retry of the
              same completion rather than sending them back to start — restarting risks a second
              payment method for a mandate they have already authorised, or a second charge for
              an authentication they have already passed. */
-                      <NoticeCard
-                        icon={<AlertCircle />}
-                        title={
-                          returnKind === "payment"
-                            ? "We could not finish your payment"
-                            : "We could not finish the setup"
-                        }
-                      >
-                        <p>{returnError}</p>
-                        <Button
-                          className="mt-3"
-                          onClick={() => retryReturn.current?.()}
-                          disabled={returning}
+                        <NoticeCard
+                          icon={<AlertCircle />}
+                          title={
+                            returnKind === "payment"
+                              ? "We could not finish your payment"
+                              : "We could not finish the setup"
+                          }
                         >
-                          {returning ? "Trying again…" : "Try again"}
-                        </Button>
-                      </NoticeCard>
-                    ) : returning || retryingReturn ? (
-                      <NoticeCard
-                        icon={<Loader2 className="animate-spin" />}
-                        title={
-                          returnKind === "payment" ? "Finishing your payment" : "Finishing setup"
-                        }
-                      >
-                        {returnKind === "payment"
-                          ? "We are confirming the payment that you approved. This takes a few seconds."
-                          : "We are confirming your payment method with the provider. This takes a few seconds."}
-                      </NoticeCard>
-                    ) : step === "done" && isPurchase ? (
-                      unpaid?.state === "processing" ? (
+                          <p>{returnError}</p>
+                          <Button
+                            className="mt-3"
+                            onClick={() => retryReturn.current?.()}
+                            disabled={returning}
+                          >
+                            {returning ? "Trying again…" : "Try again"}
+                          </Button>
+                        </NoticeCard>
+                      ) : returning || retryingReturn ? (
                         <NoticeCard
                           icon={<Loader2 className="animate-spin" />}
-                          title="Payment in progress"
+                          title={
+                            returnKind === "payment" ? "Finishing your payment" : "Finishing setup"
+                          }
                         >
-                          <p>
-                            We are waiting for confirmation of the{" "}
-                            <span className="font-medium tabular-nums">
-                              {money(unpaid.amount_due_minor, unpaid.currency)}
-                            </span>{" "}
-                            payment.{" "}
-                            {settleTimedOut
-                              ? "This takes longer than usual. You do not have to do anything. We will email your receipt when the payment completes."
-                              : "You do not have to do anything. This usually takes a few seconds."}
-                          </p>
+                          {returnKind === "payment"
+                            ? "We are confirming the payment that you approved. This takes a few seconds."
+                            : "We are confirming your payment method with the provider. This takes a few seconds."}
                         </NoticeCard>
-                      ) : unpaid ? (
-                        // The order went through but its invoice is still open: never "received".
-                        <NoticeCard icon={<AlertCircle />} title="Payment not received">
-                          <p>
-                            {unpaid.failure ? "We could not collect" : "Amount due:"}{" "}
-                            <span className="font-medium tabular-nums">
-                              {money(unpaid.amount_due_minor, unpaid.currency)}
-                            </span>
-                            {unpaid.failure ? `. Reason: ${unpaid.failure.message}` : "."}
-                          </p>
-                          {/* The completion carries the invoice id only, never its number: no raw id here. */}
-                          <p className="mt-2">
-                            The invoice stays open on your account. The billing email for this
-                            invoice has its number and a secure link. Use the link to pay the
-                            invoice.
-                          </p>
-                        </NoticeCard>
-                      ) : (
-                        <DoneCard
-                          title="Payment received"
-                          body="We will email your receipt."
-                          backUrl={successUrl}
-                          businessName={view.business.name}
-                        />
-                      )
-                    ) : step === "done" && unpaid?.state === "processing" ? (
-                      /* NOT a failure, and the distinction is the whole point: the gateway has the
+                      ) : step === "done" && isPurchase ? (
+                        unpaid?.state === "processing" ? (
+                          <NoticeCard
+                            icon={<Loader2 className="animate-spin" />}
+                            title="Payment in progress"
+                          >
+                            <p>
+                              We are waiting for confirmation of the{" "}
+                              <span className="font-medium tabular-nums">
+                                {money(unpaid.amount_due_minor, unpaid.currency)}
+                              </span>{" "}
+                              payment.{" "}
+                              {settleTimedOut
+                                ? "This takes longer than usual. You do not have to do anything. We will email your receipt when the payment completes."
+                                : "You do not have to do anything. This usually takes a few seconds."}
+                            </p>
+                          </NoticeCard>
+                        ) : unpaid ? (
+                          // The order went through but its invoice is still open: never "received".
+                          <NoticeCard icon={<AlertCircle />} title="Payment not received">
+                            <p>
+                              {unpaid.failure ? "We could not collect" : "Amount due:"}{" "}
+                              <span className="font-medium tabular-nums">
+                                {money(unpaid.amount_due_minor, unpaid.currency)}
+                              </span>
+                              {unpaid.failure ? `. Reason: ${unpaid.failure.message}` : "."}
+                            </p>
+                            {/* The completion carries the invoice id only, never its number: no raw id here. */}
+                            <p className="mt-2">
+                              The invoice stays open on your account. The billing email for this
+                              invoice has its number and a secure link. Use the link to pay the
+                              invoice.
+                            </p>
+                          </NoticeCard>
+                        ) : (
+                          <DoneCard
+                            title="Payment received"
+                            body="We will email your receipt."
+                            backUrl={successUrl}
+                            businessName={view.business.name}
+                          />
+                        )
+                      ) : step === "done" && unpaid?.state === "processing" ? (
+                        /* NOT a failure, and the distinction is the whole point: the gateway has the
              debit and has not answered yet. An Indian mandate presentation can take
              seconds (usual) or days (a bank holiday) — either way nobody was refused,
              the buyer has nothing to do, and the poll above is still watching. */
-                      <NoticeCard
-                        icon={<Loader2 className="animate-spin" />}
-                        title={
-                          reactivate
-                            ? "Your subscription is reactivated. Payment in progress"
-                            : isChange
-                              ? "Your plan changed. Payment in progress"
-                              : "You are subscribed. Payment in progress"
-                        }
-                      >
-                        <p>
-                          {reactivate
-                            ? "Your subscription is active again."
-                            : isChange
-                              ? "Your plan is changed."
-                              : "Your subscription is active."}{" "}
-                          We are confirming the{" "}
-                          <span className="font-medium tabular-nums">
-                            {money(unpaid.amount_due_minor, unpaid.currency)}
-                          </span>{" "}
-                          payment with the payment provider.
-                        </p>
-                        <p className="mt-2">
-                          {settleTimedOut
-                            ? "This takes longer than usual. Do not pay again. We will email you when we know the result. If the payment did not go through, the email tells you how to pay."
-                            : "Do not pay again. This usually takes a few seconds."}
-                        </p>
-                      </NoticeCard>
-                    ) : step === "done" && unpaid ? (
-                      /* Two true things at once, and both have to be said: the plan DID change (the
+                        <NoticeCard
+                          icon={<Loader2 className="animate-spin" />}
+                          title={
+                            reactivate
+                              ? "Your subscription is reactivated. Payment in progress"
+                              : isChange
+                                ? "Your plan changed. Payment in progress"
+                                : "You are subscribed. Payment in progress"
+                          }
+                        >
+                          <p>
+                            {reactivate
+                              ? "Your subscription is active again."
+                              : isChange
+                                ? "Your plan is changed."
+                                : "Your subscription is active."}{" "}
+                            We are confirming the{" "}
+                            <span className="font-medium tabular-nums">
+                              {money(unpaid.amount_due_minor, unpaid.currency)}
+                            </span>{" "}
+                            payment with the payment provider.
+                          </p>
+                          <p className="mt-2">
+                            {settleTimedOut
+                              ? "This takes longer than usual. Do not pay again. We will email you when we know the result. If the payment did not go through, the email tells you how to pay."
+                              : "Do not pay again. This usually takes a few seconds."}
+                          </p>
+                        </NoticeCard>
+                      ) : step === "done" && unpaid ? (
+                        /* Two true things at once, and both have to be said: the plan DID change (the
              items moved, the buyer is being served) and the payment for it did not go
              through. `warning`, not `error` — nothing here needs undoing, one thing needs
              paying — and not `success`, which is what this screen used to claim while the
@@ -2293,137 +2510,239 @@ export function CheckoutFlow({ view, countries }: { view: CheckoutView; countrie
              collection off, or no instrument on file) — "we could not collect" claims a
              refusal that never happened, and it is what a buyer saw for an amount their
              bank had not been asked for. */
-                      <NoticeCard
-                        icon={<AlertCircle />}
-                        title={`${reactivate ? "Your subscription is reactivated" : "Your plan changed"}. Payment ${unpaid.failure ? "not received" : "is due"}`}
-                      >
-                        <p>
-                          {reactivate
-                            ? "Your subscription is active again."
-                            : isChange
-                              ? "Your plan is changed."
-                              : "Your subscription is active."}{" "}
-                          {unpaid.failure ? "We could not collect" : "Amount due:"}{" "}
-                          <span className="font-medium tabular-nums">
-                            {money(unpaid.amount_due_minor, unpaid.currency)}
-                          </span>
-                          {unpaid.failure ? `. Reason: ${unpaid.failure.message}` : "."}
-                        </p>
-                        {/* ⚠️ This used to say the invoice "is waiting in your billing portal" and render
+                        <NoticeCard
+                          icon={<AlertCircle />}
+                          title={`${reactivate ? "Your subscription is reactivated" : "Your plan changed"}. Payment ${unpaid.failure ? "not received" : "is due"}`}
+                        >
+                          <p>
+                            {reactivate
+                              ? "Your subscription is active again."
+                              : isChange
+                                ? "Your plan is changed."
+                                : "Your subscription is active."}{" "}
+                            {unpaid.failure ? "We could not collect" : "Amount due:"}{" "}
+                            <span className="font-medium tabular-nums">
+                              {money(unpaid.amount_due_minor, unpaid.currency)}
+                            </span>
+                            {unpaid.failure ? `. Reason: ${unpaid.failure.message}` : "."}
+                          </p>
+                          {/* ⚠️ This used to say the invoice "is waiting in your billing portal" and render
                 NO link — and the buyer holds none: a checkout link is public and mints no
                 portal session, so they were pointed at a destination they could not reach.
                 The invoice email is the route they actually have (`invoice_generated` →
                 `invoice_issued`, whose CTA is a pre-authenticated portal entry), so that is
                 what this names. Give them a real link here only when the engine can mint
                 one on the completion. */}
-                        <p className="mt-2">
-                          The invoice stays open on your account. The billing email for this invoice
-                          has its number and a secure link. Use the link to pay the invoice or to
-                          change your payment method.
-                        </p>
-                      </NoticeCard>
-                    ) : step === "done" && paymentError ? (
-                      /* The subscription EXISTS and its first charge was refused — the engine's
+                          <p className="mt-2">
+                            The invoice stays open on your account. The billing email for this
+                            invoice has its number and a secure link. Use the link to pay the
+                            invoice or to change your payment method.
+                          </p>
+                        </NoticeCard>
+                      ) : step === "done" && paymentError ? (
+                        /* The subscription EXISTS and its first charge was refused — the engine's
              `payment_error`, which reaches the page only on the intent path (a completion
              that consumed an authorization whose capture the gateway then declined). It was
              returned by the action and read by nobody, so this screen said "You're all set"
              over a refusal. `warning`, not `error`: the signup stands, one thing needs
              paying. */
-                      <NoticeCard
-                        icon={<AlertCircle />}
-                        title={
-                          reactivate
-                            ? "Your subscription is reactivated. Your bank refused the payment"
-                            : isChange
-                              ? "Your plan changed. Your bank refused the payment"
-                              : "You are subscribed. Your bank refused the first payment"
-                        }
-                      >
-                        <p>
-                          {reactivate
-                            ? "Your subscription is active again."
-                            : isChange
-                              ? "Your plan is changed."
-                              : "Your subscription is active."}{" "}
-                          Your bank refused the payment. Reason: {paymentError.message}
-                        </p>
-                        <p className="mt-2">
-                          The invoice stays open on your account. The billing email for this invoice
-                          has a secure link. Use it to pay the invoice or to change your payment
-                          method.
-                        </p>
-                      </NoticeCard>
-                    ) : step === "done" ? (
-                      /* The result in plain words, with the next payment when the engine knows
+                        <NoticeCard
+                          icon={<AlertCircle />}
+                          title={
+                            reactivate
+                              ? "Your subscription is reactivated. Your bank refused the payment"
+                              : isChange
+                                ? "Your plan changed. Your bank refused the payment"
+                                : "You are subscribed. Your bank refused the first payment"
+                          }
+                        >
+                          <p>
+                            {reactivate
+                              ? "Your subscription is active again."
+                              : isChange
+                                ? "Your plan is changed."
+                                : "Your subscription is active."}{" "}
+                            Your bank refused the payment. Reason: {paymentError.message}
+                          </p>
+                          <p className="mt-2">
+                            The invoice stays open on your account. The billing email for this
+                            invoice has a secure link. Use it to pay the invoice or to change your
+                            payment method.
+                          </p>
+                        </NoticeCard>
+                      ) : step === "done" ? (
+                        /* The result in plain words, with the next payment when the engine knows
                      it, and a real way back to the business (decided 2026-11-17). No badge,
                      no "Thank you!": a statement, as a bank would write it. */
-                      <DoneCard
-                        title={
-                          reactivate
-                            ? "Subscription reactivated"
-                            : isChange
-                              ? view.change?.itemsUnchanged
-                                ? "Discount applied"
-                                : "Plan changed"
-                              : "Subscription started"
-                        }
-                        body={`${
-                          reactivate
-                            ? "Your subscription is active again."
-                            : isChange
-                              ? view.change?.itemsUnchanged
-                                ? "Your subscription is updated."
-                                : "Your new plan is active."
-                              : "Your subscription is active."
-                        }${doneNextPayment(view)}`}
-                        backUrl={successUrl}
-                        businessName={view.business.name}
-                      />
-                    ) : onePage && (step === "details" || step === "card" || step === "pay") ? (
-                      <div
-                        className="flex flex-col gap-4"
-                        onInputCapture={() => {
-                          buyerTyped.current = true;
-                        }}
-                      >
-                        <DetailsStep
-                          autoSave
-                          prefilled={view.customer_prefill === true && !detailsSavedHere}
-                          customer={details}
-                          onValidity={setDetailsValid}
-                          onDone={(prefill, saved) => {
-                            setBuyer(prefill);
-                            setDetails(saved);
-                            // The totals and tax are priced from this address, so read them again.
-                            router.refresh();
-                            setDetailsSaved(true);
-                            showPayment();
+                        <DoneCard
+                          title={
+                            reactivate
+                              ? "Subscription reactivated"
+                              : isChange
+                                ? view.change?.itemsUnchanged
+                                  ? "Discount applied"
+                                  : "Plan changed"
+                                : "Subscription started"
+                          }
+                          body={`${
+                            reactivate
+                              ? "Your subscription is active again."
+                              : isChange
+                                ? view.change?.itemsUnchanged
+                                  ? "Your subscription is updated."
+                                  : "Your new plan is active."
+                                : "Your subscription is active."
+                          }${doneNextPayment(view)}`}
+                          backUrl={successUrl}
+                          businessName={view.business.name}
+                        />
+                      ) : onePage && (step === "details" || step === "card" || step === "pay") ? (
+                        <div
+                          className="flex flex-col gap-4"
+                          onInputCapture={() => {
+                            buyerTyped.current = true;
                           }}
+                        >
+                          <DetailsStep
+                            autoSave
+                            onEarlySave={(key, early) => {
+                              setAmountKey(key);
+                              if (!early) return;
+                              setEarlySaved(true);
+                              // The totals and tax are priced from this address.
+                              router.refresh();
+                            }}
+                            prefilled={view.customer_prefill === true && !detailsSavedHere}
+                            customer={details}
+                            onValidity={setDetailsValid}
+                            onDone={(prefill, saved) => {
+                              setBuyer(prefill);
+                              setDetails(saved);
+                              // The totals and tax are priced from this address, so read them again.
+                              router.refresh();
+                              setDetailsSaved(true);
+                              showPayment();
+                            }}
+                            lockEmail={view.customer_pinned ?? purchase?.customer_pinned ?? false}
+                            onSessionEnded={() => setSessionEnded(true)}
+                            countries={countries}
+                            fieldConfig={view.field_config ?? {}}
+                            postalFilled={view.postal_filled_fields}
+                            streetRequiredOutside={view.street_required_outside ?? null}
+                            defaultCountry={rupeeCountry}
+                          />
+                          {/* One page: the coupon sits under the order (see the rail). */}
+                          {!detailsSaved &&
+                          !(earlyPayment && purchase && purchasePayStep === "pay") ? (
+                            <StorefrontSection title="Payment">
+                              <p className="text-sm text-muted-foreground">
+                                {asksAddress(view.field_config)
+                                  ? "Enter your email and billing address to see the payment methods."
+                                  : "Enter your email to see the payment methods."}
+                              </p>
+                            </StorefrontSection>
+                          ) : purchase && purchasePayStep === "pay" && step !== "card" ? (
+                            <PurchasePayStep
+                              scope={scope}
+                              purchase={purchase}
+                              upiApps={view.upi_apps ?? null}
+                              commit={commit}
+                              blocked={blockedByDetails && detailsSaved}
+                              early={earlyPayment}
+                              waitingForDetails={!detailsSaved}
+                              qrEarly={earlySaved}
+                              amountKey={amountKey}
+                              savedDetails={details}
+                              businessName={view.business.name}
+                              brandColor={view.business.brand_color}
+                              {...(buyer ? { prefill: buyer } : {})}
+                              onDone={done}
+                              onSaveMethod={() => setStep("card")}
+                              onSessionEnded={() => setSessionEnded(true)}
+                            />
+                          ) : (
+                            <CardStep
+                              scope={scope}
+                              businessName={view.business.name}
+                              brandColor={view.business.brand_color}
+                              isChange={isChange}
+                              purchase={isPurchase}
+                              commit={commit}
+                              blocked={blockedByDetails}
+                              moneyDueToday={(dueNow?.minor ?? 0) > 0}
+                              currency={
+                                dueNow?.currency ??
+                                view.items[0]?.currency ??
+                                purchase?.currency ??
+                                null
+                              }
+                              {...(reactivate
+                                ? { reactivateLabel: reactivateLabel(view.change?.preview) }
+                                : {})}
+                              preferNew={mustReauthorize}
+                              {...(view.pay_once_offer
+                                ? { payOnceOffer: view.pay_once_offer }
+                                : {})}
+                              {...(buyer ? { prefill: buyer } : {})}
+                              onDone={done}
+                              onSessionEnded={() => setSessionEnded(true)}
+                              {...(cardReturnTo
+                                ? {
+                                    onBack: () => {
+                                      setCardReturnTo(null);
+                                      setStep(cardReturnTo);
+                                    },
+                                  }
+                                : {})}
+                            />
+                          )}
+                        </div>
+                      ) : step === "details" ? (
+                        <DetailsStep
+                          customer={details}
+                          onDone={(prefill, saved) => {
+                            // Held for the gateway's own sheet — see `buyer`.
+                            setBuyer(prefill);
+                            // …and for the next visit to this step, which must show what the buyer just
+                            // typed rather than what the server rendered on page load.
+                            setDetails(saved);
+                            // Totals, tax and the consent sentence are priced from this address.
+                            router.refresh();
+                            const back = detailsReturnTo;
+                            setDetailsReturnTo(null);
+                            setDetailsReason(null);
+                            setDetailsNeedPhone(false);
+                            setStep(back ?? (isPurchase ? purchasePayStep : "card"));
+                          }}
+                          onCancel={
+                            detailsReturnTo
+                              ? () => {
+                                  const back = detailsReturnTo;
+                                  setDetailsReturnTo(null);
+                                  setStep(back);
+                                }
+                              : undefined
+                          }
+                          isChange={isChange}
                           lockEmail={view.customer_pinned ?? purchase?.customer_pinned ?? false}
                           onSessionEnded={() => setSessionEnded(true)}
                           countries={countries}
                           fieldConfig={view.field_config ?? {}}
                           postalFilled={view.postal_filled_fields}
                           streetRequiredOutside={view.street_required_outside ?? null}
+                          defaultCountry={rupeeCountry}
+                          {...(detailsReason ? { reason: detailsReason } : {})}
+                          requirePhone={detailsNeedPhone}
                         />
-                        {/* One page: the coupon sits under the order (see the rail). */}
-                        {!detailsSaved &&
-                        !(earlyPayment && purchase && purchasePayStep === "pay") ? (
-                          <StorefrontSection title="Payment">
-                            <p className="text-sm text-muted-foreground">
-                              {asksAddress(view.field_config)
-                                ? "Enter your email and billing address to see the payment methods."
-                                : "Enter your email to see the payment methods."}
-                            </p>
-                          </StorefrontSection>
-                        ) : purchase && purchasePayStep === "pay" && step !== "card" ? (
+                      ) : step === "pay" && purchase ? (
+                        <div key="step-pay" className="sf-step flex flex-col gap-4">
+                          {detailsSummary}
+                          {onePage ? null : couponSection}
                           <PurchasePayStep
                             scope={scope}
                             purchase={purchase}
+                            upiApps={view.upi_apps ?? null}
                             commit={commit}
-                            blocked={blockedByDetails && detailsSaved}
-                            early={earlyPayment}
-                            waitingForDetails={!detailsSaved}
                             savedDetails={details}
                             businessName={view.business.name}
                             brandColor={view.business.brand_color}
@@ -2432,7 +2751,37 @@ export function CheckoutFlow({ view, countries }: { view: CheckoutView; countrie
                             onSaveMethod={() => setStep("card")}
                             onSessionEnded={() => setSessionEnded(true)}
                           />
-                        ) : (
+                        </div>
+                      ) : step === "confirm" ? (
+                        <div key="step-confirm" className="sf-step flex flex-col gap-4">
+                          {previewInRail ? null : changePreview}
+                          {onePage ? null : couponSection}
+                          <ConfirmChangeStep
+                            scope={scope}
+                            commit={commit}
+                            itemsUnchanged={view.change?.itemsUnchanged === true}
+                            {...(reactivation ? { reactivation } : {})}
+                            preview={view.change?.preview}
+                            tz={view.business.timezone}
+                            businessName={view.business.name}
+                            brandColor={view.business.brand_color}
+                            hasPaymentMethod={view.change?.hasPaymentMethod ?? false}
+                            paymentMethod={view.change?.paymentMethod}
+                            mandate={mandate}
+                            blocked={changeBlocked != null}
+                            onDone={done}
+                            onNeedCard={() => {
+                              setCardReturnTo("confirm");
+                              setStep("card");
+                            }}
+                            onEditDetails={() => editDetails("confirm")}
+                            onSessionEnded={() => setSessionEnded(true)}
+                          />
+                        </div>
+                      ) : (
+                        <div key="step-card" className="sf-step flex flex-col gap-4">
+                          {isChange ? (previewInRail ? null : changePreview) : detailsSummary}
+                          {onePage ? null : couponSection}
                           <CardStep
                             scope={scope}
                             businessName={view.business.name}
@@ -2440,7 +2789,6 @@ export function CheckoutFlow({ view, countries }: { view: CheckoutView; countrie
                             isChange={isChange}
                             purchase={isPurchase}
                             commit={commit}
-                            blocked={blockedByDetails}
                             moneyDueToday={(dueNow?.minor ?? 0) > 0}
                             currency={
                               dueNow?.currency ??
@@ -2448,10 +2796,12 @@ export function CheckoutFlow({ view, countries }: { view: CheckoutView; countrie
                               purchase?.currency ??
                               null
                             }
+                            {...(isChange ? { onEditDetails: () => editDetails("card") } : {})}
                             {...(reactivate
                               ? { reactivateLabel: reactivateLabel(view.change?.preview) }
                               : {})}
                             preferNew={mustReauthorize}
+                            {...(view.pay_once_offer ? { payOnceOffer: view.pay_once_offer } : {})}
                             {...(buyer ? { prefill: buyer } : {})}
                             onDone={done}
                             onSessionEnded={() => setSessionEnded(true)}
@@ -2464,148 +2814,34 @@ export function CheckoutFlow({ view, countries }: { view: CheckoutView; countrie
                                 }
                               : {})}
                           />
-                        )}
-                      </div>
-                    ) : step === "details" ? (
-                      <DetailsStep
-                        customer={details}
-                        onDone={(prefill, saved) => {
-                          // Held for the gateway's own sheet — see `buyer`.
-                          setBuyer(prefill);
-                          // …and for the next visit to this step, which must show what the buyer just
-                          // typed rather than what the server rendered on page load.
-                          setDetails(saved);
-                          // Totals, tax and the consent sentence are priced from this address.
-                          router.refresh();
-                          const back = detailsReturnTo;
-                          setDetailsReturnTo(null);
-                          setDetailsReason(null);
-                          setDetailsNeedPhone(false);
-                          setStep(back ?? (isPurchase ? purchasePayStep : "card"));
-                        }}
-                        onCancel={
-                          detailsReturnTo
-                            ? () => {
-                                const back = detailsReturnTo;
-                                setDetailsReturnTo(null);
-                                setStep(back);
-                              }
-                            : undefined
-                        }
-                        isChange={isChange}
-                        lockEmail={view.customer_pinned ?? purchase?.customer_pinned ?? false}
-                        onSessionEnded={() => setSessionEnded(true)}
-                        countries={countries}
-                        fieldConfig={view.field_config ?? {}}
-                        postalFilled={view.postal_filled_fields}
-                        streetRequiredOutside={view.street_required_outside ?? null}
-                        {...(detailsReason ? { reason: detailsReason } : {})}
-                        requirePhone={detailsNeedPhone}
-                      />
-                    ) : step === "pay" && purchase ? (
-                      <div key="step-pay" className="sf-step flex flex-col gap-4">
-                        {detailsSummary}
-                        {onePage ? null : couponSection}
-                        <PurchasePayStep
-                          scope={scope}
-                          purchase={purchase}
-                          commit={commit}
-                          businessName={view.business.name}
-                          brandColor={view.business.brand_color}
-                          {...(buyer ? { prefill: buyer } : {})}
-                          onDone={done}
-                          onSaveMethod={() => setStep("card")}
-                          onSessionEnded={() => setSessionEnded(true)}
-                        />
-                      </div>
-                    ) : step === "confirm" ? (
-                      <div key="step-confirm" className="sf-step flex flex-col gap-4">
-                        {previewInRail ? null : changePreview}
-                        {onePage ? null : couponSection}
-                        <ConfirmChangeStep
-                          scope={scope}
-                          commit={commit}
-                          itemsUnchanged={view.change?.itemsUnchanged === true}
-                          {...(reactivation ? { reactivation } : {})}
-                          preview={view.change?.preview}
-                          tz={view.business.timezone}
-                          businessName={view.business.name}
-                          brandColor={view.business.brand_color}
-                          hasPaymentMethod={view.change?.hasPaymentMethod ?? false}
-                          paymentMethod={view.change?.paymentMethod}
-                          mandate={mandate}
-                          blocked={changeBlocked != null}
-                          onDone={done}
-                          onNeedCard={() => {
-                            setCardReturnTo("confirm");
-                            setStep("card");
-                          }}
-                          onEditDetails={() => editDetails("confirm")}
-                          onSessionEnded={() => setSessionEnded(true)}
-                        />
-                      </div>
-                    ) : (
-                      <div key="step-card" className="sf-step flex flex-col gap-4">
-                        {isChange ? (previewInRail ? null : changePreview) : detailsSummary}
-                        {onePage ? null : couponSection}
-                        <CardStep
-                          scope={scope}
-                          businessName={view.business.name}
-                          brandColor={view.business.brand_color}
-                          isChange={isChange}
-                          purchase={isPurchase}
-                          commit={commit}
-                          moneyDueToday={(dueNow?.minor ?? 0) > 0}
-                          currency={
-                            dueNow?.currency ??
-                            view.items[0]?.currency ??
-                            purchase?.currency ??
-                            null
-                          }
-                          {...(isChange ? { onEditDetails: () => editDetails("card") } : {})}
-                          {...(reactivate
-                            ? { reactivateLabel: reactivateLabel(view.change?.preview) }
-                            : {})}
-                          preferNew={mustReauthorize}
-                          {...(buyer ? { prefill: buyer } : {})}
-                          onDone={done}
-                          onSessionEnded={() => setSessionEnded(true)}
-                          {...(cardReturnTo
-                            ? {
-                                onBack: () => {
-                                  setCardReturnTo(null);
-                                  setStep(cardReturnTo);
-                                },
-                              }
-                            : {})}
-                        />
-                      </div>
-                    )}
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
 
-                <BotCheck />
+                  <BotCheck />
 
-                {/* Always mounted, opened only while the return leg is being challenged. */}
-                {returnChallenge.dialog}
+                  {/* Always mounted, opened only while the return leg is being challenged. */}
+                  {returnChallenge.dialog}
 
-                {live && dueNow ? (
-                  <PhonePayBar
-                    name={name}
-                    isChange={isChange}
-                    amount={money(dueNow.minor, dueNow.currency)}
+                  {live && dueNow ? (
+                    <PhonePayBar
+                      name={name}
+                      isChange={isChange}
+                      amount={money(dueNow.minor, dueNow.currency)}
+                    />
+                  ) : null}
+
+                  <StorefrontFooter
+                    business={view.business.name}
+                    supportEmail={view.business.support_email ?? null}
+                    website={view.business.website ?? null}
                   />
-                ) : null}
-
-                <StorefrontFooter
-                  business={view.business.name}
-                  supportEmail={view.business.support_email ?? null}
-                  website={view.business.website ?? null}
-                />
-              </div>
-            </OpenDetailsContext.Provider>
-          </ConsentContext.Provider>
-        </PoNumberContext.Provider>
+                </div>
+              </OpenDetailsContext.Provider>
+            </ConsentContext.Provider>
+          </PoNumberContext.Provider>
+        </CheckoutLogoContext.Provider>
       </CheckoutSessionContext.Provider>
     </BrandTheme>
   );
@@ -3271,34 +3507,112 @@ function CommitArea({ summary, children }: { summary?: string | null; children: 
     <div id="checkout-commit" className="flex flex-col gap-2 pt-1">
       {children}
       {summary ? <p className="text-center text-xs text-muted-foreground">{summary}</p> : null}
+      <ProviderBadge />
     </div>
   );
 }
 
-/** Is the step's own commit button on screen? False until it mounts. */
+/** Scroll to the page's end: the whole Pay button (and the footer under it) in view. */
+function scrollToEnd(): void {
+  // After the layout settles (the QR image, a refreshed total), so the end is the real end.
+  window.setTimeout(() => {
+    const page = document.scrollingElement ?? document.documentElement;
+    window.scrollTo({ top: page.scrollHeight, behavior: "smooth" });
+  }, 300);
+}
+
+/**
+ * The buyer is in an EMPTY field, about to type: the page must not scroll away from it. A
+ * filled field they have not left yet (the PIN code typed last) does not hold the scroll.
+ */
+function aboutToType(): boolean {
+  const el = document.activeElement;
+  return (
+    el instanceof HTMLInputElement &&
+    el.type !== "hidden" &&
+    el.type !== "checkbox" &&
+    el.value.trim() === ""
+  );
+}
+
+/**
+ * Is the step's own commit button, or the UPI QR that stands in for it, on screen? False
+ * until one mounts. Either one in view hides the phone bar, so the bar never covers it.
+ */
 function useCommitInView(): boolean {
   const [inView, setInView] = React.useState(false);
   React.useEffect(() => {
-    let io: IntersectionObserver | null = null;
-    const attach = () => {
-      const target = document.getElementById("checkout-commit");
-      if (!target) return false;
-      io = new IntersectionObserver(([e]) => setInView(Boolean(e?.isIntersecting)));
-      io.observe(target);
-      return true;
-    };
-    if (attach()) return () => io?.disconnect();
-    // The commit mounts once the details are saved: watch for it.
-    const mo = new MutationObserver(() => {
-      if (attach()) mo.disconnect();
+    const seen = new Map<Element, boolean>();
+    const io = new IntersectionObserver((entries) => {
+      for (const e of entries) seen.set(e.target, e.isIntersecting);
+      setInView([...seen.values()].some(Boolean));
     });
+    // Both mount later (the commit once the details are saved, the QR when it is shown).
+    const attach = () => {
+      for (const el of [
+        document.getElementById("checkout-commit"),
+        document.querySelector("[data-upi-qr]"),
+      ]) {
+        if (el && !seen.has(el)) {
+          seen.set(el, false);
+          io.observe(el);
+        }
+      }
+      for (const el of [...seen.keys()])
+        if (!el.isConnected) {
+          io.unobserve(el);
+          seen.delete(el);
+        }
+    };
+    attach();
+    const mo = new MutationObserver(attach);
     mo.observe(document.body, { childList: true, subtree: true });
     return () => {
       mo.disconnect();
-      io?.disconnect();
+      io.disconnect();
     };
   }, []);
   return inView;
+}
+
+/** A payment method row in the method box: a radio row, tinted faintly when selected. */
+const METHOD_OPTION =
+  "group/opt h-auto min-h-12 w-full flex-none items-start justify-start gap-3 rounded-none border-0 border-t border-border px-4 py-3 text-sm font-normal whitespace-normal text-foreground after:hidden first:border-t-0 hover:bg-muted/40 data-[state=active]:bg-primary/5! data-[state=active]:font-medium";
+
+/** A method row's name, with one line under it that says what it covers. */
+function MethodText({ label, hint }: { label: string; hint: string }) {
+  return (
+    <span className="flex min-w-0 flex-col text-left">
+      <span>{label}</span>
+      <span className="text-xs font-normal text-muted-foreground">{hint}</span>
+    </span>
+  );
+}
+
+/** The radio inside a method row: a thick brand ring when selected, as a native radio. */
+function MethodDot() {
+  return (
+    <span
+      aria-hidden
+      className="mt-0.5 size-4 shrink-0 rounded-full border border-muted-foreground/40 bg-card transition-[border] group-data-[state=active]/opt:border-[5px] group-data-[state=active]/opt:border-primary"
+    />
+  );
+}
+
+/** Takes the buyer to the first details field still missing, else to Payment. */
+function focusFirstMissingField() {
+  const form = document.getElementById("checkout-details");
+  const missing = form?.querySelector<HTMLElement>(
+    "input:invalid:not([type=hidden]), select:invalid, textarea:invalid",
+  );
+  // A styled select's native element is hidden: go to its field and its visible control.
+  const box = missing?.closest<HTMLElement>("[data-slot=field]") ?? missing?.parentElement;
+  const control = box?.querySelector<HTMLElement>(
+    "input:not([type=hidden]):not([aria-hidden=true]), button[role=combobox], button",
+  );
+  const target = box ?? document.getElementById("checkout-payment") ?? form;
+  target?.scrollIntoView({ block: "center", behavior: "smooth" });
+  control?.focus({ preventScroll: true });
 }
 
 /**
@@ -3308,15 +3622,29 @@ function useCommitInView(): boolean {
  * still missing, else to Payment. Hidden while the real button is in view: one Pay at a time.
  */
 function RailPayButton({ label }: { label: string }) {
+  // `> button`: the commit is a direct child; the UPI app buttons sit in a group before it.
   const commitInView = useCommitInView();
   // The real button's words ("Pay ₹117.00", "Continue to card details") and its busy spinner.
-  const [shown, setShown] = React.useState({ label, busy: false });
+  const [shown, setShown] = React.useState({ label, busy: false, qr: false });
   React.useEffect(() => {
     const read = () => {
-      const b = document.querySelector<HTMLButtonElement>("#checkout-commit button");
+      const b = document.querySelector<HTMLButtonElement>("#checkout-commit > button");
       const text = b?.textContent?.trim();
-      const next = { label: text || label, busy: Boolean(b?.querySelector(".animate-spin")) };
-      setShown((cur) => (cur.label === next.label && cur.busy === next.busy ? cur : next));
+      // UPI on the page is the way to pay: the rail names it, not the card button below it.
+      const upiLabel = document.querySelector("[data-upi-qr]")
+        ? "Scan the QR to pay"
+        : document.querySelector("[data-upi-qr-placeholder]")
+          ? "Pay with UPI"
+          : null;
+      const next = {
+        label: upiLabel ?? (text || label),
+        busy: Boolean(b?.querySelector(".animate-spin")),
+        // A UPI QR is the payment on screen: the button takes the buyer to it.
+        qr: document.querySelector("[data-upi-qr]") != null,
+      };
+      setShown((cur) =>
+        cur.label === next.label && cur.busy === next.busy && cur.qr === next.qr ? cur : next,
+      );
     };
     read();
     const mo = new MutationObserver(read);
@@ -3325,23 +3653,18 @@ function RailPayButton({ label }: { label: string }) {
   }, [label]);
   if (commitInView) return null;
   const go = () => {
-    const real = document.querySelector<HTMLButtonElement>("#checkout-commit button");
+    // A UPI QR is the payment on screen, below the fold: take the buyer to it.
+    const qr = document.querySelector<HTMLElement>("[data-upi-qr]");
+    if (qr) {
+      qr.scrollIntoView({ block: "center", behavior: "smooth" });
+      return;
+    }
+    const real = document.querySelector<HTMLButtonElement>("#checkout-commit > button");
     if (real && !real.disabled) {
       real.click();
       return;
     }
-    const form = document.getElementById("checkout-details");
-    const missing = form?.querySelector<HTMLElement>(
-      "input:invalid:not([type=hidden]), select:invalid, textarea:invalid",
-    );
-    // A styled select's native element is hidden: go to its field and its visible control.
-    const box = missing?.closest<HTMLElement>("[data-slot=field]") ?? missing?.parentElement;
-    const control = box?.querySelector<HTMLElement>(
-      "input:not([type=hidden]):not([aria-hidden=true]), button[role=combobox], button",
-    );
-    const target = box ?? document.getElementById("checkout-payment") ?? form;
-    target?.scrollIntoView({ block: "center", behavior: "smooth" });
-    control?.focus({ preventScroll: true });
+    focusFirstMissingField();
   };
   return (
     <Button
@@ -3372,6 +3695,7 @@ function PhonePayBar({
   if (hidden) return null;
   const go = () => {
     const target =
+      document.querySelector("[data-upi-qr]") ??
       document.getElementById("checkout-commit") ??
       document.getElementById("checkout-details") ??
       document.getElementById("checkout-payment");
@@ -3630,10 +3954,13 @@ function PurchaseTotal({ purchase }: { purchase: CheckoutPurchase }) {
 function PurchasePayStep({
   scope,
   purchase,
+  upiApps,
   commit,
   blocked = false,
   early,
   waitingForDetails = false,
+  qrEarly = false,
+  amountKey = null,
   savedDetails,
   businessName,
   brandColor,
@@ -3644,6 +3971,8 @@ function PurchasePayStep({
 }: {
   scope: string;
   purchase: CheckoutPurchase;
+  /** UPI on the page: RazorPay's public key and which devices get it (`upi_apps` on the view). */
+  upiApps: { key_id: string; phones: boolean; computers: boolean } | null;
   commit: CommitCopy;
   /** One page: the details above are not valid, so nothing can be paid yet. */
   blocked?: boolean;
@@ -3651,6 +3980,10 @@ function PurchasePayStep({
   early?: CheckoutView["early_payment"];
   /** Shown before the details are saved: Pay waits for them. */
   waitingForDetails?: boolean;
+  /** Saved without the name: the UPI QR may show now (Pay still waits for the details). */
+  qrEarly?: boolean;
+  /** The saved fields that set the amount: when they change, an open QR is made again. */
+  amountKey?: string | null;
   /** The saved details (also after a reload, when `prefill` is empty), for Stripe's confirm. */
   savedDetails?: CheckoutCustomerDetails | null;
   businessName: string;
@@ -3679,8 +4012,18 @@ function PurchasePayStep({
   React.useLayoutEffect(() => {
     latestBilling.current = stripeBilling(prefill, savedDetails);
   });
+  // After a reload `prefill` is empty while the details are saved: the provider (and a UPI
+  // payment the page starts) still needs the buyer's email and phone.
+  const payPrefill: BuyerPrefill | undefined =
+    prefill || savedDetails
+      ? {
+          ...prefill,
+          email: prefill?.email || savedDetails?.email || null,
+          contact: prefill?.contact || savedDetails?.address?.phone || null,
+        }
+      : undefined;
   const challenge = usePaymentChallenge({
-    ...(prefill ? { prefill } : {}),
+    ...(payPrefill ? { prefill: payPrefill } : {}),
     scope,
     businessName,
     brandColor,
@@ -3710,7 +4053,91 @@ function PurchasePayStep({
         }
       : {}),
   });
-  const busy = challenge.busy || checking;
+  // A QR waiting for its scan is not busy: Pay (a card or another method) stays live.
+  const busy = (challenge.busy && !challenge.upiQr) || checking;
+  /** The UPI apps this phone can pay through: their buttons show above Pay. */
+  const [upiAppsHere, setUpiAppsHere] = React.useState<UpiApp[]>([]);
+  const upiKey = free || stripeEarly ? null : (upiApps?.key_id ?? null);
+  /** App buttons on phones and the QR on computers are separate settings. */
+  const phoneKey = upiApps?.phones ? upiKey : null;
+  React.useEffect(() => {
+    if (!phoneKey) return;
+    let live = true;
+    void availableUpiApps(phoneKey).then((apps) => {
+      if (live) setUpiAppsHere(apps);
+    });
+    return () => {
+      live = false;
+    };
+  }, [phoneKey]);
+  const showUpi = upiAppsHere.length > 0 && phoneKey != null && !save;
+  /** A computer: the UPI QR shows on the page, by itself once the details are in. */
+  const [computer, setComputer] = React.useState(false);
+  React.useEffect(() => setComputer(!isPhone()), []);
+  const consentCtx = React.useContext(ConsentContext);
+  const showUpiQr = computer && upiKey != null && Boolean(upiApps?.computers) && !save;
+  /** UPI on the page: the buyer selects UPI or a card / another method with two tabs. */
+  const upiOnPage = (showUpi || showUpiQr) && !free;
+  const [method, setMethod] = React.useState<"upi" | "card">("upi");
+  const upiTab = upiOnPage && method === "upi";
+  /** The phone's app that Pay opens: the first one here until the buyer selects another. */
+  const [pickedApp, setPickedApp] = React.useState<UpiApp | null>(null);
+  const upiApp =
+    pickedApp && upiAppsHere.includes(pickedApp)
+      ? pickedApp
+      : (UPI_APPS.find((a) => upiAppsHere.includes(a.app))?.app ?? null);
+  /** The UPI tab's Pay cannot run yet: a phone waits for the details, a computer for its QR. */
+  const upiWaits = showUpi ? Boolean(blocked || waitingForDetails) : true;
+  const qrStarted = React.useRef(false);
+  /** The QR can be made: the details are saved, or saved early (all but the name). */
+  const qrReady = qrEarly || (!blocked && !waitingForDetails);
+  /** The amount fields the open QR was made for. */
+  const qrKey = React.useRef<string | null>(null);
+  /** The amount due the open QR was made for. */
+  const qrAmount = React.useRef<number | null>(null);
+  React.useEffect(() => {
+    // Boxes to tick first: the buyer starts the QR with its button once they are ticked.
+    if (consentCtx.recurringText || consentCtx.termsRequired) return;
+    if (!showUpiQr || method !== "upi" || !qrReady || qrStarted.current) return;
+    qrStarted.current = true;
+    qrKey.current = amountKey;
+    qrAmount.current = purchase.amount_due_minor;
+    void challenge.run({ upiQr: true });
+  }, [
+    showUpiQr,
+    method,
+    qrReady,
+    amountKey,
+    consentCtx.recurringText,
+    consentCtx.termsRequired,
+    challenge,
+  ]);
+  const qrShown = challenge.upiQr?.imageUrl ?? null;
+  /** A phone's UPI app buttons can be tapped: the details are saved. */
+  const tilesLive = showUpi && !blocked && !waitingForDetails;
+  React.useEffect(() => {
+    if (!tilesLive) return;
+    // The app buttons just turned on: bring them and Pay into view, as a new QR does.
+    if (aboutToType()) return;
+    scrollToEnd();
+  }, [tilesLive]);
+  React.useEffect(() => {
+    if (!qrShown) return;
+    // A new QR: bring it and Pay below it into view (not from an empty field the buyer is in).
+    if (aboutToType()) return;
+    scrollToEnd();
+  }, [qrShown]);
+  React.useEffect(() => {
+    // The QR is for a different amount now: the address moved the tax, or a coupon or a
+    // quantity moved the total. Close it, and make a new one if there is still an amount.
+    // (A code typed while the QR was open was showing the old QR under the new amount.)
+    if (!challenge.upiQr) return;
+    const addressMoved = amountKey != null && amountKey !== qrKey.current;
+    const amountMoved = qrAmount.current != null && purchase.amount_due_minor !== qrAmount.current;
+    if (!addressMoved && !amountMoved) return;
+    qrStarted.current = false;
+    challenge.upiQr.leave("cancel");
+  }, [amountKey, purchase.amount_due_minor, challenge.upiQr]);
   const pay = async () => {
     if (stripeEarly) {
       const api = stripeApi.current;
@@ -3724,14 +4151,18 @@ function PurchasePayStep({
         setChecking(false);
       }
     }
-    void challenge.run({});
+    // The QR is open: Pay closes it and opens the window on a card (`leave("other")`).
+    if (challenge.upiQr && !free) return challenge.upiQr.leave("other");
+    // The card tab: the window opens on a card (UPI has its own tab).
+    void challenge.run({}, undefined, upiOnPage ? { startOnCard: true } : undefined);
   };
   return (
     <StorefrontSection
       title="Payment"
       description={free ? undefined : <SecurePaymentNote business={businessName} />}
     >
-      {challenge.panel ?? (
+      {/* The QR sits inside this layout (above Pay), not in place of it. */}
+      {(challenge.upiQr ? null : challenge.panel) ?? (
         <div id="checkout-payment" className="flex flex-col gap-4">
           {stripeEarly ? (
             <DeferredStripeForm
@@ -3744,7 +4175,8 @@ function PurchasePayStep({
               billingFromPage
               onApi={onStripeApi}
             />
-          ) : (
+          ) : // UPI on the page: the method tabs below say how to pay.
+          upiOnPage ? null : (
             <p className="text-sm text-muted-foreground">
               {free
                 ? "You pay nothing for this purchase."
@@ -3761,14 +4193,122 @@ function PurchasePayStep({
             />
           ) : null}
           <ConsentBoxes />
-          {blocked ? (
+          {(blocked || waitingForDetails) && challenge.upiQr && !upiTab ? (
+            // The QR is payable now: only the card path waits for the rest of the details.
+            <p className="text-sm text-muted-foreground">
+              To pay with a card or another method, complete your details above.
+            </p>
+          ) : blocked ? (
             <DetailsBlockedNote />
-          ) : waitingForDetails ? (
+          ) : waitingForDetails && challenge.upiQr ? null : waitingForDetails ? (
             <p className="text-sm text-muted-foreground">
               Enter your details above. Then you can pay.
             </p>
           ) : null}
           <CommitArea summary={commit.summary}>
+            {upiOnPage ? (
+              // Wrapped: the sticky Pay bar mirrors `#checkout-commit > button`, which is Pay.
+              <div className="flex flex-col gap-3">
+                <p className="text-sm font-medium">
+                  Select how to pay {money(purchase.amount_due_minor, purchase.currency)}
+                </p>
+                {/* Both ways to pay show before any scroll: a card button under the UPI
+                    apps was not seen. */}
+                <Tabs
+                  value={method}
+                  onValueChange={(v) => {
+                    // Back on UPI after the card window closed the QR: make a new one.
+                    if (v === "upi" && !challenge.upiQr && !challenge.busy) {
+                      qrStarted.current = false;
+                    }
+                    setMethod(v === "card" ? "card" : "upi");
+                  }}
+                >
+                  {/* One box of radio rows: a pale segmented pill read as a filter. */}
+                  <TabsList
+                    variant="line"
+                    aria-label="Payment method"
+                    className="flex h-auto! w-full flex-col gap-0 overflow-hidden rounded-md border bg-card"
+                  >
+                    <TabsTrigger value="upi" className={METHOD_OPTION}>
+                      <MethodDot />
+                      <MethodText label="UPI" hint="Google Pay, PhonePe, Paytm or any UPI app" />
+                      <PaymentMark mark="upi" className="ml-auto h-4 w-8" />
+                    </TabsTrigger>
+                    <TabsTrigger value="card" className={METHOD_OPTION}>
+                      <MethodDot />
+                      <MethodText label="Card or other" hint="Debit card, credit card and more" />
+                      <span className="ml-auto flex gap-1">
+                        <PaymentMark mark="visa" className="h-4 w-6" />
+                        <PaymentMark mark="mastercard" className="h-4 w-6" />
+                        <PaymentMark mark="rupay" className="h-4 w-6" />
+                      </span>
+                    </TabsTrigger>
+                  </TabsList>
+                </Tabs>
+                {method === "card" ? (
+                  <p className="text-sm text-muted-foreground">
+                    Your payment provider opens over this page. You select how you pay there.
+                  </p>
+                ) : showUpi ? (
+                  <>
+                    <p className="text-sm text-muted-foreground">Select your UPI app.</p>
+                    {/* A tile selects the app; Pay below opens it. A tile that paid at once
+                        left the UPI tab with no Pay button, and buyers did not start. */}
+                    <div role="group" aria-label="UPI app" className="grid grid-cols-3 gap-2">
+                      {UPI_APPS.filter((a) => upiAppsHere.includes(a.app)).map(
+                        ({ app, label, mark }) => (
+                          <Button
+                            key={app}
+                            variant="outline"
+                            aria-pressed={upiApp === app}
+                            className={cn(
+                              "h-auto flex-col gap-1.5 px-1 py-3 whitespace-normal",
+                              upiApp === app &&
+                                "border-primary bg-primary/5 ring-1 ring-primary hover:bg-primary/5",
+                            )}
+                            onClick={() => setPickedApp(app)}
+                            disabled={busy}
+                          >
+                            <PaymentMark mark={mark} className="h-8 w-16" />
+                            <span className="text-center text-xs leading-tight font-medium">
+                              {label}
+                            </span>
+                          </Button>
+                        ),
+                      )}
+                    </div>
+                  </>
+                ) : challenge.upiQr ? (
+                  <div className="pb-2">
+                    <UpiQrPanel
+                      imageUrl={challenge.upiQr.imageUrl}
+                      closesAt={challenge.upiQr.closesAt}
+                      amount={money(purchase.amount_due_minor, purchase.currency)}
+                    />
+                  </div>
+                ) : challenge.busy && qrReady ? (
+                  <div className="pb-2">
+                    <UpiQrPlaceholder creating />
+                  </div>
+                ) : !qrReady ? (
+                  // Before the details: Pay below says what comes, the QR shows once they are in.
+                  <p className="text-sm text-muted-foreground">
+                    Scan a QR code with any UPI app. It shows when your details are complete.
+                  </p>
+                ) : (
+                  <Button
+                    variant="outline"
+                    size="lg"
+                    className="w-full"
+                    onClick={() => void challenge.run({ upiQr: true })}
+                    disabled={blocked || waitingForDetails || busy}
+                  >
+                    Show UPI QR code
+                  </Button>
+                )}
+              </div>
+            ) : null}
             {save && !free ? (
               <Button
                 onClick={onSaveMethod}
@@ -3778,7 +4318,34 @@ function PurchasePayStep({
               >
                 Continue to card details
               </Button>
+            ) : upiTab ? (
+              // The UPI tab ends in Pay too: the selected app on a phone; on a computer, until
+              // the QR replaces it. Before the details it looks off and takes the buyer to them.
+              showUpi || !qrReady ? (
+                <Button
+                  onClick={() => {
+                    if (upiWaits || !showUpi || !upiApp) return focusFirstMissingField();
+                    void challenge.run({}, undefined, { upiApp });
+                  }}
+                  aria-disabled={upiWaits || undefined}
+                  disabled={busy}
+                  className={cn(
+                    "h-auto min-h-10 w-full py-2 whitespace-normal",
+                    upiWaits && "opacity-50",
+                  )}
+                  size="lg"
+                >
+                  <BusyLabel busy={busy}>
+                    {busy
+                      ? commit.busy
+                      : `Pay ${money(purchase.amount_due_minor, purchase.currency)} with ${
+                          showUpi && upiApp ? upiAppLabel(upiApp) : "UPI"
+                        }`}
+                  </BusyLabel>
+                </Button>
+              ) : null
             ) : (
+              // On the card tab this is the payment: filled, with the amount.
               <Button
                 onClick={() => void pay()}
                 disabled={
@@ -3787,7 +4354,14 @@ function PurchasePayStep({
                 className="h-auto min-h-10 w-full py-2 whitespace-normal"
                 size="lg"
               >
-                <BusyLabel busy={busy}>{busy ? commit.busy : commit.label}</BusyLabel>
+                <BusyLabel busy={busy}>
+                  {busy
+                    ? commit.busy
+                    : upiOnPage
+                      ? // It opens the provider's window: the button says so (UPI has its own row).
+                        `Pay ${money(purchase.amount_due_minor, purchase.currency)} by card or other`
+                      : commit.label}
+                </BusyLabel>
               </Button>
             )}
           </CommitArea>
@@ -4386,6 +4960,8 @@ function DetailsStep({
   fieldConfig,
   postalFilled,
   streetRequiredOutside,
+  defaultCountry,
+  onEarlySave,
   reason,
   requirePhone = false,
 }: {
@@ -4441,10 +5017,25 @@ function DetailsStep({
   fieldConfig: NonNullable<CheckoutView["field_config"]>;
   /** A buyer outside this country must give address line 1 (the payment gateway's rule). */
   streetRequiredOutside?: string | null;
+  /** The country to start on when the buyer has none (India for a rupee checkout). */
+  defaultCountry?: string | null;
+  /**
+   * Save early, before the name, once everything else is valid (`partial`): a UPI QR can then
+   * show while the buyer types it. Called with the fields that set the amount, so a change to
+   * them makes a new QR.
+   */
+  onEarlySave?: (amountKey: string, early: boolean) => void;
 }) {
   const session = useCheckoutSession();
   /** The country selected in the address, for the tax ID's help and the street rule. */
-  const [country, setCountry] = useDefaultState<string>(customer?.address?.country ?? "");
+  const [country, setCountry] = useDefaultState<string>(
+    customer?.address?.country || defaultCountry || "",
+  );
+  /** The address the form starts from: the saved one, on the default country if it has none. */
+  const startAddress =
+    defaultCountry && !customer?.address?.country
+      ? { ...customer?.address, country: defaultCountry }
+      : (customer?.address ?? null);
   const streetNeeded = Boolean(
     streetRequiredOutside && country && country.toUpperCase() !== streetRequiredOutside,
   );
@@ -4523,12 +5114,16 @@ function DetailsStep({
         errors.email = "Enter a valid email address, for example name@example.com.";
       if (errors.email) list.push(errors.email);
     }
+    /** Problems with the name alone: an early save (`onEarlySave`) may go without it. */
+    const nameOnly: string[] = [];
     if (
       !nameHidden &&
       !String(fd.get("first_name") ?? "").trim() &&
       !String(fd.get("company") ?? "").trim()
-    )
+    ) {
       list.push("Enter the name to show on your invoices.");
+      nameOnly.push(list[list.length - 1]!);
+    }
     const countryValue = String(fd.get("country") ?? "").trim();
     if (!countryValue && state("billing.country") === "mandatory")
       list.push("Select your country.");
@@ -4548,8 +5143,10 @@ function DetailsStep({
       const lower = /^[A-Z][A-Z]/.test(name) ? name : name.charAt(0).toLowerCase() + name.slice(1);
       const verb = picked ? "Select" : "Enter";
       list.push(input.validity.valueMissing ? `${verb} ${lower}.` : `Check ${lower}.`);
+      if (input.name === "last_name" || input.name === "company")
+        nameOnly.push(list[list.length - 1]!);
     }
-    return { errors, list };
+    return { errors, list, onlyName: list.length > 0 && list.length === nameOnly.length };
   };
   const report = (form: HTMLFormElement) => {
     const { errors, list } = validate(form);
@@ -4569,10 +5166,11 @@ function DetailsStep({
       // Before the first save the form is still being filled: say nothing until a field
       // is left or Enter is pressed. After it, an edit that breaks the form shows at once,
       // and the commit below waits for it.
-      const { list } = validate(form);
+      const { list, onlyName } = validate(form);
       if (list.length > 0) {
         if (savedOnce) report(form);
         else onValidity?.(false);
+        if (onlyName && onEarlySave) void saveEarly(form);
         return;
       }
       setProblems(null);
@@ -4610,6 +5208,50 @@ function DetailsStep({
     },
     [],
   );
+  /** The details post, from the form's fields. */
+  const bodyOf = (fd: FormData) => {
+    const opt = (k: string) => {
+      const v = String(fd.get(k) ?? "").trim();
+      return v === "" ? undefined : v;
+    };
+    const country = opt("country")?.toUpperCase();
+    return {
+      ...(emailLocked ? {} : { email: String(fd.get("email") ?? "").trim() }),
+      address: {
+        line1: opt("line1"),
+        line2: opt("line2"),
+        line3: opt("line3"),
+        city: opt("city"),
+        state: opt("state"),
+        state_code: opt("state_code"),
+        postal_code: opt("postal_code"),
+        country,
+        first_name: opt("first_name"),
+        last_name: opt("last_name"),
+        company: opt("company"),
+        phone: opt("phone"),
+      },
+      tax_registration_number: opt("tax_registration_number"),
+    };
+  };
+  const lastEarly = React.useRef<string | null>(null);
+  /** Everything but the name is valid: save it, so the UPI QR can be made. */
+  const saveEarly = async (form: HTMLFormElement) => {
+    const body = bodyOf(new FormData(form));
+    const snapshot = JSON.stringify(body);
+    if (snapshot === lastEarly.current) return;
+    lastEarly.current = snapshot;
+    const res = await checkoutSetCustomerAction(session, { ...body, partial: true });
+    if (!res.ok) {
+      lastEarly.current = null;
+      if (res.error === NO_SESSION) onSessionEnded();
+      return;
+    }
+    onEarlySave?.(amountKeyOf(body.address), true);
+  };
+  /** The typed fields that set the amount (tax by place); the same on both saves. */
+  const amountKeyOf = (a: ReturnType<typeof bodyOf>["address"]) =>
+    [a.country, a.state_code, a.state, a.postal_code, a.line1].join("|");
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = e.currentTarget;
@@ -4693,6 +5335,7 @@ function DetailsStep({
      */
     const holder = [opt("first_name"), opt("last_name")].filter(Boolean).join(" ");
     setSavedOnce(true);
+    onEarlySave?.(amountKeyOf(bodyOf(fd).address), false);
     onDone(
       {
         name: holder || opt("company") || null,
@@ -4773,7 +5416,7 @@ function DetailsStep({
             form stays short enough to show Pay on a laptop screen. */}
         <AddressFields
           countries={countries}
-          value={customer?.address ?? null}
+          value={startAddress}
           requireContactName={!nameHidden}
           headings={false}
           collapseLine2
@@ -4920,11 +5563,17 @@ function CardStep({
   reactivateLabel: reactivateCta,
   preferNew,
   prefill,
+  payOnceOffer,
   onBack,
   onDone,
   onEditDetails,
   onSessionEnded,
 }: {
+  /**
+   * Card brands the gateway takes once but cannot charge automatically (`pay_once_offer`):
+   * the buyer may pay the first invoice with one and pay each next invoice by email.
+   */
+  payOnceOffer?: { brands: string[]; gateway_accounts?: Record<string, string[]> };
   /** What the committing button says, and the line under it. */
   commit: CommitCopy;
   /** One page: the details above are not valid, so nothing can be committed yet. */
@@ -4966,6 +5615,7 @@ function CardStep({
   /** Raised when the engine says the session is gone — terminal, so the parent takes over. */
   onSessionEnded: () => void;
 }) {
+  const logoUrl = React.useContext(CheckoutLogoContext);
   const embedded = useEmbed().origin != null;
   const [setup, setSetup] = React.useState<CheckoutVaultSetup | null>(null);
   const [starting, setStarting] = React.useState(false);
@@ -5191,17 +5841,43 @@ function CardStep({
     ? "We could not take your payment."
     : "We could not save your payment method.";
 
+  /** Brands the SELECTED gateway takes once but cannot charge automatically. */
+  const payOnceBrands =
+    selectedGateway && payOnceOffer?.gateway_accounts
+      ? payOnceOffer.gateway_accounts[selectedGateway]
+      : payOnceOffer?.brands;
+  /** A card that cannot pay automatically, offered as a one-time payment. */
+  const offersPayOnce =
+    (payOnceBrands?.length ?? 0) > 0 && activeMethodType === "card" && !isChange && !purchase;
+  /** Set when the gateway refused such a card for automatic payments: the offer is shown. */
+  const [payOnceBrand, setPayOnceBrand] = React.useState<string | null>(null);
+  /**
+   * The buyer closed the gateway's card sheet. Razorpay blocks an amex card for automatic
+   * payments inside that sheet and creates no payment, so a close may be that refusal.
+   */
+  const [closedCardSheet, setClosedCardSheet] = React.useState(false);
+  const payOnce = async (brand: string) => {
+    setSaving(true);
+    try {
+      await challenge.run({ payOnce: brand }, selectedGateway || undefined, { startOnCard: true });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const runEmbeddedCheckout = async (
     descriptor: RazorpayCheckoutDescriptor,
     paymentIntent?: string,
   ) => {
     const result = await openRazorpayCheckout(descriptor, {
       businessName,
+      logoUrl,
       description: vaultSetupDescription(descriptor.method),
       ...(prefill ? { prefill } : {}),
     });
     if (result.status === "dismissed") {
       clearPendingVaultSetup(scope);
+      if (offersPayOnce) setClosedCardSheet(true);
       return;
     }
     /**
@@ -5214,10 +5890,20 @@ function CardStep({
      * reported as "please try again". Cleared on a dismissal (they left) and on success
      * (it is spent); a failure keeps it, exactly as the redirect return leg does.
      */
-    if (result.status === "failed")
+    if (result.status === "failed") {
+      // A card this checkout takes once (amex): offer that instead of a plain refusal.
+      const brand =
+        offersPayOnce && result.paymentId
+          ? await checkoutCardCheckAction(scope, result.paymentId)
+          : null;
+      if (brand) {
+        clearPendingVaultSetup(scope);
+        return void setPayOnceBrand(brand);
+      }
       return void challenge.showRefusal(
         refusalMessage(failLead, result.message, "Try again, or use a different payment method."),
       );
+    }
     // A setup always names its payment; "unconfirmed" is only for a charge.
     if (result.status !== "authorized") return;
     setSaving(true);
@@ -5310,7 +5996,10 @@ function CardStep({
     // Embedded: every provider redirect goes to a new tab, as RazorPay's bank rail does.
     const bankRail = isRazorpay && activeMethodType === "bank_transfer";
     const strandedRail = bankRail || embedded;
-    const authTab = strandedRail ? window.open("", "_blank") : null;
+    // Only the bank rail always redirects. Opening a tab for any other setup left a blank one
+    // behind, and on a phone it took the buyer away from the card form; an embed's redirect
+    // shows its link below instead, which a browser never blocks.
+    const authTab = bankRail ? window.open("", "_blank") : null;
     challenge.showRefusal(null);
     setStarting(true);
     const res = await checkoutBeginSetupAction(
@@ -5466,11 +6155,12 @@ function CardStep({
             // Embedded: the provider's page never loads inside the frame, so it gets a tab.
             <Alert
               tone="info"
-              title={`Approve with ${awaitingMandate.provider ?? "your provider"} in the new tab`}
+              title={`Approve with ${awaitingMandate.provider ?? "your provider"} in a new tab`}
             >
               <p>
-                {awaitingMandate.provider ?? "Your provider"} opens in a new tab. Approve the
-                payment method there. Then return to this page and select Continue after approval.
+                Select Open {awaitingMandate.provider ?? "the approval page"}. It opens in a new
+                tab. Approve the payment method there. Then return to this page and select Continue
+                after approval.
               </p>
               <p className="mt-2">We did not charge you yet.</p>
             </Alert>
@@ -5486,7 +6176,7 @@ function CardStep({
           >
             {awaitingMandate.bank
               ? "Open your bank's authorization page"
-              : `Open ${awaitingMandate.provider ?? "the approval page"} again`}
+              : `Open ${awaitingMandate.provider ?? "the approval page"}`}
           </a>
           <div className="flex flex-wrap items-center gap-2">
             <Button onClick={finishMandate} disabled={saving || challenge.busy}>
@@ -5532,7 +6222,7 @@ function CardStep({
             value={selectedGateway}
             onValueChange={setSelectedGateway}
             aria-label="Pay with"
-            className="flex flex-col gap-2"
+            className={OPTION_LIST}
           >
             {gatewayChoices.map((g) => (
               <div
@@ -5541,17 +6231,7 @@ function CardStep({
                    in `method-choice.tsx`. Without it only the 16px radio and the label
                    text worked, on a box drawn to look like a button. */
                 onClick={() => setSelectedGateway(g.id)}
-                className={cn(
-                  "cursor-pointer rounded-md border px-3.5 py-3 transition-colors",
-                  selectedGateway === g.id
-                    ? /* Lighter than a top-level selection ring on purpose: when this
-                         renders nested inside "Add a new payment method" it is a
-                         sub-choice, not a sibling of it, and the full-strength ring
-                         used above is exactly what made the step read as three
-                         competing selections in the first place. */
-                      "border-primary/70 ring-1 ring-primary/30"
-                    : "hover:bg-muted/50",
-                )}
+                className={optionRow(selectedGateway === g.id, "cursor-pointer")}
               >
                 <RadioOption
                   value={g.id}
@@ -5675,6 +6355,16 @@ function CardStep({
           </BusyLabel>
         </Button>
       </CommitArea>
+      {offersPayOnce ? (
+        <PayOnceOffer
+          brand={payOnceBrand ?? payOnceBrands![0]!}
+          tone={payOnceBrand != null ? "refused" : closedCardSheet ? "asked" : "quiet"}
+          moneyDueToday={moneyDueToday}
+          busy={starting || saving || challenge.busy}
+          disabled={blocked}
+          onPay={(brand) => void payOnce(brand)}
+        />
+      ) : null}
     </>
   );
 
@@ -5734,7 +6424,7 @@ function CardStep({
               value={chosen}
               onValueChange={setChosen}
               aria-label="Pay with"
-              className="flex flex-col gap-2"
+              className={OPTION_LIST}
             >
               {saved.map((m) => {
                 const ceiling = m.mandate?.max_amount_minor ?? null;
@@ -5747,15 +6437,10 @@ function CardStep({
                   (!m.mandate?.currency || m.mandate.currency === debitCurrency) &&
                   expectedDebitMinor > ceiling;
                 return (
-                  <div
-                    key={m.id}
-                    className={cn(
-                      "rounded-md border px-3.5 py-3 transition-colors",
-                      chosen === m.id ? "border-primary ring-1 ring-primary" : "hover:bg-muted/50",
-                    )}
-                  >
+                  <div key={m.id} className={optionRow(chosen === m.id)}>
                     <RadioOption
                       value={m.id}
+                      iconEnd
                       /* The same mark the portal's saved rows wear, for the same reason:
                          at the moment of paying, a buyer picks their card by its logo. */
                       icon={(() => {
@@ -5804,12 +6489,7 @@ function CardStep({
                   </div>
                 );
               })}
-              <div
-                className={cn(
-                  "rounded-md border px-3.5 py-3 transition-colors",
-                  chosen === "new" ? "border-primary ring-1 ring-primary" : "hover:bg-muted/50",
-                )}
-              >
+              <div className={optionRow(chosen === "new")}>
                 <RadioOption value="new" label="Add a new payment method" />
                 {/* The provider + rail choosers belong to THIS option, not to the group it
                     sits in — nested here, the same way `method-choice.tsx` renders its own
@@ -5955,6 +6635,84 @@ function CardStep({
       <PaymentRefusal message={challenge.refusal} />
       {challenge.dialog}
     </StorefrontSection>
+  );
+}
+
+/**
+ * Pay the first invoice once with a card that cannot pay automatically (Razorpay: American
+ * Express). Shown under Pay; after the gateway refused such a card, shown as the answer.
+ */
+function PayOnceOffer({
+  brand,
+  tone,
+  moneyDueToday,
+  busy,
+  disabled,
+  onPay,
+}: {
+  brand: string;
+  /**
+   * quiet: under Pay. asked: the buyer closed the card sheet, which may have refused the card,
+   * so the offer stands out but stays a question. refused: the gateway named the card.
+   */
+  tone: "quiet" | "asked" | "refused";
+  moneyDueToday: boolean;
+  busy: boolean;
+  disabled: boolean;
+  onPay: (brand: string) => void;
+}) {
+  const name = brandLabel(brand);
+  const next = "After that, you pay each invoice yourself when it is due.";
+  const action = (
+    <Button
+      variant="outline"
+      onClick={() => onPay(brand)}
+      disabled={busy || disabled}
+      className="w-full"
+    >
+      <BusyLabel busy={busy}>
+        {moneyDueToday ? `Pay once with ${name}` : `Continue with ${name}`}
+      </BusyLabel>
+    </Button>
+  );
+  if (tone === "asked")
+    return (
+      <Alert tone="info" title={`Paying with ${name}?`}>
+        <div className="flex flex-col gap-3">
+          <p>
+            {name} cards cannot pay automatically.{" "}
+            {moneyDueToday
+              ? `You can pay this invoice with your ${name} card now. ${next}`
+              : `You can start without automatic payments. ${next}`}
+          </p>
+          {action}
+        </div>
+      </Alert>
+    );
+  if (tone === "refused")
+    return (
+      <Alert tone="warning" title={`${name} cards cannot pay automatically`}>
+        <div className="flex flex-col gap-3">
+          <p>
+            {moneyDueToday
+              ? `You can pay this invoice with your ${name} card now. ${next}`
+              : `You can start without automatic payments. ${next}`}{" "}
+            To pay automatically, use a different card.
+          </p>
+          {action}
+        </div>
+      </Alert>
+    );
+  return (
+    <div className="flex flex-col gap-2 rounded-xl border bg-muted p-3 text-sm">
+      <p className="font-medium">Paying with {name}?</p>
+      <p className="text-muted-foreground">
+        {name} cards cannot pay automatically.{" "}
+        {moneyDueToday ? "Pay this invoice once with your card. " : ""}
+        {next}
+      </p>
+      {action}
+    </div>
   );
 }
 

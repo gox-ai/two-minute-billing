@@ -3,7 +3,7 @@ title: Two dunning settings, and open checkouts on the invoice
 date: 2026-09-07
 type: Feature
 tags: Dunning, Invoicing
-summary: Retry behaviour and end-of-dunning behaviour are set separately, and an invoice shows the checkout waiting at the gateway.
+summary: Retry behavior and end-of-dunning behavior are set separately, and an invoice shows the checkout waiting at the gateway.
 ---
 
 **Dunning is two settings now.** What happens while an invoice is being retried and what happens

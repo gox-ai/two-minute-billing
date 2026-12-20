@@ -131,7 +131,6 @@ useBlogFeedLink();
               </h2>
               <p class="mt-3.5 leading-relaxed text-muted">{{ featured.description }}</p>
               <p class="mt-4 text-sm text-dimmed">
-                {{ BLOG_AUTHOR }} ·
                 <time :datetime="featured.date">{{ blogDate(featured.date) }}</time> ·
                 {{ featured.readingTime }} min read
               </p>
@@ -243,11 +242,7 @@ useBlogFeedLink();
       </section>
     </template>
 
-    <MkCta
-      :title="BLOG_CTA.title"
-      :description="BLOG_CTA.description"
-      :secondary="{ label: 'Talk to us', to: '/contact' }"
-    />
+    <MkCta :title="BLOG_CTA.title" :description="BLOG_CTA.description" />
   </div>
 </template>
 

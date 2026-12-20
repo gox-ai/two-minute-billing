@@ -223,7 +223,10 @@ export async function getRequestLog(
 ): Promise<{ row: RequestLogRow; related: RequestLogRelated } | null> {
   const uuid = requestIdToUuid(publicId);
   if (!uuid) return null;
-  return withTenant(organizationId, async (tx) => {
+  // The gateway read is on the system connection, so it runs after the tenant transaction
+  // ends: inside it, it would wait for a second pool connection while holding the first.
+  const after: { gateway?: () => Promise<Array<{ id: string; n: number }>> } = {};
+  const out = await withTenant(organizationId, async (tx) => {
     const conds = [eq(apiRequestLogs.id, uuid)];
     const mode = modeCondition(keyMode);
     if (mode) conds.push(mode);
@@ -263,7 +266,7 @@ export async function getRequestLog(
     const inWindow = (col: SQL) =>
       ours ? sql`true` : sql`${col} between ${from}::timestamptz and ${to}::timestamptz`;
 
-    const [ev, au, gw] = await Promise.all([
+    const [ev, au] = await Promise.all([
       tx
         .select({ id: events.publicId, n: sql<number>`count(*) over ()::int` })
         .from(events)
@@ -288,22 +291,28 @@ export async function getRequestLog(
         )
         .orderBy(asc(auditLogs.createdAt))
         .limit(RELATED_IDS),
-      // Platform-global table, no app-role grant: read on the system connection, scoped
-      // through this organization's businesses.
-      systemDb.execute(sql`
-        select g.id::text as id, count(*) over ()::int as n
-        from gateway_request_logs g
-        where g.trace_id = ${row.traceId}
-          and g.business_id in (select b.id from businesses b where b.organization_id = ${organizationId})
-          and ${inWindow(sql`g.created_at`)}
-        order by g.created_at
-        limit ${RELATED_IDS}`) as unknown as Promise<Array<{ id: string; n: number }>>,
     ]);
     related.events = { count: ev[0]?.n ?? 0, ids: ev.map((r) => r.id) };
     related.auditLogs = { count: au[0]?.n ?? 0, ids: au.map((r) => r.id) };
-    related.gatewayRequests = { count: gw[0]?.n ?? 0, ids: gw.map((r) => r.id) };
+    const traceId = row.traceId;
+    // Platform-global table, no app-role grant: read on the system connection, scoped
+    // through this organization's businesses.
+    after.gateway = () =>
+      systemDb.execute(sql`
+        select g.id::text as id, count(*) over ()::int as n
+        from gateway_request_logs g
+        where g.trace_id = ${traceId}
+          and g.business_id in (select b.id from businesses b where b.organization_id = ${organizationId})
+          and ${inWindow(sql`g.created_at`)}
+        order by g.created_at
+        limit ${RELATED_IDS}`) as unknown as Promise<Array<{ id: string; n: number }>>;
     return { row, related };
   });
+  if (out && after.gateway) {
+    const gw = await after.gateway();
+    out.related.gatewayRequests = { count: gw[0]?.n ?? 0, ids: gw.map((r) => r.id) };
+  }
+  return out;
 }
 
 /** Erasure: the customer's rows go with the customer (`clearPersonalData`). */

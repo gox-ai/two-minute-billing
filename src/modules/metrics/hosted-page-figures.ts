@@ -63,11 +63,27 @@ export interface RetentionRow {
   reasonCode: string | null;
   subscriptionId: string;
   createdAt: Date;
+  ruleId: string | null;
+  mrrMinor: number | null;
+  discountMrrMinor: number | null;
+  currency: string | null;
+  variant: string | null;
+  competitor: string | null;
+  /** `customer` or `staff` (0573). */
+  actor: string;
+  /** `offers_viewed`: the offer kinds shown; null before 0573. */
+  offers: string[] | null;
 }
 
 export interface CancellationSaves {
-  /** Every retention event in the window. */
+  /** Every offer taken and cancel in the window. */
   inWindow: RetentionRow[];
+  /** Cancel flows opened in the window (one per subscription per half hour). */
+  opened: number;
+  /** The `flow_started` rows behind `opened`. */
+  started: RetentionRow[];
+  /** Offers resolved for a customer in the window: the base of a rule experiment. */
+  viewed: RetentionRow[];
   /** Taken offers in the window whose subscription was NOT cancelled within SAVE_HOLD_DAYS. */
   saves: RetentionRow[];
   /** Cancels in the window that came after offers were shown, or that revoke a taken offer. */
@@ -99,6 +115,14 @@ export async function cancellationSaves(
         reasonCode: e.reasonCode,
         subscriptionId: e.subscriptionId,
         createdAt: e.createdAt,
+        ruleId: e.ruleId,
+        mrrMinor: e.mrrMinor,
+        discountMrrMinor: e.discountMrrMinor,
+        currency: e.currency,
+        variant: e.variant,
+        competitor: e.competitor,
+        actor: e.actor,
+        offers: e.offers,
       })
       .from(e)
       .where(
@@ -139,7 +163,12 @@ export async function cancellationSaves(
   );
   const denom = saves.length + lost.length;
   return {
-    inWindow: rows.filter((r) => inWindow(r.createdAt)),
+    inWindow: rows.filter(
+      (r) => r.kind !== "flow_started" && r.kind !== "offers_viewed" && inWindow(r.createdAt),
+    ),
+    viewed: rows.filter((r) => r.kind === "offers_viewed" && inWindow(r.createdAt)),
+    opened: rows.filter((r) => r.kind === "flow_started" && inWindow(r.createdAt)).length,
+    started: rows.filter((r) => r.kind === "flow_started" && inWindow(r.createdAt)),
     saves,
     lost,
     rateBps: denom > 0 ? Math.round((saves.length * 10000) / denom) : null,

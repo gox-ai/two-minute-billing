@@ -77,6 +77,38 @@ export function useReportInstrument(methodType: string) {
 }
 
 /**
+ * Official "powered by" badges, as each gateway publishes them (unaltered; see
+ * `public/brands/README.md`). Keyed by the provider name the payment step reports. A gateway
+ * without a published badge shows nothing: its name is already in `SecurePaymentNote`.
+ */
+const PROVIDER_BADGES: Record<string, { src: string; alt: string; width: number; height: number }> =
+  {
+    Stripe: {
+      src: "/brands/powered-by-stripe.svg",
+      alt: "Powered by Stripe",
+      width: 106,
+      height: 24,
+    },
+  };
+
+/** Under the Pay button: the badge of the gateway that takes this payment, when it has one. */
+export function ProviderBadge() {
+  const provider = React.useContext(ProviderValue);
+  const badge = provider ? PROVIDER_BADGES[provider] : undefined;
+  if (!badge) return null;
+  return (
+    // eslint-disable-next-line @next/next/no-img-element -- a static local SVG, shown as published.
+    <img
+      src={badge.src}
+      alt={badge.alt}
+      width={badge.width}
+      height={badge.height}
+      className="mx-auto block"
+    />
+  );
+}
+
+/**
  * The secure-payment line under a Payment heading, where the buyer types the card. Names the
  * provider once the payment step reports it.
  */

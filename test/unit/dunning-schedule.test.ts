@@ -5,6 +5,7 @@ import {
   DUNNING_RETRY_DAYS,
   MAX_ATTEMPTS,
   resolveDunningConfig,
+  initialDunningConfig,
   dunningAppliesTo,
   dunningPeriodEndsAt,
   DEFAULT_DUNNING_CONFIG,
@@ -465,6 +466,22 @@ describe("dunning scope", () => {
         { hasSubscription: true, subscriptionStatus: "active" },
       ),
     ).toBe(false);
+  });
+});
+
+describe("late payment of an exhausted invoice", () => {
+  const late = (final_action: unknown) =>
+    resolveDunningConfig({ dunningConfig: { final_action } }).finalAction.onLatePayment;
+  it("unset or malformed keeps the end action; only restore undoes it", () => {
+    expect(resolveDunningConfig(null).finalAction.onLatePayment).toBe("keep");
+    expect(late({ invoice: "not_paid", subscription: "pause" })).toBe("keep");
+    expect(late({ subscription: "pause", on_late_payment: "undo" })).toBe("keep");
+    expect(late({ subscription: "pause", on_late_payment: "restore" })).toBe("restore");
+  });
+  it("a new person-created business starts with restore", () => {
+    const cfg = initialDunningConfig({ hasOperator: true });
+    expect(resolveDunningConfig({ dunningConfig: cfg }).finalAction.onLatePayment).toBe("restore");
+    expect(initialDunningConfig({ hasOperator: false })).toBeUndefined();
   });
 });
 

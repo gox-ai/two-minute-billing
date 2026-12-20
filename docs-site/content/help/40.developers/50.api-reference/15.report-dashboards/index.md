@@ -1,5 +1,5 @@
 ---
-title: "Report dashboards"
+title: "Report dashboards API"
 description: "A named, saved arrangement of reports."
 seo:
   title: "Report dashboards API reference"

@@ -8,6 +8,7 @@
  * form's wording changes. `plain: true` marks a field the dashboard has no control for.
  */
 import type { RouteResult } from "@/modules/assistant-tools/route-call";
+import { moneyLocale } from "@/platform/currency";
 
 type Body = Record<string, unknown>;
 type Get = (rel: string) => Promise<RouteResult>;
@@ -80,7 +81,10 @@ export function money(minor: number, currency: string): string {
   const digits = ZERO_DECIMAL.includes(currency.toUpperCase()) ? 0 : 2;
   const v = minor / 10 ** digits;
   try {
-    return v.toLocaleString("en-US", { style: "currency", currency: currency.toUpperCase() });
+    return v.toLocaleString(moneyLocale(currency), {
+      style: "currency",
+      currency: currency.toUpperCase(),
+    });
   } catch {
     return `${v.toFixed(digits)} ${currency.toUpperCase()}`;
   }
@@ -260,6 +264,8 @@ const CANCEL_WHEN = {
 };
 const CANCEL_REASONS: Record<string, string> = {
   pricing_high: "Pricing was high",
+  switched_competitor: "Switched to another product",
+  missing_features: "Missing features I need",
   pausing_will_return: "Pausing, will come back",
   complicated_to_use: "Complicated to use",
   product_has_issues: "Product has issues",
@@ -497,6 +503,14 @@ const FIELDS: Record<string, FieldText> = {
   },
   object: { label: "Record", plain: true },
   embed_origin: { label: "Shown inside website", plain: true },
+  // Cancel-flow override on a portal link; the dashboard has no control for it.
+  retention: { label: "Cancel offers", plain: true },
+  "retention.skip_offers": {
+    label: "Cancel offers",
+    plain: true,
+    options: onOff("Hide the offers when the customer cancels", "Show the offers"),
+  },
+  "retention.coupon": { label: "Discount offered at cancel", plain: true },
 
   // emails and payment requests
   type: {
@@ -1021,6 +1035,7 @@ const OP_FIELDS: Record<string, Record<string, FieldText>> = {
         update_card: "Update the payment method",
         change_plan: "Change the plan",
         cancel_subscription: "Cancel the subscription",
+        cancel_flow: "Only the cancel steps",
       },
     },
   },

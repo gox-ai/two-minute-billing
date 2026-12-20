@@ -1160,6 +1160,36 @@ Known live findings:
   UPI Autopay is scriptable (see `verify:razorpay-live`); only its *card* rail needs the merchant flag.
 
 ## Changelog
+- **2026-12-10** — `stripe` 22.2.2 → 23.3.0: requests and new webhook endpoints use API
+  version `2026-11-18.endive`. `payment_method_types` is no longer writable, so intents send
+  `allowed_payment_method_types`; a Charge's card `mandate` may be an object. Webhook-version
+  fixtures re-captured by `scripts/capture-stripe-version-fixtures.ts` (run it on the next bump);
+  dahlia is now a version below ours, so dahlia endpoints' money events are read by id.
+- **2026-12-09** — RazorPay UPI QR (`CreateIntentInput.upiQr`): a single-use, fixed-amount QR from
+  the QR Codes API (`POST /payments/qr_codes`, closes in 15 min or at our intent's expiry) stands in
+  for the order; its `qr_…` id is the intent's id. `BuyerAuthorization` gains `mode: 'upi_qr'`
+  (`upiQr: { imageUrl, closesAt }`). Payments are read from `/payments/qr_codes/{id}/payments`
+  (fetchIntent, consume: RazorPay captures at once, so consume reports the capture). New optional
+  `PaymentProvider.closeIntent` closes an open QR. `qr_code.credited` is subscribed and maps to
+  `charge.succeeded` correlated on the QR.
+- **2026-12-09** — RazorPay: `browserPublishableKey()` returns the key id (already public), and a
+  one-off order's `checkout` descriptor carries `amountMinor` + `currency`, so the page can start a
+  UPI app payment itself (`upi_app_buttons`).
+- **2026-12-07 (load-test follow-up)** — In flight defaults to rps × 6 (`IN_FLIGHT_PER_RPS`; rule: in flight
+  ≥ rps × p95 charge latency, so the rate stays the binding limit); the unsourced Stripe 25/50 default
+  is gone, and `GATEWAY_ACCOUNT_LIMITS` takes `key=rps` or `key=rps/in-flight`. A billing-clock
+  charge with no slot after `GATEWAY_ACCOUNT_DEFER_AFTER_MS` (2 s) is DEFERRED by
+  `GATEWAY_ACCOUNT_DEFER_MS` (10 s, +50% jitter) with nothing booked, instead of charging past the
+  limit. Only a limiter error and a person-paced charge (after `MAX_WAIT`, or at shutdown) go
+  ahead without a slot; at shutdown a clock charge defers at once (a deploy sent 156 past the limit).
+- **2026-12-07** — `account-limit.ts` (0589, `GATEWAY_ACCOUNT_LIMIT`, default off): one limit per gateway
+  account shared by every process — requests/s (GCRA `next_at` in `gateway_account_limits`) and in
+  flight (leased rows in `gateway_account_slots`, freed when the lease ends). Two statements per
+  charge. `chargeWithMethod` waits for a slot before it books the attempt; no slot within
+  `GATEWAY_ACCOUNT_MAX_WAIT_MS`, or a limiter error, charges without one (logged). A logged 429
+  (`onGatewayRateLimited` in `providers/http.ts`) pushes the account out by Retry-After, else
+  `GATEWAY_ACCOUNT_429_BACKOFF_MS`. Stripe 25/s, 50 in flight; others the `_DEFAULT` pair;
+  `GATEWAY_ACCOUNT_LIMITS` overrides by gateway key or `gwa_` id. Gate: `gateway-account-limit`.
 - **2026-12-02** — Optional `PaymentProvider.browserPublishableKey()` (Stripe): the browser key for a
   card form that mounts before an intent exists (`payment_form_early`).
 - **2026-12-02** — `countryBoundMethods` (catalogue) + `methodReachesPayer`: UPI, bank mandates
@@ -3344,6 +3374,7 @@ Known live findings:
   Cashfree's synchronous controlled-flow `FAILED` reads the payment's reason. PayU disputes stay
   `unknown` (unsigned, and `txn_id` is PayU's id): an open decision in PROGRESS.
 
+- **2026-12-07** — `gatewayAddressRulesByBusiness` is memoized per request on the hosted checkout.
 
 ## Wallet domains (Apple Pay, Google Pay, Link) — 2026-09-05
 

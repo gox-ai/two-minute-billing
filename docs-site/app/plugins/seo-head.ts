@@ -36,7 +36,9 @@ export default defineNuxtPlugin(() => {
     addRouteMiddleware(
       "tm-page-seo",
       async (to) => {
-        const page: PageSeo = { path: to.path, ...all[to.path] };
+        // "/product/" and "/product" are one page; the dates are keyed without the slash.
+        const key = to.path.length > 1 ? to.path.replace(/\/+$/, "") : to.path;
+        const page: PageSeo = { path: to.path, ...all[key] };
         if (to.path === "/help" || to.path.startsWith("/help/")) {
           const doc = await queryCollection("docs").path(to.path).select("meta").first();
           const robots = (doc?.meta as Record<string, unknown> | undefined)?.robots;
@@ -94,7 +96,7 @@ export default defineNuxtPlugin(() => {
       node.publisher = orgRef;
       node.author = orgRef;
       const d = dates.value?.path === path ? dates.value : null;
-      if (d?.p && !node.datePublished) node.datePublished = d.p;
+      delete node.datePublished; // last-updated only (owner, 2026-12-16)
       if (d?.m && !node.dateModified) node.dateModified = d.m;
     } else if (types.includes("BreadcrumbList") && Array.isArray(node.itemListElement)) {
       const items = node.itemListElement as Record<string, unknown>[];

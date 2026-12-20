@@ -6,6 +6,7 @@ import { getCancellationAnalytics } from "@/lib/api/cancellation-analytics";
 import { requirePermission } from "@/lib/session";
 import { modelEmptyState } from "@/components/reports/model-empty-state";
 import { PageHeader } from "@/components/page-header";
+import { Button } from "@/components/ui/button";
 import { Block, Grid, Stack } from "@/components/analytics/layout";
 import { RecordCard, Row } from "@/components/patterns/record-page";
 import { ZoneHeading, ZoneMeta } from "@/components/analytics/home/zone";
@@ -169,6 +170,11 @@ export default async function CancellationsPage({
       title="Cancellations"
       description="What cancellations cost, why customers left, and how long they stayed."
       breadcrumbs={reportCrumbs(biz, business?.name, "Cancellations")}
+      actions={
+        <Button asChild variant="outline" size="sm">
+          <Link href={`/businesses/${biz}/reports/retention`}>See what the cancel flow saved</Link>
+        </Button>
+      }
     />
   );
   // The period heading carries the filters, as Home's Performance zone carries its picker.

@@ -4,6 +4,7 @@ import * as React from "react";
 import { CreditCard, Landmark, Wallet } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { RadioGroup, RadioOption } from "@/components/ui/radio-group";
+import { OPTION_LIST, optionRow } from "@/components/ui/option-list";
 import { PaymentMark } from "@/components/brand/payment-mark";
 import { Glyph } from "./chrome";
 import { cardNetworksHint, railsForCurrency } from "./storefront-text";
@@ -242,7 +243,7 @@ export function MethodTypeChoice({
         value={value}
         onValueChange={(v) => onValueChange(v as MethodType)}
         aria-label="Pay future invoices from"
-        className="flex flex-col gap-2"
+        className={OPTION_LIST}
       >
         {options.map(({ value: option, label, hint, icon }) => {
           const selected = value === option;
@@ -265,29 +266,9 @@ export function MethodTypeChoice({
                * so the click bubbling up from the radio itself is harmless.
                */
               onClick={() => onValueChange(option)}
-              className={cn(
-                "cursor-pointer rounded-md border px-3.5 py-3 transition-colors",
-                /**
-                 * A LIGHTER ring than a top-level choice, because this group is always a
-                 * SUB-group.
-                 *
-                 * Both consumers nest it: checkout renders it inside the "Add a new payment
-                 * method" row, and the portal's add-card flow does the same. At full
-                 * `ring-primary` it painted with exactly the weight of the row that OWNS it,
-                 * so the screen showed two (and with the provider group, three) selection
-                 * rings stacked vertically with nothing saying the lower ones exist because
-                 * of the upper one — reported by the user looking at the step, and visible
-                 * in the portal screenshot taken 2026-09-01.
-                 *
-                 * Matches the weight the sibling "Payment provider" sub-group now uses in
-                 * checkout-flow.tsx, so the two nested groups read as one level together.
-                 * The token stays `--primary` (never a hardcoded palette step, per the ui
-                 * skill); only its alpha changes, so both themes follow automatically.
-                 */
-                selected ? "border-primary/70 ring-1 ring-primary/30" : "hover:bg-muted/50",
-              )}
+              className={optionRow(selected, "cursor-pointer")}
             >
-              <RadioOption value={option} label={label} hint={hint} icon={icon} />
+              <RadioOption value={option} label={label} hint={hint} icon={icon} iconEnd />
               {selected && notice ? <div className="mt-3">{notice}</div> : null}
             </div>
           );

@@ -5,10 +5,11 @@
  */
 import { sql } from "drizzle-orm";
 import { notificationQueue } from "@db/schema";
-import { afterCommit, systemDb, type Tx } from "@/platform/db";
+import { afterCommit, type Tx } from "@/platform/db";
 import { createLogger } from "@/platform/logger";
 import type { NotificationKind } from "./catalogue";
 import type { NotificationPayload } from "./facts";
+import { coalesce, enqueueKeyedJob } from "@/platform/coalesce";
 
 const log = createLogger("notifications.enqueue");
 
@@ -43,26 +44,19 @@ export async function enqueueNotification(tx: Tx, input: EnqueueInput): Promise<
   return true;
 }
 
-let nudging: Promise<void> | null = null;
-let nudgeAgain = false;
-/** One nudge in flight per process; a request made meanwhile folds into one more after it. */
+/**
+ * One nudge in flight per process, at most one per 250 ms: every nudge upserts the same job row,
+ * so requests made meanwhile fold into one more after the gap. The minute drain is the backstop.
+ */
 function requestNudge(): void {
-  if (nudging) {
-    nudgeAgain = true;
-    return;
-  }
-  nudging = (async () => {
-    do {
-      nudgeAgain = false;
-      try {
-        await systemDb.execute(sql`select public.app_nudge_notifications()`);
-      } catch (e) {
-        log.warn("notification nudge failed; the minute drain will pick it up", {
-          event: "notification_nudge_failed",
-          error: (e as Error)?.message,
-        });
-      }
-    } while (nudgeAgain);
-    nudging = null;
-  })();
+  coalesce("notification_queue_nudge", 250, async () => {
+    try {
+      await enqueueKeyedJob("notification_queue_nudge", sql`public.app_nudge_notifications()`);
+    } catch (e) {
+      log.warn("notification nudge failed; the minute drain will pick it up", {
+        event: "notification_nudge_failed",
+        error: (e as Error)?.message,
+      });
+    }
+  });
 }

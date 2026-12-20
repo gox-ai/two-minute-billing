@@ -261,21 +261,32 @@ function periodsForStore(k: ItemConstraintInput) {
  * Fill `periodPriceIds` on every period-limited constraint in `stack`: the prices among
  * `lines` whose (interval, interval_count) is one of the constraint's periods.
  */
+/** A price's billing period, keyed by its public id. */
+export interface PeriodPrice {
+  id: string;
+  interval: string | null;
+  count: number;
+}
+
 async function resolvePeriodScope(
   tx: Tx,
   businessId: string,
   stack: StackCoupon[],
   lines: DiscountLine[],
+  /** The lines' prices, already read: skips the read. */
+  known?: ReadonlyArray<PeriodPrice>,
 ): Promise<void> {
   const limited = stack.flatMap((c) => c.constraints ?? []).filter((k) => k.billingPeriods?.length);
   if (limited.length === 0) return;
   const ids = [...new Set(lines.map((l) => l.pricePublicId).filter((v): v is string => !!v))];
-  const rows = ids.length
-    ? await tx
-        .select({ id: prices.publicId, interval: prices.interval, count: prices.intervalCount })
-        .from(prices)
-        .where(and(eq(prices.businessId, businessId), inArray(prices.publicId, ids)))
-    : [];
+  const rows = known
+    ? [...new Map(known.filter((r) => ids.includes(r.id)).map((r) => [r.id, r])).values()]
+    : ids.length
+      ? await tx
+          .select({ id: prices.publicId, interval: prices.interval, count: prices.intervalCount })
+          .from(prices)
+          .where(and(eq(prices.businessId, businessId), inArray(prices.publicId, ids)))
+      : [];
   for (const k of limited) {
     k.periodPriceIds = rows
       .filter((r) =>
@@ -1222,8 +1233,10 @@ export async function findCouponByCode(input: {
   organizationId: string;
   businessId: string;
   code: string;
+  /** The caller's open transaction (same organization). */
+  tx?: Tx;
 }): Promise<typeof coupons.$inferSelect | null> {
-  return withTenant(input.organizationId, async (tx) => {
+  return withTenantTx(input.organizationId, input.tx, async (tx) => {
     const [setCode] = await tx
       .select()
       .from(couponSetCodes)
@@ -1381,13 +1394,14 @@ export async function refusePendingCouponCodes(
       organizationId: input.organizationId,
       businessId: input.businessId,
       code,
+      tx,
     });
     if (c && input.attached?.includes(code)) {
       out.push(c);
       continue;
     }
     if (!c || c.active === false) continue;
-    now ??= await businessWallClock(input.businessId);
+    now ??= await businessWallClock(input.businessId, tx);
     const refusal =
       couponUsableRefusal(c, now) ??
       (input.customerId || input.email
@@ -1510,6 +1524,14 @@ export async function assertCouponMatchesAnItem(
     );
 }
 
+/** Item constraints of the given coupons, in one read. */
+export function couponConstraintRows(tx: Tx, couponIds: string[]) {
+  return tx
+    .select()
+    .from(couponItemConstraints)
+    .where(inArray(couponItemConstraints.couponId, couponIds));
+}
+
 /**
  * For each item-scoped coupon, the indexes of `items` it discounts — the rule billing
  * uses, so MRR nets a coupon only against the items an invoice would discount.
@@ -1523,13 +1545,17 @@ export async function couponItemIndexes(
     productPublicId: string | null;
     pricePublicId: string | null;
   }>,
+  /** Read once for a page (`couponConstraintRows`) and the items' prices: skips both reads. */
+  pre?: {
+    constraints: ReadonlyArray<typeof couponItemConstraints.$inferSelect>;
+    prices: ReadonlyArray<PeriodPrice>;
+  },
 ): Promise<Map<string, number[]>> {
   const out = new Map<string, number[]>();
   if (couponIds.length === 0) return out;
-  const rows = await tx
-    .select()
-    .from(couponItemConstraints)
-    .where(inArray(couponItemConstraints.couponId, couponIds));
+  const rows = pre
+    ? pre.constraints.filter((r) => couponIds.includes(r.couponId))
+    : await couponConstraintRows(tx, couponIds);
   const stack: StackCoupon[] = couponIds.map((id) => ({
     appliedCouponId: id,
     couponPublicId: id,
@@ -1539,7 +1565,7 @@ export async function couponItemIndexes(
     createdAt: new Date(0),
   }));
   const lines = items.map((it, index) => ({ index, amountMinor: 0n, ...it }));
-  await resolvePeriodScope(tx, businessId, stack, lines);
+  await resolvePeriodScope(tx, businessId, stack, lines, pre?.prices);
   for (const c of stack)
     out.set(
       c.appliedCouponId,
@@ -1877,7 +1903,7 @@ export async function redeemCouponsForInvoice(
   tx: Tx,
   input: InvoiceCouponInput,
 ): Promise<StackCoupon[]> {
-  const now = input.now ?? (await businessWallClock(input.businessId));
+  const now = input.now ?? (await businessWallClock(input.businessId, tx));
   const ctx: RedeemContext = { ...input, now };
   const out: StackCoupon[] = [];
   const seen = new Set<string>();
@@ -1906,7 +1932,7 @@ export async function priceCouponCodesForInvoice(
   tx: Tx,
   input: InvoiceCouponInput,
 ): Promise<StackCoupon[]> {
-  const now = input.now ?? (await businessWallClock(input.businessId));
+  const now = input.now ?? (await businessWallClock(input.businessId, tx));
   const ctx: RedeemContext = { ...input, now };
   const out: StackCoupon[] = [];
   const seen = new Set<string>();

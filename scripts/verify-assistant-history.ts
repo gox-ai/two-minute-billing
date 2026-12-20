@@ -438,15 +438,15 @@ ok(
     last.question?.text === "Which one?",
 );
 ok(
-  "H5 record cards only from tools the reader's role can use",
-  JSON.stringify(last.data?.map((d: { name: string }) => d.name)) === '["get_customer"]',
+  "H5 a shared chat is text only: no record cards, even for a reader who could open them",
+  Array.isArray(last.data) && last.data.length === 0 && last.content === "Here are the records.",
 );
 const ownerView = (await req("GET", `/auth/assistant/shared/${c3}`, ownerCookie)).json<{
   messages: Array<Record<string, any>>;
 }>();
 ok(
-  "H6 a reader with invoices:view sees the invoice card too",
-  ownerView.messages.at(-1)?.data?.length === 2,
+  "H6 an owner reading their own shared chat gets no cards on the shared route either",
+  ownerView.messages.at(-1)?.data?.length === 0,
 );
 const outsiderSeen = await req("GET", `/auth/assistant/shared/${c3}`, outsiderCookie);
 const wrongBiz = await req(

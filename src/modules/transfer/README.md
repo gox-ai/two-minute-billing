@@ -113,6 +113,14 @@ None.
 - Requires an `all`-mode key / portal admin (spans both partitions).
 
 ## Changelog
+
+- **2026-12-11** — **Sample data in the business's currency, and a clear refusal.** The sample
+  prices use the business's default currency (they were always USD, which a single-currency
+  gateway could not charge). Deleting or re-creating sample data while a subscription uses a
+  sample price (a "See it work" test checkout) is refused with 409 `sample_data_in_use` and a next
+  step, instead of a foreign-key error. `verify:business-setup` §G.
+- **2026-12-07** — `transfer_run` queues at the backlog priority (20, `platform/job-priority.ts`; the SQL
+  wrapper in 0590), behind renewals. Gate: `job-priority`.
 - **2026-12-02** — The finished-copy email uses the branded operator layout: Copied / Failed / Not copied as a facts panel and a "View each item" button. Subject and idempotency key did not change.
 - **2026-07-06** — As-built baseline documented (post clone-program phases 0→H).
 - **2026-08-05** — The `tax_rates` section now copies the whole FOUR-LEVEL tax configuration —

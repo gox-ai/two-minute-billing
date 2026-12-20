@@ -5,13 +5,14 @@
  *
  * `max_minor`: a grant above it is refused. `alert_above_minor`: a grant above it is allowed,
  * written to the audit log, and sent as the "Large free credit grant" notification.
- * Unset means no limit and no alert, which is the behaviour before this setting.
+ * A currency with nothing set uses the default in `grant-limit-defaults.ts` (2026-12-14).
  */
 import { eq } from "drizzle-orm";
 import { businesses, customers, type BusinessCreditConfig } from "@db/schema";
 import { type Tx } from "@/platform/db";
 import { formatMoney } from "@/platform/currency";
 import { formatSteps } from "./units";
+import { effectiveGrantLimit } from "./grant-limit-defaults";
 import { writeAuditLog } from "@/modules/audit/service";
 import { enqueueNotification } from "@/modules/notifications/enqueue";
 
@@ -22,15 +23,12 @@ export interface GrantLimit {
   alertAboveMinor: number | null;
 }
 
-/** Pure: the limit for one currency. Absent or malformed → none. */
+/** Pure: the limit for one currency. A field not set, or malformed, takes the default. */
 export function grantLimitFor(
   cfg: BusinessCreditConfig | null | undefined,
   currency: string,
 ): GrantLimit {
-  const l = cfg?.grant_limits?.[currency.toUpperCase()];
-  const num = (v: unknown) =>
-    typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null;
-  return { maxMinor: num(l?.max_minor), alertAboveMinor: num(l?.alert_above_minor) };
+  return effectiveGrantLimit(cfg?.grant_limits?.[currency.toUpperCase()], currency);
 }
 
 const KIND_LABEL: Record<GrantKind, string> = {

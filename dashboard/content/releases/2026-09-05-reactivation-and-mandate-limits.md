@@ -10,7 +10,7 @@ summary: Choose whether reactivation requires a payment, and see at create time 
 payment first is now a setting, so the rule can match how you actually sell.
 
 **A mandate limit is flagged at create time.** When a subscription's amount would exceed what the
-customer's mandate is authorised to carry, the create screen says so — while it is still a decision,
+customer's mandate is authorized to carry, the create screen says so — while it is still a decision,
 rather than at the first renewal.
 
 The reactivation preview also shows the same totals the invoice will carry, so the number you approve

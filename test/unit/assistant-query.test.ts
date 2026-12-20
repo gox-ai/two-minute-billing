@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TOOLS, type ToolContext } from "@/modules/assistant-tools/catalog";
-import {
-  aggregate,
-  getPath,
-  matchesWhere,
-  queryRecords,
-} from "@/modules/assistant-tools/query";
+import { aggregate, getPath, matchesWhere, queryRecords } from "@/modules/assistant-tools/query";
 import type { RouteResult } from "@/modules/assistant-tools/route-call";
 
 const tool = (name: string) => TOOLS.find((t) => t.name === name)!;
@@ -39,7 +34,11 @@ function pagedCtx(
 }
 
 describe("getPath and matchesWhere", () => {
-  const row = { amount_due_minor: 970, payer: { pays_with: { type: "PayPal" } }, items: [{ q: 2 }] };
+  const row = {
+    amount_due_minor: 970,
+    payer: { pays_with: { type: "PayPal" } },
+    items: [{ q: 2 }],
+  };
   it("reads dot paths through objects and arrays", () => {
     expect(getPath(row, "payer.pays_with.type")).toBe("PayPal");
     expect(getPath(row, "items.0.q")).toBe(2);
@@ -58,9 +57,24 @@ describe("getPath and matchesWhere", () => {
 
 describe("aggregate", () => {
   const rows = [
-    { currency: "USD", recurring_amount_minor: 1500, customer: "c1", payer: { pays_with: { type: "card" } } },
-    { currency: "USD", recurring_amount_minor: 9700, customer: "c2", payer: { pays_with: { type: "paypal" } } },
-    { currency: "USD", recurring_amount_minor: 7300, customer: "c2", payer: { pays_with: { type: "paypal" } } },
+    {
+      currency: "USD",
+      recurring_amount_minor: 1500,
+      customer: "c1",
+      payer: { pays_with: { type: "card" } },
+    },
+    {
+      currency: "USD",
+      recurring_amount_minor: 9700,
+      customer: "c2",
+      payer: { pays_with: { type: "paypal" } },
+    },
+    {
+      currency: "USD",
+      recurring_amount_minor: 7300,
+      customer: "c2",
+      payer: { pays_with: { type: "paypal" } },
+    },
     { currency: "INR", recurring_amount_minor: 99900, customer: "c3", payer: { pays_with: null } },
   ];
   it("counts by default and sums, averages, counts distinct per group, largest sum first", () => {
@@ -84,7 +98,10 @@ describe("aggregate", () => {
       [{ currency: "USD", "payer.pays_with.type": "card" }, 1, 1500],
     ]);
     expect(aggregate(rows, {}).totals).toEqual({ count: 4 });
-    expect(aggregate([], { metrics: [{ op: "min", field: "x" }] }).totals).toEqual({ count: 0, min_x: null });
+    expect(aggregate([], { metrics: [{ op: "min", field: "x" }] }).totals).toEqual({
+      count: 0,
+      min_x: null,
+    });
   });
 });
 
@@ -101,7 +118,9 @@ describe("queryRecords", () => {
     for (let i = 0; i < 5; i++) {
       others[`customers/cus_${i}`] = { email: `c${i}@example.com` };
       others[`customers/cus_${i}/payment_methods`] = {
-        data: [{ role: "primary", type: i % 2 ? "paypal" : "card", provider: "x", status: "valid" }],
+        data: [
+          { role: "primary", type: i % 2 ? "paypal" : "card", provider: "x", status: "valid" },
+        ],
       };
     }
     const out = (await tool("query_records").run(pagedCtx({ subscriptions: subs }, others, calls), {
@@ -137,7 +156,23 @@ describe("queryRecords", () => {
   it("refuses a path that is not a list, a denied path and a read the role cannot make", async () => {
     const ctx = pagedCtx({}, { "customers/cus_1": { id: "cus_1" } });
     await expect(queryRecords(ctx, { resource: "customers/cus_1" })).rejects.toThrow(/not a list/);
-    await expect(tool("query_records").run(ctx, { resource: "raw_export" })).rejects.toThrow(/not available/);
+    await expect(tool("query_records").run(ctx, { resource: "raw_export" })).rejects.toThrow(
+      /not available/,
+    );
     await expect(queryRecords(ctx, { resource: "invoices" })).rejects.toThrow(/cannot read/);
+  });
+});
+
+describe("matchesWhere with long lists", () => {
+  it("is one lookup per row: 100-value lists over 5,000 rows stay fast and correct", () => {
+    const where = {
+      status: { not_in: Array.from({ length: 100 }, (_, i) => `S${i}`) },
+      id: Array.from({ length: 100 }, (_, i) => `in_${i}`),
+    };
+    const rows = Array.from({ length: 5_000 }, (_, i) => ({ id: `IN_${i % 200}`, status: "paid" }));
+    const t = performance.now();
+    const kept = rows.filter((r) => matchesWhere(r, where)).length;
+    expect(kept).toBe(2_500);
+    expect(performance.now() - t).toBeLessThan(200);
   });
 });

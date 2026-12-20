@@ -3,6 +3,7 @@
  * unit's own overdraft limit and what a plan reset does with an unbilled negative balance.
  * The gate, settlement and the plan reset read them (0530). No row = the defaults.
  */
+import { snapshotMemo } from "@/platform/snapshot-memo";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { withTenant, type Tx } from "@/platform/db";
 import { emitEvent } from "@/modules/events/emit";
@@ -45,7 +46,16 @@ export interface UnitPoliciesPatch {
 }
 
 /** Policies of each unit, by unit id. A unit with no row reads the defaults. */
-export async function unitPoliciesFor(
+export function unitPoliciesFor(
+  tx: Tx,
+  unitIds: readonly string[],
+): Promise<Map<string, UnitPolicies>> {
+  return snapshotMemo(`unitPolicies:${JSON.stringify(unitIds)}`, () =>
+    readUnitPolicies(tx, unitIds),
+  );
+}
+
+async function readUnitPolicies(
   tx: Tx,
   unitIds: readonly string[],
 ): Promise<Map<string, UnitPolicies>> {

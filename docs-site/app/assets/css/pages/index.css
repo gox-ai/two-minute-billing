@@ -1,0 +1,667 @@
+/* Scoped styles of pages/index.vue (loaded with <style scoped src>, rule 124: files under 1,000 lines). */
+.hp-lede {
+  font-size: 1.1875rem;
+  line-height: 1.6;
+  color: var(--ui-text-muted);
+  text-wrap: balance;
+}
+.hp-body {
+  font-size: 1.0625rem;
+  line-height: 1.65;
+  color: var(--ui-text-muted);
+}
+.hp-btn {
+  height: 3rem;
+  padding-inline: 1.375rem;
+  font-size: 1rem;
+  font-weight: 500;
+  gap: 0.625rem;
+}
+
+/* A ruled group: a hairline on top, never a box. */
+.hp-ruled > li,
+.hp-ruled {
+  border-top: 1px solid var(--ui-border);
+}
+.hp-ruled:is(ul, ol) {
+  border-top: 0;
+}
+
+.hp-row-link {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  color: var(--ui-primary);
+}
+.hp-ill-frame :deep(.ill),
+.hp-ill-frame :deep(.mk-illustration) {
+  border: 0;
+  border-radius: 0;
+}
+/* A product illustration on the page: a hairline frame, no shadow. */
+.hp-ill-frame {
+  overflow: hidden;
+  border-radius: 0.625rem;
+  border: 1px solid var(--ui-border);
+  text-align: left;
+}
+
+/* Developers: a full-width dark band, the same in both themes. */
+.hp-dev {
+  position: relative;
+  overflow: hidden;
+  background: var(--mk-night);
+  color: var(--mk-night-text);
+}
+:global(.dark) .hp-dev {
+  background: var(--mk-night-deep);
+  border-block: 1px solid rgb(255 255 255 / 0.06);
+}
+.hp-dev .hp-dev-label {
+  color: var(--mk-night-label);
+}
+/* The developer band's spec list: label left, value right, ruled. */
+.hp-specs {
+  border-top: 1px solid rgb(255 255 255 / 0.1);
+  font-size: 0.9375rem;
+  color: var(--mk-night-text);
+}
+.hp-specs li {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  gap: 1rem;
+  align-items: center;
+  min-height: 3rem;
+  border-bottom: 1px solid rgb(255 255 255 / 0.1);
+}
+.hp-dev-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 3rem;
+}
+/* Words, specs and buttons left; the invoice and its API response right; tops aligned. */
+.hp-dev-top {
+  align-items: start;
+}
+/* The screenshot sits right; the API card overlaps only its empty lower-left corner, under
+   the line items, so the invoice's amounts and totals stay in view. */
+.hp-composite {
+  position: relative;
+  padding-bottom: 6rem;
+}
+.hp-composite-shot {
+  width: 82%;
+  margin-left: auto;
+  height: 26rem;
+  overflow: hidden;
+  border-radius: 0.625rem;
+  border: 1px solid rgb(255 255 255 / 0.12);
+  background: var(--mk-card);
+}
+/* Source x 262–1500: the invoice itself at about 0.8 scale, so its text stays readable. */
+.hp-composite-shot :deep(.hp-composite-img) {
+  vertical-align: top;
+  width: 155.089%;
+  max-width: none;
+  height: auto;
+  margin-left: -21.163%;
+}
+.hp-json {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 28.75rem;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: 0.625rem;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  background: var(--mk-code-bg);
+}
+.hp-json-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 2.625rem;
+  padding: 0 1rem;
+  border-bottom: 1px solid rgb(255 255 255 / 0.08);
+  background: rgb(255 255 255 / 0.03);
+}
+.hp-json-code {
+  margin: 0;
+  padding: 1rem 1.125rem 1.25rem;
+  border-radius: 0;
+  background: transparent;
+}
+.hp-json-code .m {
+  color: var(--mk-night-strong);
+  font-weight: 600;
+}
+@media (max-width: 980px) {
+  .hp-dev-top {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 760px) {
+  .hp-composite {
+    padding-bottom: 0;
+  }
+  /* The whole capture height, so no empty band shows under a short image. */
+  .hp-composite-shot {
+    width: 100%;
+    height: auto;
+  }
+  /* PROPOSAL (T4): on a phone show the whole capture instead of a crop wider than the screen. */
+  .hp-composite-shot :deep(.hp-composite-img) {
+    width: 100%;
+    margin-left: 0;
+  }
+  .hp-json {
+    position: relative;
+    left: auto;
+    bottom: auto;
+    width: auto;
+    margin: -3rem 0.75rem 0;
+  }
+}
+
+.hp-proof-label {
+  margin-top: 0;
+  font-size: 0.875rem;
+  color: var(--ui-text-muted);
+}
+.hp-logos {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1.25rem 2.75rem;
+  margin-top: 1rem;
+}
+.hp-logos img {
+  height: var(--h);
+  width: auto;
+  max-width: none;
+  transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.hp-logos img:hover {
+  transform: scale(1.08);
+}
+@media (prefers-reduced-motion: reduce) {
+  .hp-logos img {
+    transition: none;
+  }
+}
+/* The marks are dark ink on transparent, so dark mode draws them in white. */
+.dark .hp-logos img {
+  filter: brightness(0) invert(1);
+}
+
+/* The hero sits close under the header and ends at its picture (one fold step in all). */
+.hp-hero {
+  padding-block: 2.5rem 1.5rem;
+  overflow-x: clip;
+}
+@media (max-width: 639px) {
+  .hp-hero {
+    padding-block: 1rem 0.75rem;
+  }
+}
+/* Words on the left, the product playing on the right (rule 147); stacked on a phone. */
+.hp-hero-grid {
+  display: grid;
+  gap: 1.75rem;
+}
+@media (min-width: 1024px) {
+  .hp-hero-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 3.5rem;
+  }
+}
+.hp-hero .mk-cta-block {
+  align-items: flex-start;
+}
+/* A table scrolls sideways in its own box if it is wider than the screen. */
+.hp-table-wrap {
+  overflow-x: auto;
+}
+.hp-for {
+  margin-top: 0.875rem;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  color: var(--ui-text-highlighted);
+}
+/* On a phone the logos open the next fold, so the demo stays in the first screen. */
+/* Proof opens the fold after the hero (its job: prove): the label, then the marks at a
+   readable size, one row on a wide screen. */
+.hp-proof {
+  margin-bottom: 2.5rem;
+  padding-bottom: 2rem;
+  border-bottom: 1px solid var(--ui-border);
+}
+@media (min-width: 1024px) {
+  .hp-proof {
+    display: flex;
+    align-items: center;
+    gap: 3.5rem;
+  }
+  .hp-proof .hp-logos {
+    margin-top: 0;
+    gap: 1.25rem 4rem;
+  }
+  .hp-proof .hp-logos img {
+    height: calc(var(--h) * 1.35);
+  }
+}
+@media (max-width: 639px) {
+  .hp-proof {
+    margin-bottom: 1.5rem;
+    padding-bottom: 1.25rem;
+  }
+  .hp-lede {
+    font-size: 1rem;
+    line-height: 1.55;
+  }
+  .hp-hero .mk-h1 {
+    font-size: 2.25rem;
+  }
+  .hp-for {
+    margin-top: 0.625rem;
+    font-size: 0.875rem;
+  }
+  .hp-hero .mk-cta-block {
+    margin-top: 1.25rem;
+  }
+  .hp-hero :deep(.hd) {
+    margin-top: 0.5rem;
+  }
+}
+
+/* Folds a step tighter than the site default (owner, 2026-12-10). */
+.hp > .mk-fold:not(.mk-hero) {
+  padding-block: 3rem;
+}
+:global(.dark) .hp > [data-surface="tint"] {
+  background: color-mix(in oklab, var(--mk-card) 88%, white 4%);
+}
+
+/* Two half-width sections side by side; the second heading size for them. */
+.hp-duo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 4rem;
+}
+.hp-h2s {
+  font-size: clamp(1.625rem, 1.2rem + 1.1vw, 2.125rem);
+}
+@media (max-width: 1023px) {
+  .hp-duo {
+    /* PROPOSAL (T4): minmax(0, …) so the widest child cannot push the column past the screen. */
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2.5rem;
+  }
+}
+.hp-plans th,
+.hp-plans td {
+  padding-block: 0.5rem !important;
+  white-space: nowrap;
+}
+.hp-src {
+  margin-top: 0.5rem;
+  font-size: 0.8125rem;
+  color: var(--ui-text-muted);
+}
+.hp-sol-list > li {
+  border-top: 1px solid var(--ui-border);
+}
+.hp-sol-list > li:last-child {
+  border-bottom: 1px solid var(--ui-border);
+}
+.hp-sol-list .hp-life-link {
+  padding-block: 1.375rem;
+}
+.hp-life.hp-life-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* How it works: the heading and action left, three numbered steps right. */
+.hp-how {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 4rem;
+  align-items: center;
+}
+.hp-steps > li {
+  display: flex;
+  gap: 1rem;
+  padding-block: 0.875rem;
+  border-top: 1px solid var(--ui-border);
+}
+.hp-steps > li:last-child {
+  border-bottom: 1px solid var(--ui-border);
+}
+.hp-steps h3 {
+  font-size: 1.0625rem;
+}
+.hp-step-n {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  border: 1px solid var(--ui-border-accented);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--ui-text-highlighted);
+}
+@media (max-width: 1023px) {
+  .hp-how {
+    grid-template-columns: 1fr;
+    gap: 2rem;
+  }
+}
+
+/* AI billing: two example cards on a panel, as tall as the words beside them. */
+.hp-aifig {
+  position: relative;
+  display: grid;
+  gap: 2rem;
+  align-content: center;
+  align-self: stretch;
+  min-width: 0;
+  flex: 1 1 32rem;
+  max-width: 37.5rem;
+  padding: 2rem 1.75rem 1.75rem;
+  border: 1px solid var(--ui-border);
+  border-radius: 0.75rem;
+  background: var(--mk-wash);
+}
+.hp-eg {
+  position: absolute;
+  right: 1rem;
+  top: 0.625rem;
+  font-family: var(--font-mono, ui-monospace);
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ui-text-muted);
+}
+.hp-card {
+  display: grid;
+  gap: 1.125rem;
+  padding: 1.75rem;
+  border: 1px solid var(--ui-border);
+  border-radius: 0.625rem;
+  background: var(--mk-card);
+  box-shadow: var(--mk-shadow);
+}
+.hp-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.hp-card-who {
+  display: block;
+  font-size: 0.8125rem;
+  color: var(--ui-text-muted);
+}
+.hp-card-title {
+  display: block;
+  margin-top: 0.125rem;
+  font-size: 1.125rem;
+  font-weight: 600;
+  color: var(--ui-text-highlighted);
+}
+.hp-chip {
+  flex: none;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--mk-plain-line);
+  background: var(--mk-plain-soft);
+  color: var(--mk-plain-text);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.hp-chip-ok {
+  border-color: color-mix(in oklab, var(--mk-ok) 35%, transparent);
+  background: color-mix(in oklab, var(--mk-ok) 12%, transparent);
+  color: var(--mk-ok);
+}
+.hp-chg {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 0.875rem 1.5rem;
+  align-items: baseline;
+  font-size: 0.9375rem;
+  color: var(--ui-text-toned);
+}
+.hp-chg > :nth-child(3n + 2),
+.hp-chg > :nth-child(3n) {
+  text-align: right;
+}
+.hp-chg .mk-label {
+  font-size: 0.8125rem;
+}
+.hp-chg b,
+.hp-r b {
+  font-weight: 600;
+  color: var(--ui-text-highlighted);
+}
+.hp-card-note {
+  font-size: 0.875rem;
+  color: var(--ui-text-muted);
+}
+.hp-card-rows {
+  display: grid;
+  gap: 0.75rem;
+  font-size: 0.9375rem;
+  color: var(--ui-text-toned);
+}
+.hp-r {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.hp-r-tot {
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--ui-border);
+}
+@media (max-width: 639px) {
+  .hp-aifig {
+    padding: 1.75rem 1rem 1rem;
+    gap: 1.25rem;
+  }
+  .hp-card {
+    padding: 1.25rem;
+  }
+  .hp-life.hp-life-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* A statement beside its picture: both start on one line. */
+.hp-pair {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 3rem;
+}
+.hp-pair-text {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 25rem;
+  flex-direction: column;
+  align-items: flex-start;
+}
+/* The AI billing points: three ruled rows in the text column. */
+.hp-points {
+  width: 100%;
+  max-width: 30rem;
+}
+.hp-points > li {
+  padding-block: 0.75rem;
+  border-top: 1px solid var(--ui-border);
+}
+.hp-pay-ticks {
+  display: grid;
+  gap: 0.625rem;
+  max-width: 30rem;
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  color: var(--ui-text-toned);
+}
+.hp-pay-ticks > li {
+  display: flex;
+  gap: 0.625rem;
+}
+.hp-tick {
+  flex: none;
+  margin-top: 0.2rem;
+  width: 1rem;
+  height: 1rem;
+  color: var(--mk-ok);
+}
+/* Solutions: one ruled table, a row per kind of business. */
+
+/* How it works: the action and its reason under the heading. */
+.hp-how-act {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+/* Code wraps on a phone instead of scrolling with no cue. */
+@media (max-width: 639px) {
+  .hp-json-code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* A ruled two-column table: what we do and what you keep, or two fee models. */
+.hp-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 0.9375rem;
+  line-height: 1.55;
+}
+.hp-table-cap {
+  caption-side: top;
+  padding-bottom: 0.875rem;
+  text-align: left;
+  font-size: 0.875rem;
+  color: var(--ui-text-muted);
+}
+.hp-table thead th {
+  width: 50%;
+  padding: 0 1.5rem 0.75rem 0;
+  font-weight: 500;
+}
+.hp-table tbody th,
+.hp-table tbody td {
+  padding: 1rem 1.5rem 1rem 0;
+  border-top: 1px solid var(--ui-border);
+  vertical-align: top;
+  color: var(--ui-text-toned);
+}
+.hp-table tbody th {
+  font-weight: 500;
+  color: var(--ui-text-highlighted);
+}
+.hp-table tbody tr:last-child > * {
+  border-bottom: 1px solid var(--ui-border);
+}
+.hp-note {
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  color: var(--ui-text-muted);
+}
+
+/* The lifecycle: six ruled rows, three across, then the assistant on one row. */
+.hp-life {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 2rem;
+}
+.hp-life > li {
+  border-top: 1px solid var(--ui-border);
+}
+.hp-life-link {
+  display: block;
+  padding-block: 1.25rem 1.5rem;
+  color: inherit;
+}
+.hp-life-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1.125rem;
+  font-weight: 500;
+  color: var(--ui-text-highlighted);
+}
+.hp-life-link:hover .hp-life-title {
+  color: var(--ui-primary);
+}
+.hp-life-ai {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.5rem;
+  padding-block: 1.25rem;
+  border-block: 1px solid var(--ui-border);
+  color: inherit;
+}
+.hp-life-ai .hp-row-link {
+  margin-left: auto;
+}
+@media (max-width: 1023px) {
+  .hp-life {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 639px) {
+  .hp-life {
+    grid-template-columns: 1fr;
+  }
+  .hp-life-ai .hp-row-link {
+    margin-left: 0;
+  }
+}
+
+/* Migration: Cloud and self-hosted, side by side. */
+.hp-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2rem;
+  max-width: 56rem;
+}
+@media (max-width: 639px) {
+  .hp-two {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* An in-text link on the dark band. */
+.hp-dev :deep(.mk-link) {
+  color: var(--mk-night-link);
+  text-decoration-color: rgb(127 214 225 / 0.4);
+}
+.hp-dev :deep(.mk-link-plus) {
+  background: rgb(127 214 225 / 0.16);
+  color: var(--mk-night-link);
+}
+.hp-dev :deep(.mk-link:focus-visible),
+.hp-dev :deep(.mk-link-plus:focus-visible) {
+  outline-color: var(--mk-night-link);
+}
+
+/* PROPOSAL: section-2 intro above the logo row */
+.hp-intro {
+  margin-bottom: 3rem;
+}

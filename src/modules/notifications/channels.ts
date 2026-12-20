@@ -5,6 +5,7 @@
  */
 import webpush from "web-push";
 import { config } from "@/platform/config";
+import { guardedHttpsAgent, OutboundTargetError, refusePrivateLiteral } from "@/platform/outbound";
 import { resolveMailer } from "@/modules/emails/mailer-resolver";
 import { MailerSendError } from "@/providers/mailer/types";
 import { isChatWebhookUrl } from "./service";
@@ -49,7 +50,9 @@ const defaults: Transports = {
   async push(target, payload, urgency) {
     const v = vapid();
     if (!v) throw Object.assign(new Error("push is not configured"), { statusCode: 0 });
+    refusePrivateLiteral(new URL(target.endpoint).hostname);
     const r = await webpush.sendNotification(target, payload, {
+      agent: guardedHttpsAgent,
       vapidDetails: v,
       TTL: 24 * 3600,
       urgency,
@@ -128,6 +131,12 @@ export async function sendPush(
     if (r.statusCode >= 200 && r.statusCode < 300) return { kind: "sent" };
     return classifyPushStatus(r.statusCode, `HTTP ${r.statusCode}`);
   } catch (e) {
+    // A non-public endpoint never becomes reachable: settle it like a dropped subscription.
+    if (
+      e instanceof OutboundTargetError ||
+      (e as { cause?: unknown })?.cause instanceof OutboundTargetError
+    )
+      return { kind: "skipped", reason: "subscription_gone", gone: true };
     const code = (e as { statusCode?: number }).statusCode;
     return classifyPushStatus(code ?? 0, (e as Error)?.message ?? String(e));
   }

@@ -121,6 +121,31 @@ scheduled_cancellation_removed/trial_ending/renewal_skipped/skip_scheduled/sched
   removal candidate under either (a subscription with no plan bills nothing).
 
 ## Changelog
+- **2026-12-19** — `reactivateAndBill` takes `collectNow`: charge the fresh term now even when
+  auto collection is off. Only the reactivating checkout sets it; renewals keep the setting.
+- **2026-12-14** — `loadSubscriptionSnapshot` selects only the item, price and product columns the view reads; `loadActiveDiscount` only the discount fields. Event snapshots run once per event, so the full-row build cost added up. Gates: `verify:events`, `verify:coupons`.
+- **2026-12-10** — `autopay_unavailable_brand` (0574): set with `auto_collection: off` when the
+  checkout took a card that cannot pay automatically (amex on Razorpay). Any explicit
+  `auto_collection` update clears it; so does a newly saved payment method for the customer.
+- **2026-12-08** — `recurringAmountsForSubs` reads every item-scoped coupon's constraints once per page (chunked) and passes the items' prices to the period match. `listScheduledChangesFor` lists many subscriptions' changes in one read (portal list). Gates: `verify:coupons`, `verify:customer-portal`.
+- **2026-12-07** — Pay-first reactivation of a subscription with a monthly add-on on a yearly plan
+  charged far more than the invoice billed: the add-on's snapshot is already scaled to the cycle
+  (×12) and the pre-charge re-derived it from the catalogue and scaled it again. The invoice then
+  refused the charge, so it was refunded and the subscription stayed cancelled; when the add-on
+  was read first, the monthly cadence was taken as the cycle and the request answered 500. With no
+  `items`, the pre-charge and the intent check now rate the stored rows as the booking bills them
+  (`estimateReactivate({ keepItems })`, cadence from `keptItemsCycle`), and price a fresh term
+  (`term: "new"`), not the in-term branch the caller already ruled out. `currentItems` (checkout
+  and portal quotes) rewinds the alignment and lists the plan first. `verify:reactivation-precharge`.
+  The checkout reactivation merge (`reactivationBase`) and the portal restart's `current` lines
+  (`restartLines`) passed a custom-priced aligned add-on's stored ×12 amount as its unit price, so
+  the booking aligned it again and billed ×144; both now pass the own-cadence amount.
+- **2026-12-07** — Collect pump: the end of a collection clears `collect_due_at` only if it still holds
+  this claim's lease, so a collection deferred by the gateway account limit keeps its retry time.
+- **2026-12-07** — `RENEWAL_JOB_PRIORITY` (10) exported for `verify:job-priority`; backlog jobs now queue
+  behind it at 20 (`platform/job-priority.ts`).
+- **2026-12-04** — Inside an access check (`inSnapshotScope`), `usageWindowForNextInvoice` sends its pending-invoice, prior-term and business reads together. Elsewhere unchanged.
+- **2026-12-04 (fast access check)** — `heldUsageWindow` and `usageWindowForNextInvoice` go through `snapshotMemo` (`platform/snapshot-memo.ts`): inside one access check they read once per subscription. Elsewhere unchanged.
 - **2026-12-02** — `editCancelledSubscription` (`POST …/:sub/edit_cancelled`): a cancelled
   subscription's lines, and so its currency, change without restarting it. Nothing is billed,
   status/term/MRR stay and no MRR movement is written, so history is unchanged; the next
@@ -4086,3 +4111,25 @@ prorate(base, now)`, so a later cancel can only reach zero). A remainder clamp s
   dunning pass no longer defers a capped card; `collectInvoice` books the capped rung. The
   parked deadline attempt and the combined retry hold a dead method too. Cover:
   `verify:dunning` DA–DF, `verify:dunning-smart`, `test/unit/network-retry-cap.test.ts`.
+- **2026-12-04** — The renewal claim takes its audit snapshots after the period UPDATE and reads
+  items and scheduled skips once for both (`snapshotExtras`, `afterExtras`): the claim changes
+  only the row. A lost claim reads nothing. Same audit rows.
+- **2026-12-07** — `billingModeFor` / `loadBillingMode`, the serializer's business term and customer public id
+  are memoized per request on the hosted checkout. The post-create mandate check (renewal estimate +
+  `mandateShortfallFor`) runs in one read-only transaction there (`withTenantReads`).
+- **2026-12-09** — `status-sql.ts` gains `apiStatusIsActiveSql`, `apiStatusSql = 'active'` in a form
+  the planner can estimate. 0594 adds `subscriptions_biz_public_id_lower_idx` for the
+  case-insensitive `subscription[is]=` lookup (550 ms → 0.1 ms). Public ids are mixed case, so the
+  `lower()` stays. Gate: `verify:customers` D9.
+- **2026-12-17** — A late payment undoes the dunning end action. `subscriptions.dunning_end_action`
+  (0600) records what dunning applied at exhaustion (`cancel_at_term_end`, `pause`,
+  `stop_charging` with the earlier `auto_collection`) and the invoice. It is written only when
+  dunning applied the action now, never when the state was already there (an operator's cancel).
+  Every writer of the same state clears it: cancel, remove scheduled cancel, scheduled cancel,
+  reactivate, pause, resume, `auto_collection` update, terminal cancels. The new setting
+  `dunning_config.final_action.on_late_payment` (`restore` | `keep`; unset = `keep`, a person's new
+  business gets `restore` via `initialDunningConfig`) decides. On `restore`, `activatePaidCreditGrants`
+  calls `onDunningInvoicePaid` (`dunning-undo.ts`), which runs `undoDunningEndAction` after commit.
+  It skips when another invoice of the subscription is still exhausted or the state no longer matches
+  the marker, and a pause is resumed only inside its paid term (no new bill). `removeScheduledCancellation`
+  now also clears `cancel_reason` and `cancel_reason_code`. Cover: `verify:settings-dunning-p2`.

@@ -12,6 +12,7 @@ import {
 } from "@/modules/payments/attribution";
 import type { DimensionId } from "./measures";
 import type { MetricDailyRow } from "./write";
+import { currenciesBefore } from "./seen-currencies";
 
 /**
  * The money-movement measures (Phase 7, group 3): the gateway log, and the cash split by
@@ -188,16 +189,9 @@ export async function computePaymentMeasures(input: {
    * claims the question was asked and answered. Once a currency exists every measure writes
    * its figure INCLUDING zero, because a measured zero and a missing row are different facts.
    */
-  const seenPayments = await tx
-    .select({ currency: payments.currency })
-    .from(payments)
-    .where(
-      and(
-        and(eq(payments.businessId, businessId), reportableCustomer(payments.customerId)),
-        sql`${payments.createdAt} < ${endsAt}`,
-      ),
-    )
-    .groupBy(payments.currency);
+  const seenPayments = (
+    await currenciesBefore(tx, "payments", businessId, toExclusive.toISOString())
+  ).map((currency) => ({ currency }));
   const seenRefunds = await tx
     .select({ currency: refunds.currency })
     .from(refunds)

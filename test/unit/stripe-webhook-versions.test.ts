@@ -1,27 +1,30 @@
 /**
  * Stripe renders a webhook in the endpoint's API version, not the SDK's. Every mapped
- * event here is driven through the real signature check in two renderings: 2020-03-02
- * (captured from a test account, ids replaced) and 2026-05-27.dahlia (the same objects
- * read at that version). A 2020-03-02 event is normalized from its object read at our
- * version, so the stub client serves the dahlia rendering of that object.
+ * event here is driven through the real signature check in three renderings: 2020-03-02
+ * (captured from a test account, ids replaced), 2026-05-27.dahlia and our pinned version
+ * (the same objects read at those versions; `scripts/capture-stripe-version-fixtures.ts`).
+ * An event below our version is normalized from its object read at our version, so the
+ * stub client serves the pinned rendering of that object.
  *
  * What regresses without it: the card updater's pre-2020-08-27 name is dropped, so an
- * expiry the network reissued never reaches us; and on dahlia, where a Charge has no
+ * expiry the network reissued never reaches us; and from dahlia on, where a Charge has no
  * `refunds`, a refund is booked with no refund id, so `refund.failed` cannot reverse it.
  */
 import { describe, it, expect, vi } from "vitest";
 import Stripe from "stripe";
-import { StripeProvider } from "@/providers/stripe";
+import { StripeProvider, STRIPE_API_VERSION } from "@/providers/stripe";
 import { normalizeStripeDecline } from "@/providers/decline-codes";
 import { classifyDecline } from "@/modules/subscriptions/decline-policy";
 import { isHardDecline } from "@/modules/invoicing/collection";
 import fixtures from "./fixtures/stripe-webhook-versions.json";
 
 type Fixture = Record<string, { type: string; created: number; data: { object: any } }>;
-const VERSIONS = { "2020-03-02": fixtures.v2020, dahlia: fixtures.dahlia } as Record<
-  string,
-  Fixture
->;
+const PINNED = STRIPE_API_VERSION;
+const VERSIONS = {
+  "2020-03-02": fixtures.v2020,
+  "2026-05-27.dahlia": fixtures.dahlia,
+  [PINNED]: fixtures.pinned,
+} as Record<string, Fixture>;
 
 const SECRET = "whsec_unit_versions";
 const NEXT = "whsec_unit_versions_next";
@@ -29,7 +32,7 @@ const NEXT = "whsec_unit_versions_next";
 const sign = (body: string, secret = SECRET) =>
   Stripe.webhooks.generateTestHeaderString({ payload: body, secret });
 
-/** The dahlia twin of a 2020-03-02 fixture: the same object read at our version. */
+/** The pinned twin of a 2020-03-02 fixture: the same object read at our version. */
 const TWIN: Record<string, string> = {
   "payment_method.card_automatically_updated": "payment_method.automatically_updated",
 };
@@ -50,10 +53,10 @@ function provider(listed?: unknown[] | Error, next?: string) {
   for (const r of ["charges", "refunds", "paymentMethods", "paymentIntents"]) {
     client[r]!.retrieve = retrieve;
   }
-  /** Serve the dahlia object for `key`, edited like the delivered one. */
+  /** Serve the pinned object for `key`, edited like the delivered one. */
   const serve = (key: string, edit?: (o: any) => void) => {
     const obj = structuredClone(
-      fixtures.dahlia[(TWIN[key] ?? key) as keyof typeof fixtures.dahlia]!.data.object,
+      fixtures.pinned[(TWIN[key] ?? key) as keyof typeof fixtures.pinned]!.data.object,
     ) as any;
     edit?.(obj);
     served.set(obj.id, obj);
@@ -71,9 +74,9 @@ const ids = (records: { providerRefundId: string; amountMinor: bigint; status: s
 
 describe.each(Object.entries(VERSIONS))("Stripe events rendered at %s", (version, f) => {
   const cardKey =
-    version === "dahlia"
-      ? "payment_method.automatically_updated"
-      : "payment_method.card_automatically_updated";
+    version < "2020-08-27"
+      ? "payment_method.card_automatically_updated"
+      : "payment_method.automatically_updated";
   const card = f[cardKey];
   /** Deliver fixture `key`, serving its object at our version for the read. */
   const send = (stub: ReturnType<typeof provider>, key: string, edit?: (o: any) => void) => {
@@ -83,8 +86,9 @@ describe.each(Object.entries(VERSIONS))("Stripe events rendered at %s", (version
     return deliver(stub.p, event);
   };
   /** One read per event below our version; none at our version. */
-  const readsFor = (events: number) => (version === "dahlia" ? 0 : events);
+  const readsFor = (events: number) => (version === PINNED ? 0 : events);
 
+  // Stand-in: a real payment_method.updated renamed to the updater's event; test mode cannot raise the updater.
   it("the card updater refreshes the stored card under its name for this version", async () => {
     const stub = provider();
     const [ev] = await send(stub, cardKey);
@@ -100,14 +104,14 @@ describe.each(Object.entries(VERSIONS))("Stripe events rendered at %s", (version
 
   it("charge.refunded carries every refund with its id, and a second partial adds one", async () => {
     // At our version a Charge has no `refunds`, so the adapter lists them.
-    const stub = provider(fixtures.dahliaRefundList.data.slice(1));
+    const stub = provider(fixtures.pinnedRefundList.data.slice(1));
     const [first] = await send(stub, "charge.refunded#1");
     expect(stub.retrieve).toHaveBeenCalledTimes(readsFor(1));
     expect(first?.type).toBe("charge.refunded");
     expect(first?.providerChargeId).toBe("pi_XXXXXXXXXXXX01");
     expect(ids(first?.refunds)).toEqual(["re_XXXXXXXXXXXX01:1000:succeeded"]);
 
-    const [second] = await send(provider(fixtures.dahliaRefundList.data), "charge.refunded#2");
+    const [second] = await send(provider(fixtures.pinnedRefundList.data), "charge.refunded#2");
     expect(ids(second?.refunds)).toEqual([
       "re_XXXXXXXXXXXX02:500:succeeded",
       "re_XXXXXXXXXXXX01:1000:succeeded",
@@ -160,10 +164,10 @@ describe.each(Object.entries(VERSIONS))("Stripe events rendered at %s", (version
   });
 });
 
-describe("dahlia charge.refunded when the refunds cannot be read", () => {
+describe("charge.refunded at our version when the refunds cannot be read", () => {
   it("reports no refunds, so the Refund events do the booking", async () => {
     const { p } = provider(new Error("network down"));
-    const [ev] = await deliver(p, fixtures.dahlia["charge.refunded#1"]);
+    const [ev] = await deliver(p, fixtures.pinned["charge.refunded#1"]);
     expect(ev?.type).toBe("charge.refunded");
     expect(ev?.refunds).toEqual([]);
     expect(ev?.amountRefundedMinor).toBe(1000n);
@@ -171,7 +175,7 @@ describe("dahlia charge.refunded when the refunds cannot be read", () => {
 });
 
 describe("two signing secrets", () => {
-  const event = fixtures.dahlia["refund.created#1"];
+  const event = fixtures.pinned["refund.created#1"];
 
   it("accepts a delivery signed with the second secret", async () => {
     const { p } = provider(undefined, NEXT);
@@ -207,7 +211,7 @@ describe("decline codes added in API version 2022-11-15", () => {
   it("arrives on an async failure as the same code", async () => {
     const { p } = provider();
     const [ev] = await deliver(p, {
-      ...fixtures.dahlia["refund.created#1"],
+      ...fixtures.pinned["refund.created#1"],
       type: "payment_intent.payment_failed",
       data: {
         object: {

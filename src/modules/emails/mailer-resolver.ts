@@ -125,6 +125,7 @@ export function resolveMailer(biz: MailerBusinessRow | null | undefined): Mailer
             encryption: cfg.encryption,
             username: cfg.username,
             password,
+            guardEgress: true,
           }),
       };
     });

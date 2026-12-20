@@ -57,6 +57,7 @@ import {
   USAGE_WIDGET_SCHEMAS,
 } from "./openapi-usage-widget";
 import { EMBEDDING_PATHS, EMBEDDING_SCHEMAS } from "./openapi-embedding";
+import { winbackConditionsSpec, winbackPaths } from "./openapi-winback";
 import { USAGE_CONTROL_PATHS, USAGE_CONTROL_SCHEMAS } from "./openapi-usage-controls";
 import { withCreditSettingsDocs } from "./openapi-credit-settings";
 
@@ -485,6 +486,7 @@ const emailTypeParam = {
       "pre_debit_notification",
       "ach_authorization_copy",
       "checkout_reminder",
+      "winback_offer",
       "usage_alert",
       "spend_limit_reached",
       "credit_auto_topup_failed",
@@ -514,7 +516,7 @@ const piParam = {
 const PI_STATUSES = ["inited", "in_progress", "authorized", "consumed", "expired", "voided"];
 const PI_PURPOSES = ["payment", "setup"];
 /** `BuyerAuthorization.mode` (src/providers/types.ts). */
-const BUYER_AUTH_MODES = ["redirect", "checkout", "client_secret", "sdk", "form_post"];
+const BUYER_AUTH_MODES = ["redirect", "checkout", "client_secret", "sdk", "form_post", "upi_qr"];
 const SDK_DESCRIPTOR = {
   type: "object",
   required: ["provider", "params"],
@@ -564,6 +566,20 @@ const NEXT_ACTION_SCHEMA = {
     },
     sdk: SDK_DESCRIPTOR,
     formPost: FORM_POST_DESCRIPTOR,
+    upiQr: {
+      type: "object",
+      required: ["imageUrl"],
+      description:
+        "For `mode: upi_qr`: show this single-use UPI QR. The buyer scans it with a UPI app; repeat the completion request with `payment_intent` until it is paid or closes.",
+      properties: {
+        imageUrl: { type: "string", format: "uri", description: "The QR image from the gateway." },
+        closesAt: {
+          type: "integer",
+          nullable: true,
+          description: "When the QR stops accepting payment (Unix seconds).",
+        },
+      },
+    },
   },
 };
 /** `client_result` on every request that completes an intent the buyer answered in a browser. */
@@ -626,6 +642,191 @@ const errResp = (description: string) => ({
   description,
   content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } },
 });
+
+/** Retention rules: the condition and offer shapes, shared by the create body, the edit body and the responses. */
+const retentionMoneyRange = (what: string) => ({
+  type: "object",
+  description: `Match when ${what} is inside this range. Set \`gte_minor\`, \`lt_minor\` or both.`,
+  required: ["currency"],
+  properties: {
+    gte_minor: {
+      type: "integer",
+      minimum: 0,
+      description: "The lowest amount that matches, in minor units.",
+    },
+    lt_minor: {
+      type: "integer",
+      minimum: 1,
+      description: "The first amount that does not match, in minor units. Above `gte_minor`.",
+    },
+    currency: {
+      type: "string",
+      minLength: 3,
+      maxLength: 3,
+      description: "The currency of the range (ISO-4217 code). Other currencies do not match.",
+    },
+  },
+});
+const retentionMetadataMatch = (what: string) => ({
+  type: "object",
+  description: `Match when ${what} has all of these keys with these values. At most 10 keys.`,
+  additionalProperties: { type: "string", maxLength: 500 },
+});
+const retentionConditions = {
+  type: "object",
+  description:
+    "What a cancel must match for the rule to apply. Every key you set must match. An empty object matches every cancel.",
+  properties: {
+    reason_codes: {
+      type: "array",
+      minItems: 1,
+      maxItems: 50,
+      items: { type: "string" },
+      description: "Match when the customer gives one of these reason codes.",
+    },
+    reason_categories: {
+      type: "array",
+      minItems: 1,
+      items: {
+        type: "string",
+        enum: ["pricing", "competitor", "product", "support", "not_needed", "temporary", "other"],
+      },
+      description: "Match when the reason code is in one of these categories.",
+    },
+    months_subscribed: {
+      type: "object",
+      description: "Match when the subscription is this many months old. Set `gte`, `lt` or both.",
+      properties: {
+        gte: {
+          type: "integer",
+          minimum: 0,
+          description: "The lowest number of months that matches.",
+        },
+        lt: {
+          type: "integer",
+          minimum: 1,
+          description: "The first number of months that does not match. Above `gte`.",
+        },
+      },
+    },
+    mrr: retentionMoneyRange("the subscription's monthly recurring revenue"),
+    total_paid: retentionMoneyRange("the total the customer has paid on the subscription"),
+    plans: {
+      type: "array",
+      minItems: 1,
+      maxItems: 50,
+      items: { type: "string" },
+      description: "Match when the subscription is on one of these plans (product ids).",
+    },
+    billing_periods: {
+      type: "array",
+      minItems: 1,
+      items: { type: "string", enum: ["day", "week", "month", "year"] },
+      description: "Match when the subscription bills on one of these intervals.",
+    },
+    statuses: {
+      type: "array",
+      minItems: 1,
+      items: { type: "string", enum: ["active", "in_trial", "non_renewing", "paused"] },
+      description: "Match when the subscription has one of these statuses.",
+    },
+    customer_metadata: retentionMetadataMatch("the customer's metadata"),
+    subscription_metadata: retentionMetadataMatch("the subscription's metadata"),
+  },
+};
+const retentionOffers = {
+  type: "object",
+  description:
+    "The offers the cancel flow shows. At most one of each kind. An empty object shows no offers.",
+  properties: {
+    pause: {
+      type: "object",
+      description: "Offer to pause the subscription instead of cancelling.",
+      required: ["months"],
+      properties: {
+        months: {
+          type: "integer",
+          nullable: true,
+          minimum: 1,
+          maximum: 12,
+          description: "The length of the pause in months. Null means no end date.",
+        },
+        customer_chooses: {
+          type: "boolean",
+          description: "Whether the customer picks a length from 1 to `months`. Default false.",
+        },
+      },
+    },
+    downgrade: {
+      type: "object",
+      description: "Offer a cheaper plan.",
+      required: ["price"],
+      properties: {
+        price: {
+          type: "string",
+          description: "The id of an active recurring plan price to offer.",
+        },
+      },
+    },
+    discount: {
+      type: "object",
+      description: "Offer a discount.",
+      required: ["coupon"],
+      properties: {
+        coupon: {
+          type: "string",
+          description: "The code of an active coupon. We apply it at once.",
+        },
+      },
+    },
+    contact: {
+      type: "object",
+      description: "Offer a way to talk to you.",
+      required: ["url"],
+      properties: {
+        url: {
+          type: "string",
+          format: "uri",
+          maxLength: 2000,
+          description: "An http or https URL that the customer opens.",
+        },
+      },
+    },
+  },
+};
+
+const retentionExperiment = {
+  type: "object",
+  nullable: true,
+  additionalProperties: false,
+  description:
+    "A test on the rule. `control_percent` of the matching subscriptions see no offers. Of the rest, `variant_b.percent` see `variant_b.offers`, and the others see the rule's own offers. A subscription always sees the same arm. Send at least one of the two fields. Null = no test.",
+  properties: {
+    control_percent: {
+      type: "integer",
+      minimum: 0,
+      maximum: 50,
+      default: 0,
+      description: "The share of subscriptions that see no offers, in percent.",
+    },
+    variant_b: {
+      type: "object",
+      additionalProperties: false,
+      required: ["percent", "offers"],
+      description: "A second set of offers.",
+      properties: {
+        percent: {
+          type: "integer",
+          minimum: 1,
+          maximum: 99,
+          description:
+            "The share of the remaining subscriptions that see these offers, in percent.",
+        },
+        offers: retentionOffers,
+      },
+    },
+  },
+};
 
 /** File imports (`/imports`): shared parameters and responses. */
 const importIdParam = {
@@ -1198,6 +1399,14 @@ const openapiSpec = {
         "one.",
     },
     {
+      name: "Retention Rules",
+      description:
+        "Rules for the offers in the customer portal cancel flow. Each rule has conditions (the reason, " +
+        "the plan, how long the customer has paid, and more) and the offers to show. We check the rules in " +
+        "order, and the first enabled rule that matches wins. When no rule matches, the cancel flow shows " +
+        "the default offers of the business.",
+    },
+    {
       name: "Dunning Policies",
       description:
         "Named dunning settings. A business keeps several and assigns one per customer (the customer's " +
@@ -1257,6 +1466,14 @@ const openapiSpec = {
         "change as a credit transaction.",
     },
     USAGE_CONTROLS_TAG,
+    {
+      name: "Win-back Offers",
+      description:
+        "A coupon for a customer who cancelled, while the plan still runs or after it ended. We check the " +
+        "offers in order, and the first enabled offer that matches is shown, in your app (`TMB.winback`) " +
+        "and as a banner in the customer portal. Claiming it undoes the cancel with the coupon, or opens " +
+        "the restart checkout with the coupon. A customer gets another offer only after the wait you set.",
+    },
   ],
   paths: {
     ...USAGE_PATHS,
@@ -1265,6 +1482,7 @@ const openapiSpec = {
     ...CREDIT_PATHS,
     ...USAGE_WIDGET_PATHS,
     ...EMBEDDING_PATHS,
+    ...winbackPaths({ bizParam, idempotencyHeader, errResp, retentionConditions }),
     ...USAGE_CONTROL_PATHS,
     "/health": {
       get: {
@@ -1373,6 +1591,61 @@ const openapiSpec = {
         tags: ["Businesses"],
         summary: "List businesses",
         responses: { "200": ok("BusinessList") },
+      },
+    },
+    "/v1/businesses/{biz}/setup": {
+      get: {
+        tags: ["Businesses"],
+        summary: "First-run setup steps",
+        description:
+          "The steps this business still needs before it can bill the way `billing_models` " +
+          "says. Each step's `done` reads stored state: an active gateway account that " +
+          "charges the default currency, a default account when several match, the prices, " +
+          "meters and credit units the models need, a customer, and a first bill. With no " +
+          "`billing_models`, the steps are a gateway, any price, a customer and a first bill.",
+        parameters: [bizParam],
+        responses: { "200": ok("BusinessSetup"), "404": errResp("No such business") },
+      },
+    },
+    "/v1/businesses/{biz}/setup/hidden": {
+      put: {
+        tags: ["Businesses"],
+        summary: "Hide or show the setup steps for the signed-in member",
+        description:
+          "A dashboard preference of one member, kept for the business's test and live mode " +
+          "together. An API key cannot call it: there is no member to keep it for.",
+        parameters: [bizParam, idempotencyHeader],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["hidden"],
+                properties: { hidden: { type: "boolean" } },
+              },
+            },
+          },
+        },
+        responses: {
+          "200": {
+            description: "Saved.",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    object: { type: "string", enum: ["business_setup_hidden"] },
+                    business: { type: "string" },
+                    hidden: { type: "boolean" },
+                  },
+                },
+              },
+            },
+          },
+          "400": errResp("Not a signed-in member, or an invalid body"),
+          "404": errResp("No such business"),
+        },
       },
     },
     "/v1/businesses/{biz}/test_mode": {
@@ -2246,14 +2519,20 @@ const openapiSpec = {
                   },
                   action: {
                     type: "string",
-                    enum: ["pay_invoice", "update_card", "change_plan", "cancel_subscription"],
+                    enum: [
+                      "pay_invoice",
+                      "update_card",
+                      "change_plan",
+                      "cancel_subscription",
+                      "cancel_flow",
+                    ],
                     description:
-                      "Open the portal on one task. If the business turned the task off, the link opens the portal home. Do not send with forward_url.",
+                      "Open the portal on one task. `cancel_flow` opens the cancel flow alone, at `/portal/cancel?sub=…`; it needs `object`, like cancel_subscription. If the business turned the task off, the link opens the portal home. Do not send with forward_url.",
                   },
                   object: {
                     type: "string",
                     description:
-                      "The task's invoice (pay_invoice) or subscription (change_plan, cancel_subscription). It must belong to this customer.",
+                      "The task's invoice (pay_invoice) or subscription (change_plan, cancel_subscription, cancel_flow). It must belong to this customer.",
                   },
                   link_valid_days: {
                     type: "integer",
@@ -2261,6 +2540,29 @@ const openapiSpec = {
                     maximum: 14,
                     description:
                       "How long this link works, in days. Needs link_kind email. Default: the business's email link setting (portal_email_link_days, else 5 days).",
+                  },
+                  retention: {
+                    type: "object",
+                    additionalProperties: false,
+                    description: "Changes the cancel flow for this session only.",
+                    properties: {
+                      skip_offers: {
+                        type: "boolean",
+                        description: "The cancel flow shows no offers.",
+                      },
+                      coupon: {
+                        type: "string",
+                        maxLength: 100,
+                        description:
+                          "A coupon code. It becomes the discount offer in the cancel flow. The coupon must be active.",
+                      },
+                      note: {
+                        type: "string",
+                        maxLength: 120,
+                        description:
+                          "One line the cancel flow shows above the offer, written by your app. For example: You built 42 reports in the last 30 days.",
+                      },
+                    },
                   },
                   embed_origin: {
                     type: "string",
@@ -2278,7 +2580,7 @@ const openapiSpec = {
             description: "Portal session (id, status, token, url?, access_expires_at, expires_at)",
           },
           "400": errResp(
-            "Invalid link_kind, redirect_url, forward_url, link_valid_days or embed_origin",
+            "Invalid link_kind, redirect_url, forward_url, link_valid_days, embed_origin or retention, or the coupon is not active",
           ),
           "404": errResp("No such customer"),
         },
@@ -6051,6 +6353,58 @@ const openapiSpec = {
                   label: { type: "string", minLength: 1, maxLength: 200 },
                   position: { type: "integer", minimum: 0 },
                   enabled: { type: "boolean" },
+                  staff_only: {
+                    type: "boolean",
+                    description:
+                      "Cancellation reasons only. True: your team can pick it, but the customer's cancel flow does not offer it. Default false.",
+                  },
+                  questions: {
+                    type: "array",
+                    maxItems: 3,
+                    description:
+                      "Cancellation reasons only. Up to 3 follow-up questions that the customer's cancel flow asks after this reason. A refund reason cannot have questions. The list replaces the old one.",
+                    items: {
+                      type: "object",
+                      required: ["key", "label", "kind", "required"],
+                      properties: {
+                        key: {
+                          type: "string",
+                          pattern: "^[a-z0-9][a-z0-9_-]{0,39}$",
+                          description: "The key of the answer. Unique in the reason.",
+                        },
+                        label: {
+                          type: "string",
+                          minLength: 1,
+                          maxLength: 200,
+                          description: "The question that the customer sees.",
+                        },
+                        kind: {
+                          type: "string",
+                          enum: ["text", "yes_no"],
+                          description: "`text` is a free answer. `yes_no` is a yes or no.",
+                        },
+                        required: {
+                          type: "boolean",
+                          description: "True: the customer must answer before they continue.",
+                        },
+                      },
+                    },
+                  },
+                  category: {
+                    type: "string",
+                    nullable: true,
+                    enum: [
+                      "pricing",
+                      "competitor",
+                      "product",
+                      "support",
+                      "not_needed",
+                      "temporary",
+                      "other",
+                    ],
+                    description:
+                      "The group of the reason. Retention rules can match on it. Null means none.",
+                  },
                 },
               },
             },
@@ -6069,7 +6423,7 @@ const openapiSpec = {
         tags: ["Reason Codes"],
         summary: "List reason codes, or the offered picker list",
         description:
-          "`?offered=true` (requires `applies_to`) returns enabled codes in order, substituting built-in defaults when the business has defined none — the shape a cancel/refund picker should render.",
+          "`?offered=true` (requires `applies_to`) returns enabled codes in order, substituting built-in defaults when the business has defined none — the shape a cancel/refund picker should render. Each item carries its `category`.",
         parameters: [
           bizParam,
           {
@@ -6097,7 +6451,7 @@ const openapiSpec = {
     "/v1/businesses/{biz}/reason_codes/{rsn}": {
       patch: {
         tags: ["Reason Codes"],
-        summary: "Edit a reason code (label/position/enabled)",
+        summary: "Edit a reason code (label, position, enabled, category, staff_only)",
         parameters: [
           bizParam,
           { name: "rsn", in: "path", required: true, schema: { type: "string" } },
@@ -6112,6 +6466,58 @@ const openapiSpec = {
                   label: { type: "string", minLength: 1, maxLength: 200 },
                   position: { type: "integer", minimum: 0 },
                   enabled: { type: "boolean" },
+                  staff_only: {
+                    type: "boolean",
+                    description:
+                      "Cancellation reasons only. True: your team can pick it, but the customer's cancel flow does not offer it. Default false.",
+                  },
+                  questions: {
+                    type: "array",
+                    maxItems: 3,
+                    description:
+                      "Cancellation reasons only. Up to 3 follow-up questions that the customer's cancel flow asks after this reason. A refund reason cannot have questions. The list replaces the old one.",
+                    items: {
+                      type: "object",
+                      required: ["key", "label", "kind", "required"],
+                      properties: {
+                        key: {
+                          type: "string",
+                          pattern: "^[a-z0-9][a-z0-9_-]{0,39}$",
+                          description: "The key of the answer. Unique in the reason.",
+                        },
+                        label: {
+                          type: "string",
+                          minLength: 1,
+                          maxLength: 200,
+                          description: "The question that the customer sees.",
+                        },
+                        kind: {
+                          type: "string",
+                          enum: ["text", "yes_no"],
+                          description: "`text` is a free answer. `yes_no` is a yes or no.",
+                        },
+                        required: {
+                          type: "boolean",
+                          description: "True: the customer must answer before they continue.",
+                        },
+                      },
+                    },
+                  },
+                  category: {
+                    type: "string",
+                    nullable: true,
+                    enum: [
+                      "pricing",
+                      "competitor",
+                      "product",
+                      "support",
+                      "not_needed",
+                      "temporary",
+                      "other",
+                    ],
+                    description:
+                      "The group of the reason. Retention rules can match on it. Null means none.",
+                  },
                 },
               },
             },
@@ -6134,6 +6540,491 @@ const openapiSpec = {
           { name: "rsn", in: "path", required: true, schema: { type: "string" } },
         ],
         responses: { "204": { description: "Deleted" }, "404": errResp("No such reason code") },
+      },
+    },
+    "/v1/businesses/{biz}/retention_rules": {
+      get: {
+        tags: ["Retention Rules"],
+        summary: "List retention rules",
+        description: "The rules in the order that we check them.",
+        parameters: [bizParam],
+        responses: {
+          "200": { description: "Success" },
+        },
+      },
+      post: {
+        tags: ["Retention Rules"],
+        summary: "Create a retention rule",
+        description:
+          "A new rule goes last unless you set `position`. A rule with no offers shows no offers to the customer. A business can have at most 50 rules.",
+        parameters: [bizParam, idempotencyHeader],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["name"],
+                properties: {
+                  name: {
+                    type: "string",
+                    minLength: 1,
+                    maxLength: 100,
+                    description: "The name operators see.",
+                  },
+                  conditions: retentionConditions,
+                  offers: retentionOffers,
+                  experiment: retentionExperiment,
+                  enabled: {
+                    type: "boolean",
+                    description: "Whether the rule is in use. Default true.",
+                  },
+                  position: {
+                    type: "integer",
+                    minimum: 0,
+                    description: "The place in the order of checks. Lower numbers come first.",
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          "201": { description: "Created" },
+          "400": errResp("Invalid body, unknown coupon or price, or too many rules"),
+        },
+      },
+    },
+    "/v1/businesses/{biz}/retention_rules/reorder": {
+      post: {
+        tags: ["Retention Rules"],
+        summary: "Reorder retention rules",
+        description: "Sets the order of checks. Send the ids of the rules in the new order.",
+        parameters: [bizParam, idempotencyHeader],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["ids"],
+                properties: {
+                  ids: {
+                    type: "array",
+                    maxItems: 100,
+                    items: { type: "string" },
+                    description: "The rule ids, first to check first.",
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          "200": { description: "Success" },
+          "400": errResp("Invalid body, or an id is not a rule of this business"),
+        },
+      },
+    },
+    "/v1/businesses/{biz}/retention_rules/preview": {
+      post: {
+        tags: ["Retention Rules"],
+        summary: "Preview the cancel flow of a subscription",
+        description:
+          "Shows what the customer would see if they started to cancel now: the rule that matches and its offers. It records nothing.",
+        parameters: [bizParam],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["subscription"],
+                properties: {
+                  subscription: { type: "string", description: "The subscription id." },
+                  reason_code: {
+                    type: "string",
+                    description:
+                      "The reason code the customer gives. Omit it to preview the flow before the customer gives a reason.",
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          "200": { description: "Success" },
+          "400": errResp("Invalid body"),
+          "404": errResp("No such subscription"),
+        },
+      },
+    },
+    "/v1/businesses/{biz}/retention_rules/preview_session": {
+      post: {
+        tags: ["Retention Rules"],
+        summary: "Open a preview of the cancel flow",
+        description:
+          "Makes a link that opens the real cancel flow for one subscription, as its customer sees it, inside the dashboard. It is a preview: the customer is not told, the offers and the cancel answer as done but change nothing, and nothing is recorded. The link works for 10 minutes.",
+        parameters: [bizParam, idempotencyHeader],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["subscription"],
+                properties: {
+                  subscription: { type: "string", description: "The subscription id." },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          "200": { description: "Success" },
+          "400": errResp("Invalid body"),
+          "404": errResp("No such subscription"),
+        },
+      },
+    },
+    "/v1/businesses/{biz}/subscriptions/{sub}/retention_offers": {
+      get: {
+        tags: ["Retention Rules"],
+        summary: "List the retention offers of a subscription",
+        description:
+          "The offers that a customer would see in the cancel flow now, for the reason code that you send. It records nothing.",
+        parameters: [
+          bizParam,
+          pathParam("sub"),
+          {
+            name: "reason_code",
+            in: "query",
+            required: false,
+            schema: { type: "string" },
+            description: "The reason code of the cancel. Omit it to get the offers for no reason.",
+          },
+        ],
+        responses: {
+          "200": { description: "Success" },
+          "404": errResp("No such subscription"),
+        },
+      },
+    },
+    "/v1/businesses/{biz}/subscriptions/{sub}/cancellation_feedback": {
+      get: {
+        tags: ["Retention Rules"],
+        summary: "Get what a customer said when they cancelled",
+        description:
+          "The reason, comment, competitor and follow-up answers from the newest cancel that the customer made in the cancel flow. Returns 404 if the subscription has none.",
+        parameters: [bizParam, pathParam("sub")],
+        responses: {
+          "200": { description: "Success" },
+          "404": errResp("No such subscription, or no cancellation feedback"),
+        },
+      },
+    },
+    "/v1/businesses/{biz}/subscriptions/{sub}/retention_offer": {
+      post: {
+        tags: ["Retention Rules"],
+        summary: "Accept a retention offer for a customer",
+        description:
+          "Takes one of the offers for the customer, instead of a cancel. The offer must be in the list from `GET /v1/businesses/{biz}/subscriptions/{sub}/retention_offers`. We record the event with `by` set to `staff`.",
+        parameters: [bizParam, pathParam("sub"), idempotencyHeader],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["offer"],
+                properties: {
+                  offer: {
+                    type: "string",
+                    enum: ["pause", "downgrade", "discount", "contact"],
+                    description: "The offer to take.",
+                  },
+                  months: {
+                    type: "integer",
+                    minimum: 1,
+                    maximum: 12,
+                    description:
+                      "For `pause` only: the length of the pause in months, when the rule lets the customer choose it.",
+                  },
+                  reason_code: {
+                    type: "string",
+                    description: "The reason code of the cancel. We use it to find the offers.",
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          "200": { description: "Success" },
+          "400": errResp("Invalid body, or the coupon cannot be applied"),
+          "404": errResp("No such subscription"),
+          "409": errResp("This offer is not available"),
+        },
+      },
+    },
+    "/v1/businesses/{biz}/retention_events": {
+      get: {
+        tags: ["Retention Rules"],
+        summary: "List retention events",
+        description:
+          "The offers that customers took and the cancels, in the cancel flow, newest first. `outcome` tells if a taken offer held: `saved` if no cancel came within `hold_days`, `pending` while the hold runs, `lost` if the customer cancelled within it.",
+        parameters: [
+          bizParam,
+          {
+            name: "start",
+            in: "query",
+            required: false,
+            schema: { type: "string", format: "date" },
+            description: "The first day, as YYYY-MM-DD, in the business time zone.",
+          },
+          {
+            name: "end",
+            in: "query",
+            required: false,
+            schema: { type: "string", format: "date" },
+            description: "The last day, as YYYY-MM-DD, in the business time zone.",
+          },
+          {
+            name: "limit",
+            in: "query",
+            required: false,
+            schema: { type: "integer", minimum: 1, maximum: 1000 },
+            description: "The most events to return. Default 100.",
+          },
+          {
+            name: "q",
+            in: "query",
+            required: false,
+            schema: { type: "string", maxLength: 100 },
+            description: "Keep only events whose comment or named competitor contains this text.",
+          },
+          {
+            name: "by",
+            in: "query",
+            required: false,
+            schema: { type: "string", enum: ["customer", "staff"] },
+            description: "Keep only events from this actor: the customer, or a staff member.",
+          },
+        ],
+        responses: {
+          "200": { description: "Success" },
+          "400": errResp("Invalid date or limit"),
+        },
+      },
+    },
+    "/v1/businesses/{biz}/retention_report": {
+      get: {
+        tags: ["Retention Rules"],
+        summary: "Get the retention report",
+        description:
+          "The cancel flow over [`start`, `end`] (civil days in the business time zone): the funnel, the weekly series, reasons, offers, rules, rule tests and competitors. Saves, lost and the save rate are the ones the `cancellation_saves` report counts: a taken offer is saved if no cancel follows within `hold_days`. The `plan`, `rule`, `category` and `by` filters narrow the rows after saves are worked out. With a filter set, `totals.opened` and `totals.left_without_choice` are null, because a flow that was only opened has no rule, reason or actor. With `compare=true`, `previous` holds the same totals for the window just before. Money is integer minor units in `currency`. Needs the `reports:view` permission.",
+        parameters: [
+          bizParam,
+          {
+            name: "start",
+            in: "query",
+            required: true,
+            schema: { type: "string", format: "date" },
+            description: "The first day, as YYYY-MM-DD, in the business time zone.",
+          },
+          {
+            name: "end",
+            in: "query",
+            required: true,
+            schema: { type: "string", format: "date" },
+            description: "The last day, as YYYY-MM-DD, in the business time zone.",
+          },
+          {
+            name: "compare",
+            in: "query",
+            required: false,
+            schema: { type: "string", enum: ["true", "false"] },
+            description: "If `true`, also return the totals for the window just before.",
+          },
+          {
+            name: "currency",
+            in: "query",
+            required: false,
+            schema: { type: "string", minLength: 3, maxLength: 3 },
+            description:
+              "The currency of the money figures (ISO 4217 code). Default: the business currency.",
+          },
+          {
+            name: "plan",
+            in: "query",
+            required: false,
+            schema: { type: "string" },
+            description: "Keep only the subscriptions on this plan (the plan id).",
+          },
+          {
+            name: "rule",
+            in: "query",
+            required: false,
+            schema: { type: "string" },
+            description:
+              "Keep only the flows that matched this retention rule id, or `default` for the default offers.",
+          },
+          {
+            name: "category",
+            in: "query",
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "pricing",
+                "competitor",
+                "product",
+                "support",
+                "not_needed",
+                "temporary",
+                "other",
+              ],
+            },
+            description: "Keep only the reasons in this category.",
+          },
+          {
+            name: "by",
+            in: "query",
+            required: false,
+            schema: { type: "string", enum: ["customer", "staff"] },
+            description: "Keep only the offers that this actor took.",
+          },
+        ],
+        responses: {
+          "200": { description: "Success" },
+          "400": errResp("Invalid date, or no such plan or rule"),
+        },
+      },
+    },
+    "/v1/businesses/{biz}/retention_comment_themes": {
+      get: {
+        tags: ["Retention Rules"],
+        summary: "Get the comment themes",
+        description:
+          "The newest saved grouping of the cancel comments for [`start`, `end`]. It never calls a model. `run` is null if nobody has grouped this range yet. If `available` is false, `unavailable_reason` says why a new grouping cannot run. Needs the `reports:view` permission.",
+        parameters: [
+          bizParam,
+          {
+            name: "start",
+            in: "query",
+            required: true,
+            schema: { type: "string", format: "date" },
+            description: "The first day, as YYYY-MM-DD, in the business time zone.",
+          },
+          {
+            name: "end",
+            in: "query",
+            required: true,
+            schema: { type: "string", format: "date" },
+            description: "The last day, as YYYY-MM-DD, in the business time zone.",
+          },
+        ],
+        responses: {
+          "200": { description: "Success" },
+          "400": errResp("Invalid date"),
+        },
+      },
+      post: {
+        tags: ["Retention Rules"],
+        summary: "Group the comments into themes",
+        description:
+          "Groups the cancel comments for [`start`, `end`] into a few themes. It makes one AI model call on the organization's assistant allowance, and saves the result for the date range. One run per business every 10 minutes. Needs the `reports:view` and `assistant:use` permissions, and a dashboard sign-in: an API key cannot call it.",
+        parameters: [bizParam, idempotencyHeader],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["start", "end"],
+                properties: {
+                  start: {
+                    type: "string",
+                    format: "date",
+                    description: "The first day, as YYYY-MM-DD, in the business time zone.",
+                  },
+                  end: {
+                    type: "string",
+                    format: "date",
+                    description: "The last day, as YYYY-MM-DD, in the business time zone.",
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          "200": { description: "Success" },
+          "400": errResp(
+            "Invalid date, or no comments in the range (`error.code` is `no_comments`)",
+          ),
+          "402": errResp("The monthly assistant allowance is used (`error.code` is `cap_reached`)"),
+          "409": errResp(
+            "The assistant is off, or no model is set up (`error.code` is `disabled` or `unavailable`)",
+          ),
+          "429": errResp("A run happened in the last 10 minutes (`error.code` is `too_soon`)"),
+          "502": errResp("The model call failed (`error.code` is `failed`)"),
+        },
+      },
+    },
+    "/v1/businesses/{biz}/retention_rules/{rrl}": {
+      get: {
+        tags: ["Retention Rules"],
+        summary: "Get a retention rule",
+        parameters: [bizParam, pathParam("rrl")],
+        responses: {
+          "200": { description: "Success" },
+          "404": errResp("No such retention rule"),
+        },
+      },
+      patch: {
+        tags: ["Retention Rules"],
+        summary: "Change a retention rule",
+        description: "A new `conditions` or `offers` object replaces the stored one.",
+        parameters: [bizParam, pathParam("rrl"), idempotencyHeader],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                properties: {
+                  name: {
+                    type: "string",
+                    minLength: 1,
+                    maxLength: 100,
+                    description: "The name operators see.",
+                  },
+                  conditions: retentionConditions,
+                  offers: retentionOffers,
+                  experiment: retentionExperiment,
+                  enabled: { type: "boolean", description: "Whether the rule is in use." },
+                  position: {
+                    type: "integer",
+                    minimum: 0,
+                    description: "The place in the order of checks. Lower numbers come first.",
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          "200": { description: "Success" },
+          "400": errResp("Invalid body, or unknown coupon or price"),
+          "404": errResp("No such retention rule"),
+        },
+      },
+      delete: {
+        tags: ["Retention Rules"],
+        summary: "Delete a retention rule",
+        parameters: [bizParam, pathParam("rrl"), idempotencyHeader],
+        responses: { "204": { description: "Deleted" }, "404": errResp("No such retention rule") },
       },
     },
     "/v1/businesses/{biz}/dunning_policies": {
@@ -7659,7 +8550,7 @@ const openapiSpec = {
       },
       delete: {
         tags: ["Entitlements"],
-        summary: "Archive a feature (same as POST …/archive)",
+        summary: "Archive a feature with DELETE (same as POST …/archive)",
         parameters: [bizParam, pathParam("feature"), idempotencyHeader],
         responses: { "200": ok("Feature"), "404": errResp("No such feature") },
       },
@@ -9466,7 +10357,7 @@ const openapiSpec = {
     "/v1/hubspot/app/actions/edit-subscription": {
       post: {
         tags: ["HubSpot"],
-        summary: "Workflow action: edit the deal's subscription",
+        summary: "Edit the deal's subscription (workflow action)",
         description:
           "Called by the Two Minute Billing HubSpot app, not by API clients. Authenticated by HubSpot's request signature (v3 for cards, v2 for workflow actions); an org key is not accepted. Runs only for deal types configured as edits. Idempotent on HubSpot's callbackId.",
         security: [],
@@ -11658,6 +12549,35 @@ const openapiSpec = {
         },
       },
     },
+    "/v1/businesses/{biz}/emails/unsubscribes": {
+      get: {
+        tags: ["Webhooks"],
+        summary: "List addresses that unsubscribed from offers",
+        description:
+          "Addresses that asked for no more offers from this business, from an offer email's unsubscribe link or a mail app's one-click button. Offer emails (the win-back offer) are not sent to them; invoices, receipts and payment emails still are. Read only. Returned whole.",
+        parameters: [bizParam],
+        responses: {
+          "200": {
+            description: "Success",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    object: { type: "string", enum: ["list"] },
+                    data: {
+                      type: "array",
+                      items: { $ref: "#/components/schemas/EmailUnsubscribe" },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          "404": errResp("No such business"),
+        },
+      },
+    },
     "/v1/businesses/{biz}/emails/suppressions/{address}": {
       delete: {
         tags: ["Webhooks"],
@@ -11697,6 +12617,7 @@ const openapiSpec = {
     },
     "/v1/email_webhooks/ses": {
       post: {
+        "x-internal": true,
         tags: ["Webhooks"],
         summary: "Receive SES bounce and complaint notifications (SNS)",
         description:
@@ -12341,7 +13262,8 @@ const openapiSpec = {
     "/v1/gateway_webhooks/{gateway}/{id}": {
       post: {
         tags: ["Webhooks"],
-        summary: "Inbound provider webhook endpoint, account id in the path (signature-verified)",
+        summary:
+          "Inbound provider webhook endpoint with account id in the path (signature-verified)",
         description:
           "The same endpoint as `/v1/gateway_webhooks/{gateway}`, for gateways that refuse a query string in a webhook URL (Authorize.net). " +
           "Called by the payment gateway, not by API clients. Authenticity comes from the gateway request signature — no API key required.",
@@ -12374,6 +13296,7 @@ const openapiSpec = {
     },
     "/v1/tmtest/advance": {
       post: {
+        "x-internal": true,
         tags: ["Webhooks"],
         summary: "Flush pending TM Test Gateway async webhooks (test mode only)",
         responses: {
@@ -12387,6 +13310,7 @@ const openapiSpec = {
     },
     "/v1/tmtest/form_post": {
       post: {
+        "x-internal": true,
         tags: ["Webhooks"],
         summary: "TM Test Gateway form_post challenge page (test businesses only)",
         description:
@@ -15555,6 +16479,7 @@ const openapiSpec = {
             content: { "application/json": { schema: { type: "object" } } },
           },
           "400": errResp("Only available on test businesses"),
+          "409": errResp("A subscription uses a sample price (sample_data_in_use)"),
         },
       },
     },
@@ -15728,6 +16653,26 @@ const openapiSpec = {
                 properties: {
                   name: { type: "string" },
                   default_currency: { type: "string", minLength: 3, maxLength: 3 },
+                  billing_models: {
+                    type: "array",
+                    items: {
+                      type: "string",
+                      enum: ["subscriptions", "one_time", "usage", "credits"],
+                    },
+                    nullable: true,
+                    description:
+                      "How the business bills. Selects the steps that GET /v1/businesses/{biz}/setup " +
+                      "returns; it never limits what the business can create. Null = not answered. " +
+                      "The live business and its test mode share one answer.",
+                  },
+                  onboarding_tracks: {
+                    type: "array",
+                    items: { type: "string", enum: ["import", "api"] },
+                    nullable: true,
+                    description:
+                      "Optional setup tracks the dashboard offers: `import` (move data from another " +
+                      "system) and `api` (connect an app). Null = none.",
+                  },
                   currencies: {
                     type: "array",
                     items: { type: "string", minLength: 3, maxLength: 3 },
@@ -15919,6 +16864,12 @@ const openapiSpec = {
                             ],
                             description:
                               "What happens to the subscription. `cancel` (default) cancels it now. `cancel_at_term_end` cancels it at the end of the current term. `pause` pauses it now; you resume it by hand, and a subscription set to cancel at the end of its term is never paused. `stop_charging` keeps it and sets its `auto_collection` to `off`: later invoices are raised but never charged. `retain` keeps it and keeps billing. `cancel_at_term_end` and `pause` need an active subscription; any other status is cancelled now.",
+                          },
+                          on_late_payment: {
+                            type: "string",
+                            enum: ["restore", "keep"],
+                            description:
+                              "What happens when the customer pays the exhausted invoice after the end action ran. Applies to `cancel_at_term_end`, `pause` and `stop_charging`. `restore` undoes the end action that dunning applied: the scheduled cancellation is removed, the subscription is resumed, or `auto_collection` returns to its earlier value. `restore` never undoes an action that an operator applied or changed. `keep` leaves the end action in place. Default `keep` (a new business gets `restore`).",
                           },
                         },
                       },
@@ -16674,6 +17625,14 @@ const openapiSpec = {
                           "May a buyer cancel their own subscription from the portal? Default " +
                           "FALSE — the route is new, so granting it is the change.",
                       },
+                      cancel_in_portal: {
+                        type: "boolean",
+                        description:
+                          "Where a buyer may cancel when `allow_cancel_subscription` is on. Default " +
+                          "true: the portal shows Cancel. False: only a portal session made with " +
+                          '`action: "cancel_flow"` may cancel, and only the subscription it names, ' +
+                          "so cancelling happens in your own app.",
+                      },
                       allow_pause_resume: {
                         type: "boolean",
                         description:
@@ -16770,6 +17729,16 @@ const openapiSpec = {
                           "Whether a one-time purchase keeps the buyer's payment method for " +
                           "later purchases. `ask` (the default) lets the buyer decide.",
                       },
+                      cards_without_autopay: {
+                        type: "string",
+                        enum: ["pay_each_invoice", "refuse"],
+                        description:
+                          "What a subscription checkout does with a card the gateway takes " +
+                          "one-time but cannot charge automatically (Razorpay: American Express). " +
+                          "`pay_each_invoice` (the default): the buyer pays the first invoice with " +
+                          "it, and the subscription renews by invoice with automatic collection " +
+                          "off. `refuse`: the buyer must use a card that can pay automatically.",
+                      },
                       checkout_layout: {
                         type: "string",
                         enum: ["steps", "one_page"],
@@ -16777,6 +17746,18 @@ const openapiSpec = {
                           "Hosted checkout layout. `one_page` shows details and payment " +
                           "together; `steps` shows them one after another. Default `steps`; " +
                           "new businesses start with `one_page`.",
+                      },
+                      upi_app_buttons: {
+                        type: "boolean",
+                        description:
+                          "Show UPI app buttons (GPay, PhonePe, Paytm) on phones for a one-time " +
+                          "purchase paid in INR through Razorpay. A tap opens the app. Default false.",
+                      },
+                      upi_qr_on_computers: {
+                        type: "boolean",
+                        description:
+                          "Show a single-use UPI QR on computers for a one-time purchase paid in " +
+                          "INR through Razorpay (Razorpay QR Codes). Default false.",
                       },
                       wallets_first: {
                         type: "boolean",
@@ -16914,6 +17895,45 @@ const openapiSpec = {
                         type: "boolean",
                         description:
                           "A customer who took an offer before is not offered one again. Default true.",
+                      },
+                      cancel_show_lost_benefits: {
+                        type: "boolean",
+                        description:
+                          "The cancel confirm step lists the plan features the customer loses. Default false.",
+                      },
+                      cancel_competitors: {
+                        type: "array",
+                        maxItems: 20,
+                        items: { type: "string", maxLength: 60 },
+                        description:
+                          "Product names. After a customer gives a competitor reason, the portal asks which product, with an Other choice. Default: none.",
+                      },
+                      cancel_copy: {
+                        type: "object",
+                        nullable: true,
+                        additionalProperties: false,
+                        description:
+                          "Your own titles for the cancel flow steps. A null title uses the built-in text.",
+                        properties: {
+                          reason_title: {
+                            type: "string",
+                            maxLength: 80,
+                            nullable: true,
+                            description: "The title of the reason step.",
+                          },
+                          offers_title: {
+                            type: "string",
+                            maxLength: 80,
+                            nullable: true,
+                            description: "The title of the offers step.",
+                          },
+                          confirm_title: {
+                            type: "string",
+                            maxLength: 80,
+                            nullable: true,
+                            description: "The title of the confirm step.",
+                          },
+                        },
                       },
                       portal_email_code: {
                         type: "boolean",
@@ -18337,8 +19357,8 @@ const openapiSpec = {
                 ],
                 description:
                   "Why the rows do or do not add up. `rows_add_to_total` — they do. " +
-                  "`row_totals_not_coincident` — each row's total is its own last figure and they do " +
-                  "not all fall on the window's last period, so summing them is not the headline. " +
+                  "`row_totals_not_coincident` — the row totals do not add up to the headline, for " +
+                  "example because a period has no stored headline figure. " +
                   "`rate_not_decomposable` — a rate has no remainder, so no residual row exists. " +
                   "`distinct_count_not_additive` — distinct counts can share the same thing across " +
                   "rows, so they do not sum.",
@@ -18967,7 +19987,7 @@ const openapiSpec = {
           grant_limits: {
             type: "object",
             description:
-              "Per currency, for free credit: `max_minor` refuses a grant above it; `alert_above_minor` records and alerts a grant above it.",
+              "Per currency, for free credit: `max_minor` refuses a grant above it; `alert_above_minor` records and alerts a grant above it. A field not set takes the currency's default: about US$5,000 for one grant, alert above about US$500. A promotional credit `set` that raises the balance and the part of a paid grant above its price count as free credit.",
             additionalProperties: {
               type: "object",
               properties: {
@@ -19198,6 +20218,20 @@ const openapiSpec = {
             type: "string",
             nullable: true,
             description: "What the provider said, kept so a lifted suppression can be justified.",
+          },
+          created_at: { type: "string", format: "date-time" },
+        },
+      },
+      EmailUnsubscribe: {
+        type: "object",
+        required: ["object", "address", "category", "created_at"],
+        properties: {
+          object: { type: "string", enum: ["email_unsubscribe"] },
+          address: { type: "string", description: "The address, in lower case." },
+          category: {
+            type: "string",
+            enum: ["offers"],
+            description: "What the address unsubscribed from. Today only offers.",
           },
           created_at: { type: "string", format: "date-time" },
         },
@@ -19443,6 +20477,141 @@ const openapiSpec = {
           },
         },
       },
+      BusinessSetup: {
+        type: "object",
+        required: ["object", "business", "livemode", "steps", "completed", "total", "ready"],
+        properties: {
+          object: { type: "string", enum: ["business_setup"] },
+          business: { type: "string", description: "The business id." },
+          livemode: { type: "string", enum: ["live", "test"] },
+          billing_models: {
+            type: "array",
+            items: { type: "string", enum: ["subscriptions", "one_time", "usage", "credits"] },
+            nullable: true,
+          },
+          onboarding_tracks: {
+            type: "array",
+            items: { type: "string", enum: ["import", "api"] },
+            nullable: true,
+          },
+          currency: {
+            type: "string",
+            description: "The default currency the gateway step checks.",
+          },
+          matching_gateway_accounts: {
+            type: "integer",
+            description: "Active gateway accounts that can charge `currency`.",
+          },
+          steps: {
+            type: "array",
+            items: {
+              type: "object",
+              required: ["id", "done"],
+              properties: {
+                id: {
+                  type: "string",
+                  enum: [
+                    "gateway",
+                    "gateway_default",
+                    "price",
+                    "plan",
+                    "one_time_price",
+                    "meter",
+                    "usage_price",
+                    "credit_unit",
+                    "credit_pack",
+                    "customer",
+                    "first_bill",
+                    "subscription",
+                    "sale",
+                    "usage_event",
+                    "credit_grant",
+                  ],
+                },
+                done: { type: "boolean" },
+              },
+            },
+          },
+          completed: { type: "integer" },
+          total: { type: "integer" },
+          ready: { type: "boolean", description: "True when every step is done." },
+          hidden: {
+            type: "boolean",
+            nullable: true,
+            description:
+              "The signed-in member hid the setup steps for this business (test and live mode " +
+              "together). Null for an API key.",
+          },
+          go_live: {
+            type: "object",
+            nullable: true,
+            description:
+              "Steps before billing real customers, read from the LIVE business of the pair, " +
+              "from either mode. They guide only: none blocks live mode. Null when the business " +
+              "has no live business.",
+            required: ["business", "country", "steps", "completed", "total"],
+            properties: {
+              business: { type: "string", description: "The live business id." },
+              country: { type: "string", nullable: true },
+              steps: {
+                type: "array",
+                description:
+                  "`tax_id` is listed only for India and EU countries. `live_gateway` and " +
+                  "`live_price` are listed only from the test business: from the live one, " +
+                  "`steps` already covers them.",
+                items: {
+                  type: "object",
+                  required: ["id", "done"],
+                  properties: {
+                    id: {
+                      type: "string",
+                      enum: ["live_gateway", "live_price", "tax_id", "sender", "brand", "team"],
+                    },
+                    done: { type: "boolean" },
+                  },
+                },
+              },
+              completed: { type: "integer" },
+              total: { type: "integer" },
+            },
+          },
+          api_steps: {
+            type: "array",
+            description:
+              "The API track: an API key exists, an API key made a request, and a webhook " +
+              "endpoint of this business (or of the organization) got a delivery.",
+            items: {
+              type: "object",
+              required: ["id", "done"],
+              properties: {
+                id: { type: "string", enum: ["api_key", "api_call", "webhook"] },
+                done: { type: "boolean" },
+              },
+            },
+          },
+          imported: {
+            type: "boolean",
+            description: "An import finished with rows written, in test or live mode.",
+          },
+          test_checkout: {
+            type: "object",
+            nullable: true,
+            description:
+              "Test businesses only (absent on a live one): the latest completed checkout and " +
+              "what it made. Null when no checkout has completed yet.",
+            properties: {
+              session: { type: "string" },
+              customer: { type: "string", nullable: true },
+              subscription: { type: "string", nullable: true },
+              invoice: { type: "string", nullable: true },
+              invoice_number: { type: "string", nullable: true },
+              invoice_status: { type: "string", nullable: true },
+              total_minor: { type: "integer", nullable: true },
+              currency: { type: "string", nullable: true },
+            },
+          },
+        },
+      },
       BusinessCreate: {
         type: "object",
         required: ["name", "default_currency"],
@@ -19461,6 +20630,23 @@ const openapiSpec = {
             description:
               "Every business is created with a live mode and a test mode (two business ids). " +
               "This chooses which of the two the response returns. Defaults to the creating key’s mode.",
+          },
+          billing_models: {
+            type: "array",
+            items: { type: "string", enum: ["subscriptions", "one_time", "usage", "credits"] },
+            nullable: true,
+            description:
+              "How the business bills. Selects the steps that GET /v1/businesses/{biz}/setup " +
+              "returns; it never limits what the business can create. Null = not answered. " +
+              "The live business and its test mode share one answer.",
+          },
+          onboarding_tracks: {
+            type: "array",
+            items: { type: "string", enum: ["import", "api"] },
+            nullable: true,
+            description:
+              "Optional setup tracks the dashboard offers: `import` (move data from another " +
+              "system) and `api` (connect an app). Null = none.",
           },
         },
       },
@@ -19535,6 +20721,23 @@ const openapiSpec = {
               "/v1/businesses/{biz}/test_mode creates it.",
           },
           default_currency: { type: "string", nullable: true },
+          billing_models: {
+            type: "array",
+            items: { type: "string", enum: ["subscriptions", "one_time", "usage", "credits"] },
+            nullable: true,
+            description:
+              "How the business bills. Selects the steps that GET /v1/businesses/{biz}/setup " +
+              "returns; it never limits what the business can create. Null = not answered. " +
+              "The live business and its test mode share one answer.",
+          },
+          onboarding_tracks: {
+            type: "array",
+            items: { type: "string", enum: ["import", "api"] },
+            nullable: true,
+            description:
+              "Optional setup tracks the dashboard offers: `import` (move data from another " +
+              "system) and `api` (connect an app). Null = none.",
+          },
           currencies: {
             type: "array",
             items: { type: "string", minLength: 3, maxLength: 3 },
@@ -21754,6 +22957,13 @@ const openapiSpec = {
             enum: ["on", "off"],
             nullable: true,
             description: "This subscription's setting; null follows the customer's.",
+          },
+          autopay_unavailable_brand: {
+            type: "string",
+            nullable: true,
+            example: "amex",
+            description:
+              "Set when `auto_collection` is `off` because the buyer paid with a card the gateway cannot charge automatically (Razorpay: `amex`). The customer pays each invoice. Cleared when automatic collection is set again, or when the customer adds a payment method that can pay automatically.",
           },
           create_pending_invoices: { type: "boolean", nullable: true },
           net_term_days: { type: "integer", nullable: true },
@@ -27686,6 +28896,8 @@ const ID_PREFIXES: Record<string, string> = {
   TaxRateComponent: "txc_",
   TaxStateRegistration: "txs_",
   CustomerSegment: "seg_",
+  RetentionRule: "rrl_",
+  WinbackOfferRule: "wbo_",
 };
 
 const words = (s: string) =>
@@ -27920,6 +29132,14 @@ const objectTag = (name: string) => ({
   type: "string",
   enum: [name],
   description: `The object type; always \`${name}\`.`,
+});
+const retentionTestArm = () => ({
+  variant: str("The test arm.", { enum: ["control", "a", "b"] }),
+  saw: int("Customers in the arm.", { example: 40 }),
+  accepted: int("Offers taken.", { example: 8 }),
+  cancelled: int("Cancels.", { example: 12 }),
+  saved: int("Saves.", { example: 6 }),
+  cancel_rate_bps: nint("Cancels ÷ customers, in basis points.", { example: 3000 }),
 });
 const listOf = (ref: string, description: string, extra: Record<string, unknown> = {}) =>
   obj(
@@ -28519,6 +29739,13 @@ const RESPONSE_COMPONENTS: Record<string, unknown> = {
       forward_url: str("The portal page the link opens on.", { example: "/portal?tab=methods" }),
       embed_origin: str("The one website that may frame this portal. Present only when set.", {
         example: "https://app.example.com",
+      }),
+      retention: obj("The cancel flow change that the request set. Present only when sent.", {
+        skip_offers: bool("The cancel flow shows no offers."),
+        coupon: str("The coupon code that is the discount offer.", { example: "STAY20" }),
+        note: str("The line the cancel flow shows above the offer.", {
+          example: "You built 42 reports in the last 30 days.",
+        }),
       }),
     },
     ["object", "id", "status", "token", "access_expires_at", "expires_at"],
@@ -29527,7 +30754,75 @@ const RESPONSE_COMPONENTS: Record<string, unknown> = {
       payments: obj("Portal payments by method, and saved versus new methods.", {}),
       payment_methods: obj("Methods added, deleted and made primary, and delete reasons.", {}),
       plan_changes: obj("Plan changes, pauses and cancellations made in the portal.", {}),
-      retention: obj("The cancel flow: started, saw an offer, took one, saved; with reasons.", {}),
+      retention: obj(
+        "The cancel flow: opened, started, saw an offer, took one, saved; with reasons and rules.",
+        {
+          opened: int("Cancel flows the customers opened, with or without a choice.", {
+            example: 20,
+          }),
+          saved_mrr_minor: int(
+            "The monthly recurring revenue of the saved subscriptions, in minor units.",
+            { example: 40000 },
+          ),
+          discount_mrr_minor: int(
+            "What the discount offers take off that revenue each month, in minor units.",
+            { example: 4000 },
+          ),
+          net_saved_mrr_minor: int("`saved_mrr_minor` minus `discount_mrr_minor`.", {
+            example: 36000,
+          }),
+          rules: arrOf(
+            obj("The cancel flows that one rule handled. The default offers have a null `rule`.", {
+              rule: nstr("The rule id. Null for the default offers.", {
+                example: "rrl_XXXXXXXXXXXX01",
+              }),
+              name: nstr("The rule name. Null for the default offers.", {
+                example: "Price reasons",
+              }),
+              started: int("Cancel flows that ended in a choice.", { example: 10 }),
+              accepted: int("Flows where the customer took an offer.", { example: 4 }),
+              saved: int("Of those, the subscriptions still active after the hold period.", {
+                example: 3,
+              }),
+              saved_mrr_minor: int(
+                "The monthly recurring revenue of those saves, in minor units.",
+                { example: 30000 },
+              ),
+            }),
+            "One item for each rule that handled a flow in the window.",
+          ),
+          experiments: arrOf(
+            obj("The arms of one rule that has a test.", {
+              rule: nstr("The rule id.", { example: "rrl_XXXXXXXXXXXX01" }),
+              name: str("The rule name.", { example: "Price reasons" }),
+              arms: arrOf(
+                obj("One arm of the test.", {
+                  variant: str("The arm.", { enum: ["a", "b", "control"], example: "a" }),
+                  saw: int("Customers who saw this arm.", { example: 40 }),
+                  accepted: int("Of those, customers who took an offer.", { example: 8 }),
+                  cancelled: int("Of those, customers who cancelled.", { example: 12 }),
+                  saved: int("Of those, subscriptions still active after the hold period.", {
+                    example: 6,
+                  }),
+                  cancel_rate_bps: nint(
+                    "`cancelled` divided by `saw`, in basis points. Null if none saw it.",
+                    { example: 3000 },
+                  ),
+                }),
+                "The arms: a, b and control.",
+              ),
+            }),
+            "One item for each rule that has a test in the window.",
+          ),
+          competitors: arrOf(
+            obj("A product that customers named.", {
+              competitor: str("The product name.", { example: "Example Product" }),
+              cancelled: int("Cancels that named it.", { example: 5 }),
+            }),
+            "The products that customers named when they left, most named first.",
+          ),
+        },
+      ),
       recent: arrOf(obj("A recent visit.", {}), "The newest ten visits in the window."),
       tracking: obj(
         "First-party visit tracking over the window (visits whose page ran in a browser).",
@@ -29886,6 +31181,595 @@ const RESPONSE_COMPONENTS: Record<string, unknown> = {
     },
     ["object", "id", "credit_type", "amount_minor", "currency", "balance_minor"],
   ),
+  RetentionRule: obj(
+    "A rule for the offers in the customer portal cancel flow.",
+    {
+      object: objectTag("retention_rule"),
+      id: str("The rule id.", { example: "rrl_XXXXXXXXXXXX01" }),
+      name: str("The name operators see.", { example: "Price reasons" }),
+      position: int("The place in the order of checks. Lower numbers come first.", { example: 0 }),
+      enabled: bool("Whether the rule is in use."),
+      conditions: retentionConditions,
+      offers: retentionOffers,
+      experiment: retentionExperiment,
+      created_at: dt("When the rule was created."),
+      updated_at: dt("When the rule last changed."),
+      resource_version: int("Increases with each change to the rule.", { example: 1 }),
+    },
+    ["object", "id", "name", "position", "enabled", "conditions", "offers"],
+  ),
+  RetentionRuleList: listOf("RetentionRule", "Retention rules, in the order that we check them."),
+  WinbackOfferRule: obj(
+    "A win-back offer: a coupon for a customer who cancelled or whose subscription ended.",
+    {
+      object: objectTag("winback_offer_rule"),
+      id: str("The offer id.", { example: "wbo_XXXXXXXXXXXX01" }),
+      name: str("The name operators see.", { example: "Price leavers, plan still running" }),
+      position: int("The place in the order of checks. Lower numbers come first.", { example: 0 }),
+      enabled: bool("Whether the offer is in use."),
+      conditions: winbackConditionsSpec(retentionConditions),
+      coupon: str("The coupon code the offer applies.", { example: "COMEBACK30" }),
+      valid_days: int("Days the offer stays open after the customer first sees it.", {
+        example: 14,
+      }),
+      wait_months: int("Months before the customer can get another win-back offer.", {
+        example: 12,
+      }),
+      show_in_portal: bool("Whether the customer portal shows the offer as a banner."),
+      email_days: {
+        type: "array",
+        nullable: true,
+        items: { type: "integer" },
+        description:
+          "Days after the customer cancelled to email the offer, one email on each day. Null = no email.",
+        example: [1, 3, 5],
+      },
+      email_after_days: {
+        type: "integer",
+        nullable: true,
+        deprecated: true,
+        description: "Deprecated: the first of email_days.",
+        example: 1,
+      },
+      created_at: dt("When the offer was created."),
+      updated_at: dt("When the offer last changed."),
+      resource_version: int("Increases with each change to the offer.", { example: 1 }),
+    },
+    ["object", "id", "name", "position", "enabled", "conditions", "coupon"],
+  ),
+  WinbackOfferRuleList: listOf(
+    "WinbackOfferRule",
+    "Win-back offers, in the order that we check them.",
+  ),
+  WinbackOffer: obj(
+    "The win-back offer one customer would see now. `offer` is null when there is none.",
+    {
+      object: objectTag("winback_offer"),
+      offer: nstr("The offer id, or null for no offer.", { example: "wbo_XXXXXXXXXXXX01" }),
+      state: str("`in_term`: cancelled, plan still running. `ended`: the subscription ended.", {
+        enum: ["in_term", "ended"],
+      }),
+      subscription: str("The subscription the offer is about.", { example: "sub_XXXXXXXXXXXX01" }),
+      plan: nstr("The plan's name.", { example: "Pro" }),
+      summary: str("The discount in words.", { example: "30% off on your next 3 payments" }),
+      percent_off: {
+        type: "number",
+        nullable: true,
+        description: "The percent off, or null.",
+        example: 30,
+      },
+      amount_off_minor: nint("The amount off in minor units, or null."),
+      payments: nint("The payments the discount covers; null = every payment.", { example: 3 }),
+      free: bool("Whether the discount makes the payments free."),
+      price_minor: nint("The price of one payment before the discount, before tax.", {
+        example: 4900,
+      }),
+      discounted_minor: nint("The price of one payment with the discount, before tax.", {
+        example: 3430,
+      }),
+      saving_minor: nint("The total the customer saves.", { example: 4410 }),
+      currency: str("The subscription's currency.", { example: "USD" }),
+      interval: nstr("The billing interval.", { example: "month" }),
+      interval_count: int("Intervals per payment.", { example: 1 }),
+      months_subscribed: int("Whole months the customer paid for.", { example: 8 }),
+      period_end: dt("`in_term`: the day the plan ends.", true),
+      ended_at: dt("`ended`: the day the subscription ended.", true),
+      expires_at: dt(
+        "The last day the offer can be claimed; null until the customer first sees it.",
+        true,
+      ),
+      valid_days: nint("Days the offer stays open after the customer first sees it.", {
+        example: 14,
+      }),
+      included: arrOf({ type: "string" }, "The plan's features, one line each."),
+      timezone: nstr("The business timezone, for the dates.", { example: "America/New_York" }),
+    },
+    ["object", "offer"],
+  ),
+  WinbackReport: obj(
+    "Win-back offers shown in the date range.",
+    {
+      object: objectTag("winback_report"),
+      business: str("The business id.", { example: "biz_XXXXXXXXXXXX01" }),
+      start: str("The first day.", { format: "date" }),
+      end: str("The last day.", { format: "date" }),
+      shown: int("Offers shown.", { example: 214 }),
+      emailed: int("Of the offers shown, those sent by email.", { example: 120 }),
+      claimed: int("Offers claimed.", { example: 31 }),
+      claim_rate: {
+        type: "number",
+        nullable: true,
+        description: "Claimed ÷ shown, from 0 to 1.",
+        example: 0.145,
+      },
+      mrr_won_back: arrOf(
+        obj("MRR won back in one currency.", {
+          currency: str("The currency.", { example: "USD" }),
+          amount_minor: int("The MRR, in minor units.", { example: 120700 }),
+        }),
+        "The MRR of the claimed subscriptions, per currency.",
+      ),
+      by_offer: arrOf(
+        obj("One offer's figures.", {
+          offer: nstr("The offer id; null when the offer was deleted."),
+          name: str("The offer's name."),
+          shown: int("Times shown."),
+          emailed: int("Of the times shown, those sent by email."),
+          claimed: int("Times claimed."),
+          still_paying: int("Claimed subscriptions that are still active."),
+        }),
+        "The figures per offer.",
+      ),
+    },
+    ["object", "shown", "claimed", "by_offer"],
+  ),
+  RetentionPreviewSession: obj(
+    "A link to the real cancel flow of one subscription, as a preview that changes nothing.",
+    {
+      object: objectTag("retention_preview_session"),
+      url: str("Open it in a frame or a tab. It works once, for 10 minutes.", {
+        example: "https://billing.example.com/portal/s/pstk_XXXXXXXXXXXXXXXX",
+      }),
+      expires_at: str("When the link stops working.", { format: "date-time" }),
+    },
+    ["object", "url", "expires_at"],
+  ),
+  RetentionPreview: obj(
+    "The cancel flow a customer would see now. Nothing is recorded.",
+    {
+      object: objectTag("retention_preview"),
+      currency: str("The currency of the subscription.", { example: "USD" }),
+      reason: str("How the flow asks for a reason.", { example: "required" }),
+      reasons: arrOf(
+        obj("A reason the customer can pick.", {
+          code: str("The reason code.", { example: "too_expensive" }),
+          label: str("The label the customer sees.", { example: "It costs too much" }),
+          questions: arrOf(
+            obj("A follow-up question.", {
+              key: str("The key of the answer.", { example: "budget" }),
+              label: str("The question that the customer sees.", {
+                example: "What is your budget?",
+              }),
+              kind: str("The kind of answer.", { enum: ["text", "yes_no"], example: "text" }),
+              required: bool("True if the customer must answer."),
+            }),
+            "The follow-up questions for this reason. Empty if none.",
+          ),
+          category: str("The category of the reason.", {
+            enum: [
+              "pricing",
+              "competitor",
+              "product",
+              "support",
+              "not_needed",
+              "temporary",
+              "other",
+            ],
+            example: "pricing",
+          }),
+        }),
+        "The reasons the flow offers.",
+      ),
+      competitors: arrOf(
+        str("A product name.", { example: "Example Product" }),
+        "The products the flow asks about after a competitor reason. Empty if none.",
+      ),
+      copy: obj("The titles of the flow steps.", {
+        reason_title: str("The title of the reason step.", { example: "Why are you leaving?" }),
+        offers_title: str("The title of the offers step.", { example: "Before you go" }),
+        confirm_title: str("The title of the confirm step.", { example: "Confirm your cancel" }),
+      }),
+      reason_first: bool("True if the flow asks for the reason before it shows offers."),
+      offers: arrOf(
+        obj("An offer. Its fields depend on `offer`: pause, downgrade, discount or contact.", {
+          offer: str("The kind of offer.", {
+            enum: ["pause", "downgrade", "discount", "contact"],
+            example: "pause",
+          }),
+        }),
+        "The offers the customer sees.",
+      ),
+      rule: nstr("The id of the rule that matched. Null when no rule matched.", {
+        example: "rrl_XXXXXXXXXXXX01",
+      }),
+      timing: str("When a cancel takes effect.", { example: "end_of_term" }),
+      period_end: dt("The end of the current term.", true),
+      status: str("The status of the subscription.", { example: "active" }),
+      can_undo: bool("True if the customer can undo the cancel until it takes effect."),
+      lost_benefits: arrOf(
+        str("A plan feature that the customer loses.", { example: "10 team members" }),
+        "The plan features that the customer loses. Empty unless `cancel_show_lost_benefits` is on.",
+      ),
+    },
+    ["object", "offers", "rule"],
+  ),
+  CancellationFeedback: obj(
+    "What a customer said when they cancelled in the cancel flow.",
+    {
+      object: objectTag("cancellation_feedback"),
+      subscription: str("The id of the subscription.", { example: "sub_XXXXXXXXXXXX01" }),
+      cancelled_at: dt("When the customer cancelled."),
+      reason_code: nstr("The reason code that the customer gave.", { example: "too_expensive" }),
+      comment: nstr("The words of the customer. Null if none."),
+      competitor: nstr("The product the customer named when they left for a competitor.", {
+        example: "Example Product",
+      }),
+      answers: arrOf(
+        obj("The answer to one follow-up question.", {
+          key: str("The key of the question.", { example: "budget" }),
+          label: str("The question as the customer saw it.", { example: "What is your budget?" }),
+          kind: str("The kind of answer.", { enum: ["text", "yes_no"], example: "text" }),
+          answer: str("The answer. For `yes_no` it is `yes` or `no`.", { example: "under 50" }),
+        }),
+        "The answers to the follow-up questions. Empty if none.",
+      ),
+      offers_shown: bool("True if the flow showed offers before the cancel."),
+    },
+    ["object", "subscription", "cancelled_at", "answers"],
+  ),
+  RetentionOffers: obj(
+    "The offers that a customer would see in the cancel flow now.",
+    {
+      object: objectTag("retention_offers"),
+      rule: nstr("The id of the rule that matched. Null when no rule matched.", {
+        example: "rrl_XXXXXXXXXXXX01",
+      }),
+      currency: str("The currency of the subscription.", { example: "USD" }),
+      offers: arrOf(
+        obj("An offer. Its fields depend on `offer`: pause, downgrade, discount or contact.", {
+          offer: str("The kind of offer.", {
+            enum: ["pause", "downgrade", "discount", "contact"],
+            example: "pause",
+          }),
+        }),
+        "The offers, the same as in the preview.",
+      ),
+    },
+    ["object", "rule", "currency", "offers"],
+  ),
+  RetentionOfferAccepted: obj(
+    "The result of a retention offer that was taken. Other fields depend on `offer`.",
+    {
+      object: objectTag("portal_retention_offer"),
+      offer: str("The offer that was taken.", {
+        enum: ["pause", "downgrade", "discount", "contact"],
+        example: "pause",
+      }),
+    },
+    ["object", "offer"],
+  ),
+  RetentionEvent: obj(
+    "An offer that a customer took, or a cancel, in the cancel flow.",
+    {
+      object: objectTag("retention_event"),
+      kind: str("The kind of event.", { enum: ["offer_accepted", "cancelled"] }),
+      outcome: str("What happened after the event.", {
+        enum: ["saved", "pending", "lost", "cancelled"],
+        example: "saved",
+      }),
+      offer: nstr("The offer that was taken. Null for a cancel.", { example: "pause" }),
+      offers_shown: bool("True if the cancel flow showed offers."),
+      by: str("Who made the event: the customer, or a staff member.", {
+        enum: ["customer", "staff"],
+        example: "customer",
+      }),
+      reason_code: nstr("The reason code that the customer gave.", { example: "too_expensive" }),
+      comment: nstr("The words of the customer, if any."),
+      rule: nstr("The id of the rule that matched. Null if none, or if the rule is deleted.", {
+        example: "rrl_XXXXXXXXXXXX01",
+      }),
+      rule_name: nstr("The name of that rule.", { example: "Price reasons" }),
+      variant: nstr("The test arm the customer saw. Null if the rule has no test.", {
+        enum: ["a", "b", "control"],
+        example: "b",
+      }),
+      competitor: nstr("The product the customer named when they left for a competitor.", {
+        example: "Example Product",
+      }),
+      mrr_minor: nint("The monthly recurring revenue of the subscription, in minor units.", {
+        example: 2900,
+      }),
+      discount_mrr_minor: nint(
+        "The monthly revenue that a discount offer gives up, in minor units.",
+        { example: 580 },
+      ),
+      currency: str("The currency code.", { example: "USD" }),
+      subscription: str("The subscription id.", { example: "sub_XXXXXXXXXXXX01" }),
+      customer: obj("The customer.", {
+        id: str("The customer id.", { example: "cus_XXXXXXXXXXXX01" }),
+        name: nstr("The customer name.", { example: "Sam Rivera" }),
+        email: nstr("The customer email.", { example: "sam@example.com" }),
+      }),
+      created_at: dt("When the event happened."),
+    },
+    ["object", "kind", "outcome", "by", "subscription", "customer", "created_at"],
+  ),
+  RetentionReportTotals: obj(
+    "The figures of one window.",
+    {
+      opened: nint("Cancel flows opened. Null if a filter is set.", { example: 120 }),
+      gave_reason: int("Subscriptions that gave a reason.", { example: 100 }),
+      saw_offers: int("Subscriptions that saw offers.", { example: 80 }),
+      accepted: int("Offers taken.", { example: 30 }),
+      saved: int("Offers taken that held for `hold_days`.", { example: 20 }),
+      customers_saved: int("Subscriptions behind the saves.", { example: 18 }),
+      lost: int("Offers taken, then a cancel came within `hold_days`.", { example: 5 }),
+      cancelled: int("Cancels.", { example: 50 }),
+      left_without_choice: nint(
+        "Flows with no offer taken and no cancel within 24 hours. Null if a filter is set.",
+        { example: 10 },
+      ),
+      save_rate_bps: nint("Saved ÷ (saved + lost), in basis points.", { example: 8000 }),
+      saved_mrr_minor: int("Monthly recurring revenue of the saves, in minor units.", {
+        example: 58000,
+      }),
+      discount_mrr_minor: int("Monthly revenue that discount offers give up, in minor units.", {
+        example: 5800,
+      }),
+      net_saved_mrr_minor: int("`saved_mrr_minor` less `discount_mrr_minor`.", { example: 52200 }),
+    },
+    [
+      "opened",
+      "gave_reason",
+      "saw_offers",
+      "accepted",
+      "saved",
+      "customers_saved",
+      "lost",
+      "cancelled",
+      "left_without_choice",
+      "save_rate_bps",
+      "saved_mrr_minor",
+      "discount_mrr_minor",
+      "net_saved_mrr_minor",
+    ],
+  ),
+  RetentionReport: obj(
+    "The cancel flow over a window of business days.",
+    {
+      object: objectTag("retention_report"),
+      business: str("The business id.", { example: "biz_XXXXXXXXXXXX01" }),
+      start: str("The first day of the window (YYYY-MM-DD).", { example: "2026-10-22" }),
+      end: str("The last day of the window (YYYY-MM-DD).", { example: "2026-11-18" }),
+      previous_start: str("The first day of the previous window.", { example: "2026-09-24" }),
+      previous_end: str("The last day of the previous window.", { example: "2026-10-21" }),
+      timezone: str("The business time zone.", { example: "America/New_York" }),
+      currency: str("The currency of the money figures.", { example: "USD" }),
+      missing_rates: arrOf(
+        str("A currency code."),
+        "Currencies with no exchange rate, left out of the money figures.",
+      ),
+      hold_days: int("The days that a taken offer must hold to count as saved.", { example: 30 }),
+      filters: obj("The filters that were applied. Null means not set.", {
+        plan: nstr("The plan id.", { example: "prd_XXXXXXXXXXXX01" }),
+        rule: nstr("The rule id, or `default`.", { example: "rrl_XXXXXXXXXXXX01" }),
+        category: nstr("The reason category.", { example: "pricing" }),
+        by: nstr("The actor.", { enum: ["customer", "staff"], example: "customer" }),
+      }),
+      options: obj("The values that the filters accept.", {
+        rules: arrOf(
+          obj("A retention rule.", {
+            id: str("The rule id.", { example: "rrl_XXXXXXXXXXXX01" }),
+            name: str("The rule name.", { example: "Price reasons" }),
+            enabled: bool("Whether the rule is in use."),
+          }),
+          "The rules of the business.",
+        ),
+        categories: arrOf(str("A reason category."), "The reason categories of the business."),
+      }),
+      offers_shown_tracked: bool(
+        "False if the window has no record of which offers were shown. Then `shown` and `take_rate_bps` are null.",
+      ),
+      totals: rref("RetentionReportTotals"),
+      previous: {
+        nullable: true,
+        allOf: [rref("RetentionReportTotals")],
+        description: "The same totals for the previous window. Null unless `compare=true`.",
+      },
+      weeks: arrOf(
+        obj("One week, from Monday.", {
+          week: str("The Monday of the week (YYYY-MM-DD).", { example: "2026-11-02" }),
+          accepted: int("Offers taken.", { example: 6 }),
+          saved: int("Saves.", { example: 4 }),
+          cancelled: int("Cancels.", { example: 9 }),
+          saved_mrr_minor: int("Monthly revenue of the saves, in minor units.", { example: 11600 }),
+        }),
+        "The weeks of the window, oldest first.",
+      ),
+      funnel: arrOf(
+        obj("One step of the funnel.", {
+          step: str("The step key.", {
+            enum: ["opened", "gave_reason", "saw_offers", "accepted", "saved"],
+          }),
+          label: str("The step name.", { example: "Saw offers" }),
+          count: nint("The count. Null for `opened` if a filter is set.", { example: 80 }),
+        }),
+        "The funnel steps, in order.",
+      ),
+      reasons: arrOf(
+        obj("One reason.", {
+          reason: nstr("The reason code.", { example: "too_expensive" }),
+          label: nstr("The reason label.", { example: "Too expensive" }),
+          category: nstr("The reason category.", { example: "pricing" }),
+          started: int("Events with this reason.", { example: 40 }),
+          accepted: int("Offers taken.", { example: 12 }),
+          saved: int("Saves.", { example: 9 }),
+          cancelled: int("Cancels.", { example: 20 }),
+          save_rate_bps: nint("Saved ÷ (saved + lost), in basis points.", { example: 7500 }),
+        }),
+        "The reasons, most used first.",
+      ),
+      categories: arrOf(
+        obj("One reason category.", {
+          category: nstr("The reason category.", { example: "pricing" }),
+          started: int("Events in this category.", { example: 60 }),
+          accepted: int("Offers taken.", { example: 18 }),
+          saved: int("Saves.", { example: 14 }),
+          cancelled: int("Cancels.", { example: 30 }),
+          save_rate_bps: nint("Saved ÷ (saved + lost), in basis points.", { example: 7700 }),
+        }),
+        "The categories, most used first.",
+      ),
+      offers: arrOf(
+        obj("One kind of offer.", {
+          offer: str("The offer kind.", {
+            enum: ["discount", "pause", "downgrade", "contact"],
+            example: "pause",
+          }),
+          shown: nint("Times the offer was shown. Null if `offers_shown_tracked` is false.", {
+            example: 50,
+          }),
+          accepted: int("Times the offer was taken.", { example: 10 }),
+          take_rate_bps: nint("Taken ÷ shown, in basis points. Null if `shown` is null.", {
+            example: 2000,
+          }),
+          saved: int("Saves.", { example: 7 }),
+          saved_mrr_minor: int("Monthly revenue of the saves, in minor units.", { example: 20300 }),
+          discount_mrr_minor: int("Monthly revenue that the offer gives up, in minor units.", {
+            example: 0,
+          }),
+        }),
+        "The offers that were shown or taken.",
+      ),
+      rules: arrOf(
+        obj("One rule.", {
+          rule: nstr("The rule id. Null for the default offers.", {
+            example: "rrl_XXXXXXXXXXXX01",
+          }),
+          name: nstr("The rule name. Null for the default offers.", { example: "Price reasons" }),
+          saw: int("Flows that showed the rule's offers.", { example: 50 }),
+          accepted: int("Offers taken.", { example: 10 }),
+          saved: int("Saves.", { example: 7 }),
+          cancelled: int("Cancels.", { example: 15 }),
+          save_rate_bps: nint("Saved ÷ (saved + lost), in basis points.", { example: 7000 }),
+          saved_mrr_minor: int("Monthly revenue of the saves, in minor units.", { example: 20300 }),
+        }),
+        "The rules and the default offers, most used first.",
+      ),
+      tests: arrOf(
+        obj("One rule test.", {
+          rule: nstr("The rule id.", { example: "rrl_XXXXXXXXXXXX01" }),
+          name: str("The rule name.", { example: "Price reasons" }),
+          min_per_group: int("The customers that each group needs for a result.", { example: 30 }),
+          control: obj("The control group, which saw no offers.", retentionTestArm()),
+          arms: arrOf(
+            obj("A test arm, compared with the control group.", {
+              ...retentionTestArm(),
+              lift_bps: nint(
+                "The drop in cancel rate against the control group, in basis points. Positive means fewer cancels.",
+                { example: 500 },
+              ),
+              verdict: str("The result of the comparison, at 95% confidence.", {
+                enum: ["not_enough", "no_clear_difference", "fewer_cancels", "more_cancels"],
+                example: "fewer_cancels",
+              }),
+            }),
+            "The arms `a` and `b`.",
+          ),
+        }),
+        "The rules that run a test.",
+      ),
+      competitors: arrOf(
+        obj("One competitor.", {
+          competitor: str("The product that customers named.", { example: "Example Product" }),
+          cancelled: int("Cancels that named it.", { example: 4 }),
+        }),
+        "The competitors that customers named, most named first.",
+      ),
+      by: arrOf(
+        obj("One actor.", {
+          by: str("The actor.", { enum: ["customer", "staff"] }),
+          accepted: int("Offers taken.", { example: 8 }),
+          saved: int("Saves.", { example: 6 }),
+          saved_mrr_minor: int("Monthly revenue of the saves, in minor units.", { example: 17400 }),
+        }),
+        "The offers taken, by who took them.",
+      ),
+    },
+    [
+      "object",
+      "business",
+      "start",
+      "end",
+      "previous_start",
+      "previous_end",
+      "timezone",
+      "currency",
+      "missing_rates",
+      "hold_days",
+      "filters",
+      "options",
+      "offers_shown_tracked",
+      "totals",
+      "previous",
+      "weeks",
+      "funnel",
+      "reasons",
+      "categories",
+      "offers",
+      "rules",
+      "tests",
+      "competitors",
+      "by",
+    ],
+  ),
+  RetentionCommentThemes: obj(
+    "The newest grouping of the cancel comments for a date range.",
+    {
+      object: objectTag("retention_comment_themes"),
+      available: bool("True if a new grouping can run now."),
+      unavailable_reason: nstr("Why a new grouping cannot run. Null if `available` is true.", {
+        enum: ["disabled", "unavailable", "cap_reached"],
+        example: "cap_reached",
+      }),
+      comments_in_range: int("The comments in the range.", { example: 42 }),
+      max_comments: int("The most comments that one run reads, newest first.", { example: 500 }),
+      run: obj(
+        "The newest saved run. Null if none.",
+        {
+          created_at: dt("When the run happened."),
+          comment_count: int("The comments the run read.", { example: 42 }),
+          model: str("The model that grouped them.", { example: "example-model" }),
+          themes: arrOf(
+            obj("One theme.", {
+              title: str("The theme name.", { example: "Price is too high" }),
+              summary: str("A short description of the theme."),
+              count: int("The comments in the theme.", { example: 12 }),
+              examples: arrOf(str("A comment, as the customer wrote it."), "Up to three comments."),
+            }),
+            "The themes, largest first.",
+          ),
+        },
+        ["created_at", "comment_count", "model", "themes"],
+        { nullable: true },
+      ),
+    },
+    ["object", "available", "unavailable_reason", "comments_in_range", "max_comments", "run"],
+  ),
+  RetentionEventList: listOf("RetentionEvent", "Retention events, newest first.", {
+    hold_days: int("The days that a taken offer must hold to count as saved.", { example: 30 }),
+    has_more: bool("True if more events exist in the window than `limit` returns."),
+  }),
   CouponList: pagedOf(
     "Coupon",
     "Coupons. Without list-query parameters the page fields are absent.",
@@ -30511,6 +32395,39 @@ const RESPONSE_BINDINGS: Array<[string, string, unknown]> = [
   ["get /v1/events", "200", rref("EventList")],
   ["get /v1/businesses/{biz}/customers/{cus}/wallet", "200", rref("Wallet")],
   ["post /v1/businesses/{biz}/customers/{cus}/wallet/topup", "201", rref("WalletTopupResult")],
+  ["get /v1/businesses/{biz}/retention_rules", "200", rref("RetentionRuleList")],
+  ["post /v1/businesses/{biz}/retention_rules", "201", rref("RetentionRule")],
+  ["post /v1/businesses/{biz}/retention_rules/reorder", "200", rref("RetentionRuleList")],
+  ["post /v1/businesses/{biz}/retention_rules/preview", "200", rref("RetentionPreview")],
+  [
+    "post /v1/businesses/{biz}/retention_rules/preview_session",
+    "200",
+    rref("RetentionPreviewSession"),
+  ],
+  ["get /v1/businesses/{biz}/subscriptions/{sub}/retention_offers", "200", rref("RetentionOffers")],
+  [
+    "get /v1/businesses/{biz}/subscriptions/{sub}/cancellation_feedback",
+    "200",
+    rref("CancellationFeedback"),
+  ],
+  [
+    "post /v1/businesses/{biz}/subscriptions/{sub}/retention_offer",
+    "200",
+    rref("RetentionOfferAccepted"),
+  ],
+  ["get /v1/businesses/{biz}/retention_events", "200", rref("RetentionEventList")],
+  ["get /v1/businesses/{biz}/retention_report", "200", rref("RetentionReport")],
+  ["get /v1/businesses/{biz}/retention_comment_themes", "200", rref("RetentionCommentThemes")],
+  ["post /v1/businesses/{biz}/retention_comment_themes", "200", rref("RetentionCommentThemes")],
+  ["get /v1/businesses/{biz}/retention_rules/{rrl}", "200", rref("RetentionRule")],
+  ["get /v1/businesses/{biz}/winback_offers", "200", rref("WinbackOfferRuleList")],
+  ["post /v1/businesses/{biz}/winback_offers", "201", rref("WinbackOfferRule")],
+  ["post /v1/businesses/{biz}/winback_offers/reorder", "200", rref("WinbackOfferRuleList")],
+  ["get /v1/businesses/{biz}/winback_offers/{wbo}", "200", rref("WinbackOfferRule")],
+  ["patch /v1/businesses/{biz}/winback_offers/{wbo}", "200", rref("WinbackOfferRule")],
+  ["get /v1/businesses/{biz}/customers/{cus}/winback_offer", "200", rref("WinbackOffer")],
+  ["get /v1/businesses/{biz}/winback_report", "200", rref("WinbackReport")],
+  ["patch /v1/businesses/{biz}/retention_rules/{rrl}", "200", rref("RetentionRule")],
   ["get /v1/businesses/{biz}/coupons", "200", rref("CouponList")],
   ["get /v1/businesses/{biz}/tax_profiles", "200", rref("TaxProfileList")],
   ["get /v1/businesses/{biz}/tax_regions", "200", rref("TaxRegionList")],
@@ -30810,3 +32727,17 @@ export const openapiDocument = withFieldDescriptions(
     withResponseSchemas(withIdempotencyDocs(withCreditSettingsDocs(openapiSpec))),
   ),
 );
+
+/** The published spec: operations marked `x-internal` stay routable but are not documented. */
+export const publicOpenapiDocument = (() => {
+  const doc = structuredClone(openapiDocument) as unknown as {
+    paths: Record<string, Record<string, { "x-internal"?: boolean } | undefined>>;
+  };
+  for (const [path, item] of Object.entries(doc.paths)) {
+    for (const [method, op] of Object.entries(item)) {
+      if (op?.["x-internal"]) delete item[method];
+    }
+    if (Object.keys(item).length === 0) delete doc.paths[path];
+  }
+  return doc as unknown as typeof openapiDocument;
+})();

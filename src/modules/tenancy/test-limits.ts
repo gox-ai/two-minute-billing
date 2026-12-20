@@ -13,6 +13,7 @@ import { businesses, customers, subscriptions } from "@db/schema";
 import { config } from "@/platform/config";
 import { withTenant, type Tx } from "@/platform/db";
 import { isCloud } from "@/platform/edition";
+import { runMemo } from "@/platform/run-memo";
 
 export type TestLimitKind = "customers" | "subscriptions";
 
@@ -52,14 +53,29 @@ export class TestBusinessLimitError extends Error {
   }
 }
 
-async function countRows(tx: Tx, businessId: string, kind: TestLimitKind): Promise<number> {
-  const [r] =
+/** Rows of `kind`; with `cap`, counts at most `cap` (enough to compare against a limit). */
+async function countRows(
+  tx: Tx,
+  businessId: string,
+  kind: TestLimitKind,
+  cap?: number,
+): Promise<number> {
+  const where =
     kind === "customers"
-      ? await tx.select({ n: count() }).from(customers).where(eq(customers.businessId, businessId))
-      : await tx
-          .select({ n: count() })
-          .from(subscriptions)
-          .where(and(eq(subscriptions.businessId, businessId), isNull(subscriptions.deletedAt)));
+      ? eq(customers.businessId, businessId)
+      : and(eq(subscriptions.businessId, businessId), isNull(subscriptions.deletedAt));
+  const table = kind === "customers" ? customers : subscriptions;
+  if (cap != null) {
+    const capped = tx
+      .select({ one: sql`1` })
+      .from(table)
+      .where(where)
+      .limit(cap)
+      .as("capped");
+    const [r] = await tx.select({ n: count() }).from(capped);
+    return Number(r?.n ?? 0);
+  }
+  const [r] = await tx.select({ n: count() }).from(table).where(where);
   return Number(r?.n ?? 0);
 }
 
@@ -87,14 +103,15 @@ export async function assertTestBusinessRoom(
   kind: TestLimitKind,
   adding = 1,
 ): Promise<void> {
-  const b = await limitsRow(tx, businessId);
+  // Memoized only inside an import run; the count below stays per row.
+  const b = await runMemo(`test_limits:${businessId}`, () => limitsRow(tx, businessId));
   if (!b || b.livemode !== "test") return;
   const limit = effectiveLimit(b[kind], kind);
   if (limit == null) return;
   await tx.execute(
     sql`SELECT pg_advisory_xact_lock(hashtextextended(${`test_limit:${kind}:${businessId}`}, 0))`,
   );
-  if ((await countRows(tx, businessId, kind)) + adding > limit)
+  if ((await countRows(tx, businessId, kind, limit + 1)) + adding > limit)
     throw new TestBusinessLimitError(kind, limit);
 }
 

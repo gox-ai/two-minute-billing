@@ -1,5 +1,5 @@
 ---
-title: "Catalog"
+title: "Catalog API"
 description: "What you sell, in three layers."
 seo:
   title: "Catalog API reference"

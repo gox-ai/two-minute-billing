@@ -1,5 +1,5 @@
 ---
-title: "Payment Links"
+title: "Payment Links API"
 description: "Reusable public links for your website: a buy button for a one-time product, or a subscribe button for a plan."
 seo:
   title: "Payment Links API reference"

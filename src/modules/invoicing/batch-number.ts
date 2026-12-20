@@ -30,12 +30,12 @@ export async function numberAwaitingInvoices(
   businessId: string,
   limit: number = config.INVOICE_NUMBER_BATCH,
 ): Promise<number> {
-  const numbered = await withTenant(organizationId, async (tx) => {
+  const numbered = await withTenant(organizationId, async (tx): Promise<string[]> => {
     // A second numberer would only queue on the counter row.
     const [lock] = (await tx.execute(
       sql`select pg_try_advisory_xact_lock(hashtext(${"number_invoices:" + businessId})) ok`,
     )) as unknown as Array<{ ok: boolean }>;
-    if (!lock?.ok) return 0;
+    if (!lock?.ok) return [];
     const rows = await tx
       .select({ id: invoices.id, createdAt: invoices.createdAt })
       .from(invoices)
@@ -48,7 +48,7 @@ export async function numberAwaitingInvoices(
       )
       .orderBy(asc(invoices.createdAt), asc(invoices.id))
       .limit(limit);
-    if (rows.length === 0) return 0;
+    if (rows.length === 0) return [];
     const numbers = await nextInvoiceNumbers(
       tx,
       businessId,
@@ -59,22 +59,32 @@ export async function numberAwaitingInvoices(
       update invoices i set number = v.number
       from jsonb_to_recordset(${JSON.stringify(assigned)}::jsonb) as v(id uuid, number text)
       where i.id = v.id`);
-    return rows.length;
+    return rows.map((r) => r.id);
   });
 
-  // Drains rows a crashed run numbered but never emitted, too.
+  // This run's rows by key, in numbering order: a scan of the partial index walks every entry
+  // the batch already emitted. Then the scan drains rows a crashed run numbered, too.
+  const queue = [...numbered];
   const lane = async () => {
-    while (await emitNextNumbered(organizationId, businessId));
+    for (let id = queue.shift(); id; id = queue.shift())
+      await emitNextNumbered(organizationId, businessId, id);
   };
   await Promise.all(Array.from({ length: EMIT_CONCURRENCY }, lane));
-  return numbered;
+  // One drain, not one per lane: each empty claim is a transaction.
+  while (await emitNextNumbered(organizationId, businessId));
+  return numbered.length;
 }
 
 /**
  * Claim one numbered, unemitted invoice and emit what `commitSubscriptionPeriodInvoice` emits for
  * a fresh invoice with no credit draw. False when none is left.
  */
-async function emitNextNumbered(organizationId: string, businessId: string): Promise<boolean> {
+async function emitNextNumbered(
+  organizationId: string,
+  businessId: string,
+  /** Claim this invoice only; none = the oldest waiting one. */
+  id?: string,
+): Promise<boolean> {
   return withTenant(organizationId, async (tx) => {
     const [inv] = await tx
       .update(invoices)
@@ -86,11 +96,22 @@ async function emitNextNumbered(organizationId: string, businessId: string): Pro
       .where(
         eq(
           invoices.id,
-          sql`(select id from invoices where business_id = ${businessId} and awaiting_number
+          id
+            ? sql`(select id from invoices where id = ${id} and awaiting_number
+                 and number is not null for update skip locked)`
+            : sql`(select id from invoices where business_id = ${businessId} and awaiting_number
                and number is not null order by created_at, id limit 1 for update skip locked)`,
         ),
       )
-      .returning();
+      .returning({
+        id: invoices.id,
+        publicId: invoices.publicId,
+        currency: invoices.currency,
+        status: invoices.status,
+        totalMinor: invoices.totalMinor,
+        amountDueMinor: invoices.amountDueMinor,
+        promotionalCreditsAppliedMinor: invoices.promotionalCreditsAppliedMinor,
+      });
     if (!inv) return false;
     if (inv.totalMinor > 0n && inv.amountDueMinor === 0n) {
       await emitEvent(tx, {

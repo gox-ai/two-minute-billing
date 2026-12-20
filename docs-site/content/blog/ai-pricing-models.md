@@ -3,6 +3,7 @@ title: "AI pricing models: how to price an AI product"
 seoTitle: "AI pricing models: how to price AI"
 description: "AI pricing models compared: per seat, per token, credits and per outcome. Work out list-plus vs cost-plus markup, rate cards and mid-month price changes."
 date: "2026-11-05"
+updated: "2026-12-12"
 category: Pricing and proration
 type: Guide
 draft: false
@@ -30,11 +31,13 @@ bridge:
 sources:
   - title: "Anthropic, Claude API pricing (model prices per million tokens)"
     url: "https://platform.claude.com/docs/en/about-claude/pricing"
-    checked: "2026-11-02"
+    checked: "2026-12-12"
   - title: "Pydantic, genai-prices: prices for LLM inference APIs (MIT license)"
     url: "https://github.com/pydantic/genai-prices"
-    checked: "2026-11-02"
+    checked: "2026-12-12"
 ---
+
+To price an AI product, start from what each request costs you, because every model call has a cost of its own. Then pick a pricing model that decides who carries that cost: per seat, per token, prepaid credits, a seat with included usage, or per outcome. Set your markup on the list price or on your own cost, and decide in advance what happens to your rates when a model provider changes its prices.
 
 ::in-short
 - Five AI pricing models are in common use: per seat, per token, prepaid credits, a seat with included usage, and per outcome. They differ in who carries the cost of each model call.
@@ -61,7 +64,7 @@ Many AI products use a mix: a plan that people recognize, plus a usage charge or
 
 AI products are priced differently because every request has a cost of its own. The product sends tokens to a model, and the model provider charges you for each one. Classic software costs almost nothing extra when a customer uses it more.
 
-Take one model as an example. On November 2, 2026, [Anthropic's price list](https://platform.claude.com/docs/en/about-claude/pricing) charged these amounts for Claude Sonnet 4.6 (newer models on the same page have their own prices):
+Take one model as an example. On December 12, 2026, [Anthropic's price list](https://platform.claude.com/docs/en/about-claude/pricing) charged these amounts for Claude Sonnet 4.6 (newer models on the same page have their own prices):
 
 | Token type | Price per 1M tokens |
 |---|---|
@@ -73,6 +76,15 @@ Take one model as an example. On November 2, 2026, [Anthropic's price list](http
 Output costs five times as much as input. Writing to the cache costs more than fresh input, and reading from it costs a tenth. So the same number of tokens can cost very different amounts, depending on what a customer does.
 
 A flat seat price can lose money on heavy users. On a $20 per user per month plan, a user who sends 2 million input tokens and gets 1 million output tokens back costs you $6.00 + $15.00 = $21.00 in model fees alone. That user loses you money before you pay for anything else. A flat price works only if you know your heaviest users stay well under it, or if you cap what a seat includes.
+
+## Does the same text cost the same on every model?
+
+No, and not only because the price per token differs. Each model family counts tokens with its own tokenizer, so the same prompt can be a different number of tokens on two models. Anthropic's price list says that its Claude 4.7 and later models use a newer tokenizer that "produces approximately 30% more tokens for the same text", and that the exact increase depends on the content.
+
+That matters in two places:
+
+- **When you compare models.** A model with a lower price per token can still cost more per request if it counts more tokens for the same work. Compare the cost of a sample of real requests, not the price per million tokens.
+- **When you move customers to a newer model.** If your price is per token, their bill can rise for the same work. If your price is per seat or per credit, your margin falls instead. Measure the token counts on the new model before you switch, and change your rates or your credit costs first if you need to.
 
 ## How does per-token pricing work?
 
@@ -178,6 +190,10 @@ Yes. Three combinations are common:
 
 Credits suit products where one action can use very different numbers of tokens, such as generating a short reply or a long report. The customer sees a simple balance, and you set what each credit costs in tokens. Credits also move money to you before the usage happens, which a per-token bill at the end of the month does not.
 
+## How do credits work for an AI product?
+
+A credit is a unit of your own, for example 1 credit = $0.01 of usage, and each action costs a number of credits that you set from its token cost. The customer buys or receives credits first and spends them, so you have the money before you pay the model provider. The full comparison, with pack discounts, rollover and what to do when credit runs out, is in [credit-based pricing vs pay-as-you-go](/blog/credit-based-pricing-vs-pay-as-you-go).
+
 ## Which AI pricing model should you choose?
 
 Choose by three questions, in this order:
@@ -186,4 +202,4 @@ Choose by three questions, in this order:
 2. **Do your customers need a predictable bill?** Buyers with a fixed budget prefer a plan with included usage, or credits they buy up front, to a bill that is only known at month end.
 3. **Can you measure the outcome without dispute?** Per-outcome pricing works when you and the customer agree on what counts, such as a ticket marked resolved. If they can argue about it, price the work, not the result.
 
-Whichever model you pick, write the rule down and apply it to every customer: what is included, what is billed, at what rate, and what happens when a model's price changes. A customer who can check each line against the rule is less likely to dispute the bill.
+Whichever model you pick, write the rule down and apply it to every customer: what is included, what is billed, at what rate, and what happens when a model's price changes. A customer who can check each line against the rule is less likely to dispute the bill. [AI billing in Two Minute Billing](/solutions/ai-billing) shows how rate cards, credits and mid-month price changes are billed, and the [pricing page](/pricing) shows what it costs.

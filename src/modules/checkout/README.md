@@ -111,6 +111,52 @@ updated, so the buyer cannot alter what they were sent to buy. A change session 
 - Changing to the price the plan is *already* on is a no-op success (a double-submit is harmless).
 
 ## Changelog
+- **2026-12-19** — A reactivating checkout charges the fresh term whatever the subscription's
+  collection setting (`reactivateAndBill({ collectNow: true })`). Before, with auto collection
+  off it reactivated and left the term's invoice unpaid. Gate: `verify:portal-restart`.
+- **2026-12-15 (feat/cloud-stairstep)** — The public pricing page (`GET /checkout/v1/pricing/:biz`)
+  gives each link's `price.tiers` (`up_to_minor`, `unit_amount_minor`, `flat_amount_minor`) for a
+  tiered, volume or stairstep price, null otherwise, and `limit_minor` (the price's
+  `metadata.volume_limit_minor`), so a page can show the steps and where the last one ends.
+- **2026-12-10** — Cards a gateway takes once but cannot charge automatically
+  (`capabilities.cardBrandsWithoutAutopay`; Razorpay: amex). A signup's view carries
+  `pay_once_offer`; `/complete` with `pay_once: "<brand>"` pays the first invoice by a one-time
+  card intent (402, then the intent consumed into the invoice) and creates the subscription with
+  `auto_collection: off`, `autopay_unavailable_brand` and no saved method. No recurring consent
+  is asked on that path. `POST /checkout/v1/setup/card-check` names the brand of a setup payment
+  the gateway refused (this session's order only). Setting `cards_without_autopay`
+  (`pay_each_invoice` default, `refuse`). Suite: `verify:checkout-pay-once`.
+- **2026-12-10** — The view carries `coupon_codes_left` (`max_customer_coupon_codes` less the codes
+  the buyer entered), so the hosted page hides its code field at the cap instead of letting a
+  second code be typed and refused.
+- **2026-12-09** — Details save takes `partial: true` (skips only the name fields) so a UPI QR can
+  show before the buyer types their name; a purchase whose amount moved closes the replaced
+  charge (a QR for the old amount stops being payable).
+- **2026-12-09** — UPI QR on computers (setting `upi_qr_on_computers`, default off; the view's
+  `upi_apps` is `{ key_id, phones, computers }`, and `/complete` ignores `upi_qr` when off): with it on and
+  no consent boxes to tick, a computer's pay step starts `/complete` with `upi_qr: true` once the
+  details are saved, and the `upi_qr` next action shows RazorPay's single-use QR (square crop of
+  its poster) with a countdown. The page re-posts leg 2 every 4 s until paid; "Pay with a card or
+  another method" re-posts leg 1 without `upi_qr`. The stored completion carries `upiQr`, so a
+  switch is a different charge: `resumableChargeIntent` closes the old one (`closeReplacedCharge`
+  → `closeOpenPaymentIntent`) and mints a new one.
+- **2026-12-09** — UPI app buttons (`storefront_config.upi_app_buttons`, default off): a purchase
+  in INR whose payment routes to RazorPay with UPI allowed carries `upi_apps: { key_id }` on the
+  view. On a phone the pay step shows GPay / PhonePe / Paytm / BHIM / CRED (each company's logo, three per row) and, on Android,
+  "Other UPI apps" (RazorPay `any`: the system's app picker); a tap runs `/complete` as usual and
+  the 402 `checkout` arm starts the order's payment with razorpay.js `createPayment(…, { app })`
+  (custom checkout, UPI intent), so no RazorPay window opens. No amount, phone or email on the
+  descriptor = the window opens as before. Cards and computers keep the window.
+  After a reload the pay step passes the SAVED email and phone to the provider (they were empty, so
+  RazorPay's window asked for the mobile number again).
+- **2026-12-07** — Reactivation: `reactivationBase` passes a kept custom price at its own cadence
+  (`deAlignSnapshotFromCycle`). A custom-priced monthly add-on on a yearly plan was aligned twice in
+  the booking and billed ×144. `verify:reactivation-precharge`.
+- **2026-12-08** — Authentication funnel (0569): `auth_requested_at` (first time), `auth_request_count`
+  and `auth_mode` (the `next_action.mode`), stamped when `/complete` answers 402 `requires_action`.
+  With `completed_at` and the buyer's client errors they say who was asked to authenticate, who
+  failed and who left. In an embed, the card step and the portal's add-card no longer pre-open a
+  tab: only the bank rail does. Other approvals show their link, which a browser never blocks.
 - **2026-12-03** — Pay stays reachable: on wide screens a second Pay in the order column presses
   the real one (or goes to the first missing field) and hides while the real one is on screen.
   The one-page form is shorter: no purchase subtitle, no details-card description, no
@@ -1038,3 +1084,14 @@ updated, so the buyer cannot alter what they were sent to buy. A change session 
   portal, checkout and API paths all get it): a set value is never overwritten, and the city
   fills only when one place matches. The migration importer opts out (`fillFromPostal: false`).
 - **2026-11-21** — Every `/checkout/v1` request now carries event source `checkout` (actor = the checkout session id once authenticated). Stored channel stays `api`. Cover: `verify:checkout` (provenance check after `/complete`).
+- **2026-12-07** — Fewer statements per hosted checkout (scale test: 909 → 661, 114 → 75 transactions per
+  visit). `resolveCheckoutConsent` builds only the consent part of the view (`checkoutConsentView`,
+  same helpers as `getCheckoutView`) and prices the recurring amount only when the sentence quotes
+  it. A quote (`withCheckoutQuote`: the view, consent, and the whole `/setup` handler) reads the
+  business clock once and makes each identical `estimateNewSubscription` once. Session items are
+  memoized per request; the view, consent, mandate sizing, first charge and the pre-claim checks of
+  `/complete` run in one read-only transaction (`withTenantReads`). `resolveCheckoutSession`
+  resolves and touches `last_used_at` in one UPDATE … RETURNING. Same responses.
+- **2026-12-08** — The checkout's line items (context and session view) are read in one `prices ⋈ products`
+  query, walked in line order, instead of one query per line. A missing price still fails the same way.
+  Gate: `verify:checkout`.

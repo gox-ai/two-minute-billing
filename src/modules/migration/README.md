@@ -130,3 +130,19 @@ is still flat.
   (`import_records.run_id`), and `ImportOptions.onRecord` reports each source object's outcome
   (`created`, `skipped`, `failed` with the error). The file import (`modules/bulk-import`) uses
   both: per-row results, and an undo that deletes only what one run created.
+- **2026-12-06** — Import is no longer one round trip per row for idempotency: import records are
+  prefetched per phase (1,000 source ids a query) into a per-run map. A customer or subscription
+  and its import record now commit in ONE transaction (a crash between them used to leave a row
+  with no record, and the re-run then failed on the id-stable public id). Customer source
+  timestamps go into the insert (`createCustomer`'s internal `sourceTimestamps`); the backdate
+  UPDATE runs only on a re-run or after a later write to the row. The business limits row and
+  custom-field definitions are read once per run (`platform/run-memo`). 7 → 2 transactions per
+  customer+subscription pair.
+- **2026-12-07** — `IMPORT_CHUNK_ROWS` (default 1 = one row per transaction, as before; recommended
+  200). Above 1, customers and subscriptions are written a chunk per transaction: one multi-row
+  insert each, with their items, import records and audit rows (`createCustomersBatch`,
+  `writeAuditLogs`). A chunk that fails rolls back whole and its rows go through the per-row path,
+  so a bad row still fails alone with its own message. Rows with a shipping address, contacts,
+  payment methods, coupons and all history stay per row. Measured locally, 10,000 customer+subscription
+  pairs: 69 → 604 rows/s.
+- **2026-12-07** — `verify:import-chunks`: the same input with poisoned rows (id collision, test-limit hit mid-chunk, a row that fails to prepare) at chunk 1 and 200 gives the same outcomes, messages, counts and import records, and a re-run creates nothing.

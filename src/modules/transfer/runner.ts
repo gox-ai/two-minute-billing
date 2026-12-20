@@ -20,6 +20,7 @@ import {
 } from "./graph";
 import { applyItem, ItemApplyError } from "./apply";
 import { driftOf, itemIdIn, type ItemRow, type RunRow } from "./runs";
+import { OPERATOR_JOB_PRIORITY } from "@/platform/job-priority";
 
 const log = createLogger("transfer");
 
@@ -442,7 +443,7 @@ export async function requeueStalledRuns(now: Date): Promise<number> {
     );
   for (const r of rows)
     await systemDb.execute(
-      sql`select graphile_worker.add_job('transfer_run', json_build_object('run', ${r.id}::text), max_attempts => 5, job_key => ${`transfer_run:${r.id}`})`,
+      sql`select graphile_worker.add_job('transfer_run', json_build_object('run', ${r.id}::text), max_attempts => 5, job_key => ${`transfer_run:${r.id}`}, priority => ${OPERATOR_JOB_PRIORITY}::int)`,
     );
   return rows.length;
 }

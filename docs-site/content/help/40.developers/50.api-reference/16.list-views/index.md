@@ -1,5 +1,5 @@
 ---
-title: "List views"
+title: "List views API"
 description: "A saved way of looking at one list — a segment."
 seo:
   title: "List views API reference"

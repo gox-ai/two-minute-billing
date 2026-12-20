@@ -7,6 +7,7 @@ import { and, desc, eq, gt, isNull, lt, notExists, or, sql } from "drizzle-orm";
 import { systemDb, withTenant, type Tx } from "@/platform/db";
 import { recordExchangeRateObservations } from "@/platform/fx/history";
 import { publicId } from "@/platform/ids";
+import { forgetRequestMemo, requestMemo } from "@/platform/request-memo";
 import {
   generateApiKey,
   hashApiKey,
@@ -28,6 +29,13 @@ import { VersionConflictError } from "@/api/helpers";
 import { InvalidTimezoneError, normalizeTimezone } from "@/platform/timezones";
 import { WEEK_STARTS, type WeekStart } from "@/platform/business-calendar";
 import { createLogger } from "@/platform/logger";
+import {
+  BILLING_MODELS,
+  ONBOARDING_TRACKS,
+  normalizeChoice,
+  type BillingModel,
+  type OnboardingTrack,
+} from "./setup-readiness";
 
 const log = createLogger("tenancy");
 
@@ -239,6 +247,8 @@ export async function createBusiness(input: {
   invoiceCustomization?: Record<string, unknown>;
   /** `billing_rules_config` to start with; omitted = today's behaviour. */
   billingRulesConfig?: Record<string, unknown>;
+  /** Starting `dunning_config`; absent = the resolver defaults. */
+  dunningConfig?: Record<string, unknown>;
   /** The stored `reminder_config`; absent = engine defaults. Copied to the test twin. */
   reminderConfig?: Record<string, unknown>;
   /** Initial `storefront_config` (both twins). Absent = the resolver's defaults. */
@@ -247,6 +257,9 @@ export async function createBusiness(input: {
   emailConfig?: Record<string, unknown>;
   /** Starting `credit_config` (both twins); absent = the engine defaults. */
   creditConfig?: BusinessCreditConfig;
+  /** How the business bills (0575), copied to the twin; absent = not answered. */
+  billingModels?: BillingModel[] | null;
+  onboardingTracks?: OnboardingTrack[] | null;
 }): Promise<BusinessRow> {
   const { live, test } = await withTenant(input.organizationId, async (tx) => {
     const [live] = await tx
@@ -262,10 +275,13 @@ export async function createBusiness(input: {
         ...(input.prorationGranularity ? { prorationGranularity: input.prorationGranularity } : {}),
         ...(input.invoiceCustomization ? { invoiceCustomization: input.invoiceCustomization } : {}),
         ...(input.billingRulesConfig ? { billingRulesConfig: input.billingRulesConfig } : {}),
+        ...(input.dunningConfig ? { dunningConfig: input.dunningConfig } : {}),
         ...(input.reminderConfig ? { reminderConfig: input.reminderConfig } : {}),
         ...(input.storefrontConfig ? { storefrontConfig: input.storefrontConfig } : {}),
         ...(input.emailConfig ? { emailConfig: input.emailConfig } : {}),
         ...(input.creditConfig ? { creditConfig: input.creditConfig } : {}),
+        billingModels: normalizeChoice(BILLING_MODELS, input.billingModels ?? null),
+        onboardingTracks: normalizeChoice(ONBOARDING_TRACKS, input.onboardingTracks ?? null),
       })
       .returning();
     return { live: live!, test: await insertTestTwin(tx, live!) };
@@ -647,6 +663,9 @@ export async function updateBusiness(
      * rendering. See modules/invoicing/customization.ts.
      */
     invoiceCustomization?: unknown;
+    /** 0575 — written to the live row and its twin together; null clears. */
+    billingModels?: BillingModel[] | null;
+    onboardingTracks?: OnboardingTrack[] | null;
     /** CP-0 OCC: throw VersionConflictError if the row's resource_version differs. */
     expectedVersion?: number;
   },
@@ -665,6 +684,13 @@ export async function updateBusiness(
     }
     const set: Partial<typeof businesses.$inferInsert> = {};
     if (patch.name != null) set.name = patch.name;
+    // Pair-wide answers: copied to the twin after the row's own update below.
+    const pairSet: Partial<typeof businesses.$inferInsert> = {};
+    if (patch.billingModels !== undefined)
+      pairSet.billingModels = normalizeChoice(BILLING_MODELS, patch.billingModels);
+    if (patch.onboardingTracks !== undefined)
+      pairSet.onboardingTracks = normalizeChoice(ONBOARDING_TRACKS, patch.onboardingTracks);
+    Object.assign(set, pairSet);
     if (patch.defaultCurrency != null) set.defaultCurrency = patch.defaultCurrency.toUpperCase();
     if (patch.currencies !== undefined)
       set.currencies =
@@ -811,6 +837,24 @@ export async function updateBusiness(
       .where(eq(businesses.publicId, businessPublicId))
       .limit(1);
     if (!current) return null;
+    // The twin first, before unchanged keys are dropped: the twin may differ even when this
+    // row does not. Unchanged keys are skipped so a re-save does not bump its version.
+    const twinWhere =
+      current.livemode === "live"
+        ? eq(businesses.liveBusinessId, current.id)
+        : current.liveBusinessId
+          ? eq(businesses.id, current.liveBusinessId)
+          : null;
+    if (twinWhere && Object.keys(pairSet).length) {
+      const [twin] = await tx.select().from(businesses).where(twinWhere).limit(1);
+      const twinSet = Object.fromEntries(
+        Object.entries(pairSet).filter(
+          ([k, v]) => twin && !sameStoredValue((twin as Record<string, unknown>)[k], v),
+        ),
+      );
+      if (twin && Object.keys(twinSet).length)
+        await tx.update(businesses).set(twinSet).where(eq(businesses.id, twin.id));
+    }
     const stored = current as Record<string, unknown>;
     const draft = set as Record<string, unknown>;
     for (const k of Object.keys(draft)) {
@@ -842,6 +886,7 @@ export async function updateBusiness(
       .set(set)
       .where(eq(businesses.publicId, businessPublicId))
       .returning();
+    forgetRequestMemo(`biz:${organizationId}:`);
     if (b) {
       const { writeAuditLog } = await import("@/modules/audit/service");
       // Record the changed fields as the diff (LOG-3). resource_version is bumped
@@ -899,14 +944,16 @@ export async function getBusinessByPublicId(
   organizationId: string,
   businessPublicId: string,
 ): Promise<typeof businesses.$inferSelect | null> {
-  return withTenant(organizationId, async (tx) => {
-    const [b] = await tx
-      .select()
-      .from(businesses)
-      .where(eq(businesses.publicId, businessPublicId))
-      .limit(1);
-    return b ?? null;
-  });
+  return requestMemo(`biz:${organizationId}:pub:${businessPublicId}`, () =>
+    withTenant(organizationId, async (tx) => {
+      const [b] = await tx
+        .select()
+        .from(businesses)
+        .where(eq(businesses.publicId, businessPublicId))
+        .limit(1);
+      return b ?? null;
+    }),
+  );
 }
 
 /**
@@ -920,10 +967,12 @@ export async function getBusinessById(
   organizationId: string,
   businessId: string,
 ): Promise<typeof businesses.$inferSelect | null> {
-  return withTenant(organizationId, async (tx) => {
-    const [b] = await tx.select().from(businesses).where(eq(businesses.id, businessId)).limit(1);
-    return b ?? null;
-  });
+  return requestMemo(`biz:${organizationId}:id:${businessId}`, () =>
+    withTenant(organizationId, async (tx) => {
+      const [b] = await tx.select().from(businesses).where(eq(businesses.id, businessId)).limit(1);
+      return b ?? null;
+    }),
+  );
 }
 
 /**
@@ -980,6 +1029,11 @@ export interface AuthContext {
   };
   /** The key's per-resource map (0391). Null = by `apiKeyScope`. Null for a session. */
   apiKeyPermissions: KeyPermissionMap | null;
+  /**
+   * An OAuth grant's member, read live: a request must hold the permission on the key's map
+   * AND here, so a connected app never reads more than its member can today.
+   */
+  delegatedPermissions?: ReadonlySet<string>;
 }
 
 /**

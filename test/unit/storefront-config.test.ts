@@ -28,6 +28,7 @@ describe("resolveStorefrontConfig — defaults (0243)", () => {
       // Cancellation defaults the OTHER way — the route is new, so granting it is the
       // change. Same rule, opposite answer: the default leaves a business as it was.
       allowCancelSubscription: false,
+      cancelInPortal: true,
       cancelTiming: "end_of_term",
       allowPauseResume: false,
       allowReactivate: false,
@@ -41,11 +42,14 @@ describe("resolveStorefrontConfig — defaults (0243)", () => {
       collectPoNumber: false,
       fillExportStreet: false,
       paymentFormEarly: false,
+      upiAppButtons: false,
+      upiQrOnComputers: false,
       defaultReturnUrl: null,
       defaultCancelUrl: null,
       // No custom copy: the portal shows its built-in "link can't be used" message.
       portalLinkErrorHtml: null,
       oneTimeSavePaymentMethod: "ask",
+      cardsWithoutAutopay: "pay_each_invoice",
       // Portal Pay now never saved a new card before Phase C.
       portalSaveNewMethod: "offer",
       paymentRouting: {},
@@ -82,6 +86,9 @@ describe("resolveStorefrontConfig — defaults (0243)", () => {
       retentionCoupon: null,
       retentionContactUrl: null,
       retentionOfferOnce: true,
+      cancelShowLostBenefits: false,
+      cancelCompetitors: [],
+      cancelCopy: { reasonTitle: null, offersTitle: null, confirmTitle: null },
       // Portal access (Phase 4): links only, built-in lifetimes, every record listed.
       portalEmailCode: false,
       portalLinkHours: null,
@@ -459,5 +466,32 @@ describe("payment_form_early (2026-12-02)", () => {
 
   it("is not turned on for new businesses either", () => {
     expect("payment_form_early" in NEW_BUSINESS_STOREFRONT_CONFIG).toBe(false);
+  });
+});
+
+describe("upi_app_buttons (2026-12-09)", () => {
+  it("is off unless a business stores an explicit true", () => {
+    expect(resolveStorefrontConfig(null).upiAppButtons).toBe(false);
+    for (const v of ["true", 1, null, "yes"])
+      expect(
+        resolveStorefrontConfig({ storefrontConfig: { upi_app_buttons: v } }).upiAppButtons,
+      ).toBe(false);
+    expect(
+      resolveStorefrontConfig({ storefrontConfig: { upi_app_buttons: true } }).upiAppButtons,
+    ).toBe(true);
+    expect("upi_app_buttons" in NEW_BUSINESS_STOREFRONT_CONFIG).toBe(false);
+  });
+});
+
+describe("upi_qr_on_computers (2026-12-09)", () => {
+  it("is off unless a business stores an explicit true, and separate from the app buttons", () => {
+    expect(resolveStorefrontConfig(null).upiQrOnComputers).toBe(false);
+    expect(
+      resolveStorefrontConfig({ storefrontConfig: { upi_app_buttons: true } }).upiQrOnComputers,
+    ).toBe(false);
+    expect(
+      resolveStorefrontConfig({ storefrontConfig: { upi_qr_on_computers: true } }).upiQrOnComputers,
+    ).toBe(true);
+    expect("upi_qr_on_computers" in NEW_BUSINESS_STOREFRONT_CONFIG).toBe(false);
   });
 });

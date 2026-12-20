@@ -21,6 +21,12 @@ import {
   clearOnDemandWindows,
 } from "@/modules/metrics/daily/windows";
 import { restateTrailingDays } from "@/modules/metrics/daily/maintenance";
+import {
+  businessesWithBillingActivity,
+  windowsDueForRefresh,
+  LONG_WINDOWS,
+} from "@/modules/metrics/daily/cron";
+import { resolveWindow } from "@/modules/metrics/daily/public-query";
 import { customers, metricWindows } from "@db/schema";
 
 let pass = 0;
@@ -261,6 +267,96 @@ ok(
 ok(
   "…and so is a cohort rate by week, where business calendars can differ",
   await refused({ measure: "gross_revenue_retention", range: "90d", grain: "week" }),
+);
+
+// ── 6. which windows a refresh writes (METRIC_WINDOWS_CHANGED_ONLY, METRIC_LONG_WINDOWS_EVERY_MIN)
+// The rows are re-stamped relative to the database clock, and each check asks at a chosen
+// instant, so the answer never depends on how long the setup above took.
+await refreshRollingWindows(now, { businessIds: [biz.id] });
+const cronBiz = (await businessesWithBillingActivity()).find((x) => x.id === biz.id)!;
+const plans = [
+  {
+    business: cronBiz,
+    windows: ROLLING_WINDOWS.map((preset) => {
+      const w = resolveWindow({
+        range: preset,
+        timezone: cronBiz.timezone ?? "UTC",
+        timezoneSource: "business",
+      });
+      return { preset, start: w.start, end: w.end };
+    }),
+  },
+];
+const MIN = 60_000;
+const stamp = async (offsetMin: number) => {
+  const rows = (await withTenant(orgId, async (tx) => {
+    await tx
+      .update(metricWindows)
+      .set({ computedAt: sql`clock_timestamp() + make_interval(mins => ${offsetMin})` })
+      .where(eq(metricWindows.businessId, biz.id));
+    return tx.execute(sql`select clock_timestamp() as t`);
+  })) as unknown as Array<{ t: string | Date }>;
+  return new Date(rows[0]!.t).getTime() + offsetMin * MIN;
+};
+const dueAt = async (at: number, opts: { changedOnly: boolean; longEveryMs: number }) =>
+  [...((await windowsDueForRefresh(plans, new Date(at), opts)).get(biz.id) ?? [])].sort();
+const ALL = [...ROLLING_WINDOWS].sort();
+const LONG = [...LONG_WINDOWS].sort();
+const SHORT = ALL.filter((w) => !LONG_WINDOWS.has(w));
+
+// Rows written 20 min after the last event: nothing changed since.
+let written = await stamp(20);
+ok(
+  "settings off: every window, every pass",
+  JSON.stringify(await dueAt(written + 30 * MIN, { changedOnly: false, longEveryMs: 0 })) ===
+    JSON.stringify(ALL),
+);
+ok(
+  "changed only: an unchanged business is skipped",
+  (await dueAt(written + 30 * MIN, { changedOnly: true, longEveryMs: 0 })).length === 0,
+);
+ok(
+  "long windows every 60 min: a 30-minute-old long window is kept",
+  (await dueAt(written + 30 * MIN, { changedOnly: false, longEveryMs: 60 * MIN })).join() ===
+    SHORT.join(),
+  await dueAt(written + 30 * MIN, { changedOnly: false, longEveryMs: 60 * MIN }),
+);
+ok(
+  "…and rewritten once it is 70 minutes old",
+  (await dueAt(written + 70 * MIN, { changedOnly: true, longEveryMs: 60 * MIN })).join() ===
+    LONG.join(),
+  await dueAt(written + 70 * MIN, { changedOnly: true, longEveryMs: 60 * MIN }),
+);
+ok(
+  "changed only: an unchanged row past 2 hours is rewritten anyway",
+  JSON.stringify(await dueAt(written + 130 * MIN, { changedOnly: true, longEveryMs: 0 })) ===
+    JSON.stringify(ALL),
+);
+// Rows written 5 min after the last event: inside the commit slack, so the business moved.
+written = await stamp(-5);
+ok(
+  "changed only: an event near the rows' write counts as a change",
+  JSON.stringify(await dueAt(written + 10 * MIN, { changedOnly: true, longEveryMs: 0 })) ===
+    JSON.stringify(ALL),
+);
+// The first pass after local midnight: the windows' dates move, so no row matches.
+const tomorrow = [
+  {
+    business: cronBiz,
+    windows: plans[0]!.windows.map((w) => ({ ...w, end: "2999-01-01" })),
+  },
+];
+written = await stamp(20);
+ok(
+  "a window with no stored row is always written, whatever the settings",
+  [
+    ...((
+      await windowsDueForRefresh(tomorrow, new Date(written + 30 * MIN), {
+        changedOnly: true,
+        longEveryMs: 24 * 60 * MIN,
+      })
+    ).get(biz.id) ?? []),
+  ].length === ALL.length,
 );
 
 console.log(

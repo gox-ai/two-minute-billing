@@ -1,5 +1,5 @@
 ---
-title: Getting started
+title: Getting started with subscription billing
 description: "Set up Two Minute Billing step by step: create a business, build your catalogue, take a first payment in test mode, and go live when you are ready to bill."
 seo:
   title: "Get started with subscription billing"

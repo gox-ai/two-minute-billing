@@ -50,6 +50,10 @@ updated by every settlement would lock the row the invoice numberer and credit n
 Gate: `verify:receipts`.
 
 ## Changelog
+- **2026-12-07** — `number_receipts` queues at the backlog priority (20, `platform/job-priority.ts`), behind
+  renewals and invoice numbering, and a run stops after 10 batches and queues its successor, so a
+  large backlog gives its worker slot back between runs. Gate: `job-priority`.
+
 - **2026-11-22** — Detail route returns `initiated_by`: what started the charge behind the receipt.
 
 - **2026-10-25** — Module created (0387): sink, batch numberer + job, snapshot, PDF, API,

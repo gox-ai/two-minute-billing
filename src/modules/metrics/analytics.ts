@@ -15,6 +15,7 @@ import {
   committedMrrOf,
   earnedAt,
   ledgerSweep,
+  ledgerCurrencyAt,
   attachLapses,
   loadLapses,
   loadLedgerRows,
@@ -808,19 +809,23 @@ export async function computeBusinessAnalytics(
      * converting the total is the more accurate of the two. Exactly equal whenever a single
      * currency is selected, or for the reporting currency itself, since neither rounds.
      */
-    const billedLifetime = await tx
+    /**
+     * One pass over the business's invoices answers the billed total per currency AND the
+     * currency options below (any status): the two were separate full scans of the history.
+     * A currency with no billed invoice totals 0, which adds nothing in `convertTotals`.
+     */
+    const invoiceLifetime = await tx
       .select({
         currency: invoices.currency,
-        total: sql<string>`coalesce(sum(${invoices.totalMinor}), 0)`.as("total"),
+        total:
+          sql<string>`coalesce(sum(${invoices.totalMinor}) filter (where ${inArray(invoices.status, [...BILLED_STATUSES])}), 0)`.as(
+            "total",
+          ),
       })
       .from(invoices)
-      .where(
-        and(
-          and(eq(invoices.businessId, businessId), reportableCustomer(invoices.customerId)),
-          inArray(invoices.status, [...BILLED_STATUSES]),
-        ),
-      )
+      .where(and(eq(invoices.businessId, businessId), reportableCustomer(invoices.customerId)))
       .groupBy(invoices.currency);
+    const billedLifetime = invoiceLifetime;
 
     const txnLifetime = await tx
       .select({
@@ -843,11 +848,7 @@ export async function computeBusinessAnalytics(
      * billed in a currency only before the window would otherwise lose it from the
      * selector the moment those reads were bounded.
      */
-    const currencyRows = await tx
-      .select({ currency: invoices.currency })
-      .from(invoices)
-      .where(and(eq(invoices.businessId, businessId), reportableCustomer(invoices.customerId)))
-      .groupBy(invoices.currency);
+    const currencyRows = invoiceLifetime;
 
     // The MRR movement ledger (0254). Stocks are still reconstructed from lifecycle
     // timestamps — that reconstruction needs no history table and cannot drift — but FLOW
@@ -934,6 +935,11 @@ export async function computeBusinessAnalytics(
     const ledgerRows = await loadLedgerRows(tx, businessId);
     const ratedMinor = new Map(subs.map((s) => [s.id, reportingMrr.get(s.id) ?? 0n]));
     const sweep = ledgerSweep(ledgerRows);
+    // A past instant reads each row in the currency it last moved MRR in then (`currencyOn`):
+    // a cancelled subscription can change currency later and its history stays in the old one.
+    const ledgerCurrency = ledgerCurrencyAt(ledgerRows);
+    const currencyAt = (s: (typeof subs)[number], at: Date): string =>
+      ledgerCurrency(s.id, at) ?? s.currency;
     /**
      * `earnedAt`, without rebuilding the whole book per instant. A subscription with ledger rows
      * earned its balance, which only moves when the sweep passes a movement, so that part is
@@ -1108,7 +1114,11 @@ export async function computeBusinessAnalytics(
           (s) =>
             s.canceledAt != null && INVOLUNTARY_REASONS.has(s.cancelReason ?? "") === involuntary,
         )
-        .map((s) => ({ at: s.canceledAt!, amount: subMrr.get(s.id) ?? 0, currency: s.currency }));
+        .map((s) => ({
+          at: s.canceledAt!,
+          amount: subMrr.get(s.id) ?? 0,
+          currency: currencyAt(s, s.canceledAt!),
+        }));
     const voluntary = cancelRows(false);
     const involuntary = cancelRows(true);
 
@@ -1124,7 +1134,7 @@ export async function computeBusinessAnalytics(
       let total = 0;
       for (const s of subs) {
         const earned = earnedOf(s, at);
-        if (earned !== 0) total += convert(earned, s.currency, at) ?? 0;
+        if (earned !== 0) total += convert(earned, currencyAt(s, at), at) ?? 0;
       }
       return total;
     };
@@ -1135,12 +1145,14 @@ export async function computeBusinessAnalytics(
     const mrrAt = (at: Date): number => stockStore.at(at, "mrr") ?? reconstructMrrAt(at);
     // Currency scoping is the caller's, not the predicate's — `stocks.ts` knows nothing
     // about which currency this payload reports in.
-    const inScope = (s: (typeof subs)[number]) => scoped == null || s.currency === scoped;
+    const inScope = (s: (typeof subs)[number], at: Date) =>
+      scoped == null || currencyAt(s, at) === scoped;
     // Earning per the ledger is active then, whatever the row's (possibly reset) start says.
     const reconstructActiveAt = (at: Date): number =>
       subs.filter(
         (s) =>
-          (earnedOf(s, at) > 0 || (MRR_STATUSES.has(s.status) && isActiveAt(s, at))) && inScope(s),
+          (earnedOf(s, at) > 0 || (MRR_STATUSES.has(s.status) && isActiveAt(s, at))) &&
+          inScope(s, at),
       ).length;
     const activeAt = (at: Date): number =>
       stockStore.at(at, "active_subscriptions") ?? reconstructActiveAt(at);
@@ -1155,7 +1167,7 @@ export async function computeBusinessAnalytics(
         (s) =>
           // Currency scoping stays: without it a scoped view counts every currency's
           // subscriptions under one currency's heading.
-          inScope(s) && earnedOf(s, at) > 0 && (!renewing || !nonRenewingAt(s, at)),
+          inScope(s, at) && earnedOf(s, at) > 0 && (!renewing || !nonRenewingAt(s, at)),
       ).length;
     const payingAt = (at: Date): number =>
       stockStore.at(at, "paying_subscriptions") ?? reconstructPayingAt(at, false);
@@ -1192,7 +1204,7 @@ export async function computeBusinessAnalytics(
             startOf(s) <= at,
           ),
         ),
-        s.currency,
+        currencyAt(s, at),
         at,
       ) ?? 0;
     const reconstructCmrrAt = (at: Date): number => {
@@ -1209,9 +1221,12 @@ export async function computeBusinessAnalytics(
      * and an instant is two binary searches. Rows with no ledger depend on the instant itself
      * (`earningAt`) and are still tested one by one; they are few.
      */
-    const otherCurrencies = [...new Set(subs.map((s) => s.currency.toUpperCase()))].filter(
-      (c) => c !== reporting,
-    );
+    const otherCurrencies = [
+      ...new Set([
+        ...subs.map((s) => s.currency.toUpperCase()),
+        ...ledgerRows.flatMap((r) => (r.currency ? [r.currency] : [])),
+      ]),
+    ].filter((c) => c !== reporting);
     const windows = new Map(subs.map((s) => [s.id, committedWindow(s)]));
     const forwardIndex = new Map<string, { from: PrefixSums; until: PrefixSums }>();
     const forwardCmrrAt = (at: Date): number => {

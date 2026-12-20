@@ -24,7 +24,7 @@ export async function decideConnectionAction(
     "POST",
     decision === "approve" ? { business } : {},
   );
-  if (!r.ok) return actionError(r.message);
+  if (!r.ok) return actionError(r.message, r.stepUp ? { code: "step_up_required" } : undefined);
   return actionOk(undefined, String(r.body.redirect_to ?? ""));
 }
 

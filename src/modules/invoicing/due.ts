@@ -1,6 +1,6 @@
-import { and, eq, isNotNull, isNull, lte, or } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, lt, lte, or } from "drizzle-orm";
 import { loadEffectiveDunningConfig } from "@/modules/dunning-policies/effective";
-import { systemDb, withTenant } from "@/platform/db";
+import { systemDb, withTenant, type Tx } from "@/platform/db";
 import { emitEvent } from "@/modules/events/emit";
 import { buildEventData } from "@/modules/events/registry";
 import {
@@ -25,6 +25,23 @@ import { createLogger } from "@/platform/logger";
 import type { TickError } from "@/modules/subscriptions/renewal";
 
 const log = createLogger("invoicing.due");
+/** How long a pump-leased invoice waits before this pass collects it instead. */
+const PUMP_BACKSTOP_MS = 15 * 60_000;
+
+/**
+ * A due invoice with its customer's collection setting and its subscription, in one read.
+ * Left joins: a missing customer leaves `custAc` null, which `isAutoCollectOn` reads as unset.
+ */
+async function readDueContext(tx: Tx, invoiceId: string) {
+  const [r] = await tx
+    .select({ inv: invoices, custAc: customers.autoCollection, sub: subscriptions })
+    .from(invoices)
+    .leftJoin(customers, eq(customers.id, invoices.customerId))
+    .leftJoin(subscriptions, eq(subscriptions.id, invoices.subscriptionId))
+    .where(eq(invoices.id, invoiceId))
+    .limit(1);
+  return r ?? null;
+}
 
 /**
  * Clock pass (E1 / INV-2): transition finalized `posted` invoices whose due date
@@ -102,6 +119,13 @@ export async function runInvoiceDueTransitions(now: Date): Promise<{
             isNull(invoices.dunningStatus),
           ),
         ),
+        // Leased to the collect pump (a batch-numbered renewal, or one it deferred because the
+        // gateway account was at its limit): the pump collects it. Past the backstop window this
+        // pass takes it, so a deployment with no pump running (a lone `clock` role) still collects.
+        or(
+          isNull(invoices.collectDueAt),
+          lt(invoices.collectDueAt, new Date(now.getTime() - PUMP_BACKSTOP_MS)),
+        ),
         scanBusinessFilter(invoices.businessId),
       ),
     );
@@ -117,23 +141,9 @@ export async function runInvoiceDueTransitions(now: Date): Promise<{
   for (const row of due) {
     try {
       const ctx = await withTenant(row.organizationId, async (tx) => {
-        const [inv] = await tx.select().from(invoices).where(eq(invoices.id, row.id)).limit(1);
-        if (!inv || inv.status !== "posted") return null;
-        const [cust] = await tx
-          .select({ ac: customers.autoCollection })
-          .from(customers)
-          .where(eq(customers.id, inv.customerId))
-          .limit(1);
-        const sub = inv.subscriptionId
-          ? ((
-              await tx
-                .select()
-                .from(subscriptions)
-                .where(eq(subscriptions.id, inv.subscriptionId))
-                .limit(1)
-            )[0] ?? null)
-          : null;
-        return { inv, custAc: cust?.ac, sub };
+        const r = await readDueContext(tx, row.id);
+        if (!r || r.inv.status !== "posted") return null;
+        return r;
       });
       if (!ctx) continue;
       // Picked up before its due date only to retry a deferred charge; nothing else is early.
@@ -402,8 +412,10 @@ export async function runInvoiceDueTransitions(now: Date): Promise<{
       // may have switched auto-collection back ON, or turned the flag or dunning off.
       // Acting on the state we saw at open time would void a paid invoice.
       const ctx = await withTenant(row.organizationId, async (tx) => {
-        const [inv] = await tx.select().from(invoices).where(eq(invoices.id, row.id)).limit(1);
+        const r = await readDueContext(tx, row.id);
+        const inv = r?.inv;
         if (
+          !r ||
           !inv ||
           inv.status !== "payment_due" ||
           inv.dunningStatus !== "in_progress" ||
@@ -411,20 +423,7 @@ export async function runInvoiceDueTransitions(now: Date): Promise<{
           inv.nextAttemptAt.getTime() > now.getTime()
         )
           return null;
-        const [cust] = await tx
-          .select({ ac: customers.autoCollection })
-          .from(customers)
-          .where(eq(customers.id, inv.customerId))
-          .limit(1);
-        const sub = inv.subscriptionId
-          ? ((
-              await tx
-                .select()
-                .from(subscriptions)
-                .where(eq(subscriptions.id, inv.subscriptionId))
-                .limit(1)
-            )[0] ?? null)
-          : null;
+        const { custAc, sub } = r;
         const config = await loadEffectiveDunningConfig(tx, {
           businessId: inv.businessId,
           customerId: inv.customerId,
@@ -432,7 +431,7 @@ export async function runInvoiceDueTransitions(now: Date): Promise<{
         });
         return {
           inv,
-          custAc: cust?.ac ?? null,
+          custAc,
           sub,
           config,
           held: (await dunningHoldFor(tx, inv, config)) !== null,

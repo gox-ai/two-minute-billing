@@ -1,34 +1,36 @@
-import { listCustomers, listInvoices, listPrices, listSubscriptions } from "@/lib/api";
+import { apiGet } from "@/lib/api";
 import { signupGatewayKey, signupGatewayName } from "@/lib/signup-gateway";
-import { listGatewayAccounts, type GatewayAccount } from "@/lib/api/gateways";
+import type { BillingModelId } from "@/lib/billing-models";
+import type { OnboardingTrack } from "@/lib/setup-answers";
 
 /**
- * What actually has to be true before this business can bill anyone.
- *
- * ── WHY THIS LIST AND NOT A LONGER ONE ─────────────────────────────────────────
- * Derived from the engine's own refusals, not from a tour of the settings screens. The
- * temptation is to list everything a thorough operator would configure — tax, email sending,
- * brand, invoice numbering — and that produces a checklist that NAGS about things which do not
- * block a single rupee. Money is stopped by exactly three things:
- *
- *   - `GatewayRouterError('no_gateway_for_currency')` — no ACTIVE gateway account handles the
- *     currency the business prices in (`routeGatewayAccount`, gateway/router.ts).
- *   - `GatewayRouterError('ambiguous_gateway')` — several accounts match and no business
- *     default is set. This one is invisible from the settings screen: you connect two gateways
- *     and charging still fails until you pick one.
- *   - No price at all. A plan (recurring) bills a subscription; a charge (one-time) bills a
- *     sale. Either is enough: a business that sells only one-time is ready without a plan.
- *
- * Plus a customer, and a first bill of any kind (subscription or invoice). Tax and email are
- * quality of the invoice, not permission to raise one, so they are deliberately absent.
- *
- * ⚠️ `handlesCurrency` is MIRRORED from `src/modules/gateway/router.ts` (null = every
- * currency, otherwise case-insensitive membership). Duplicated logic drifts, so if the engine's
- * rule changes this must follow — the alternative is a readiness endpoint, which is the right
- * answer the day this list grows.
+ * The first-run steps, from the engine (`GET /v1/businesses/:biz/setup`). The engine decides
+ * which steps apply (from the business's billing models) and whether each is done, with the
+ * router's own currency rule; this file owns only the words and the links.
  */
+export type SetupStepId =
+  | "gateway"
+  | "gateway_default"
+  | "price"
+  | "plan"
+  | "one_time_price"
+  | "meter"
+  | "usage_price"
+  | "credit_unit"
+  | "credit_pack"
+  | "customer"
+  | "first_bill"
+  | "subscription"
+  | "sale"
+  | "usage_event"
+  | "credit_grant";
+
+/** Stage 3, read from the live business. Guides only. */
+export type GoLiveStepId = "live_gateway" | "live_price" | "tax_id" | "sender" | "brand" | "team";
+export type ApiStepId = "api_key" | "api_call" | "webhook";
+
 export interface SetupStep {
-  id: "gateway" | "gateway_default" | "price" | "customer" | "subscription";
+  id: SetupStepId | GoLiveStepId | ApiStepId | "import";
   label: string;
   /** Why it blocks, in the operator's words. Only shown while the step is outstanding. */
   detail: string;
@@ -39,105 +41,288 @@ export interface SetupStep {
   done: boolean;
 }
 
-/** One cookie per business: closing the checklist on one business leaves the others alone. */
-export const setupHiddenCookie = (biz: string) => `tmb_setup_hidden_${biz}`;
-
-/** Mirrors `handlesCurrency` in `src/modules/gateway/router.ts`. */
-function handlesCurrency(account: GatewayAccount, currency: string): boolean {
-  if (account.currencies == null) return true;
-  const want = currency.toUpperCase();
-  return account.currencies.some((c) => c.toUpperCase() === want);
+export interface BusinessSetup {
+  currency: string;
+  matching_gateway_accounts: number;
+  steps: Array<{ id: SetupStepId; done: boolean }>;
+  billing_models: BillingModelId[] | null;
+  onboarding_tracks: OnboardingTrack[] | null;
+  completed: number;
+  total: number;
+  ready: boolean;
+  /** The signed-in member hid "Get started" for this business. */
+  hidden: boolean | null;
+  /** Null when the business has no live business. */
+  go_live: {
+    business: string;
+    country: string | null;
+    steps: Array<{ id: GoLiveStepId; done: boolean }>;
+    completed: number;
+    total: number;
+  } | null;
+  api_steps: Array<{ id: ApiStepId; done: boolean }>;
+  imported: boolean;
+  /** Test businesses only: the latest completed checkout; null when none has completed. */
+  test_checkout?: {
+    session: string;
+    customer: string | null;
+    subscription: string | null;
+    invoice: string | null;
+    invoice_number: string | null;
+    invoice_status: string | null;
+    total_minor: number | null;
+    currency: string | null;
+  } | null;
 }
 
-export async function resolveSetupSteps(
+/** The raw setup reading; null when it could not be read. */
+export const getBusinessSetup = (biz: string) =>
+  apiGet<BusinessSetup>(`/v1/businesses/${biz}/setup`).catch(() => null);
+
+type Copy = Omit<SetupStep, "id" | "done">;
+
+function copyFor(
+  id: SetupStepId,
+  ctx: {
+    base: string;
+    currency: string;
+    matching: number;
+    test: boolean;
+    gateway: string | null;
+    gatewayKey: string | null;
+  },
+): Copy {
+  const { base, currency, test } = ctx;
+  const realCustomer = test
+    ? " Nothing here bills a real customer."
+    : " This bills a real customer. To try it first, switch to test mode.";
+  switch (id) {
+    case "gateway":
+      return {
+        label: ctx.gateway
+          ? `Connect ${ctx.gateway} to charge in ${currency}`
+          : `Connect a gateway that charges ${currency}`,
+        detail: `Nothing can be charged until an active gateway account settles in ${currency}.`,
+        href: `${base}/settings/gateways/new${ctx.gatewayKey ? `?gateway=${ctx.gatewayKey}` : ""}`,
+        cta: ctx.gateway ? `Connect ${ctx.gateway}` : "Add gateway",
+      };
+    case "gateway_default":
+      return {
+        label: "Select the default gateway account",
+        detail: `${ctx.matching} accounts can charge ${currency}. We refuse every charge as ambiguous until one account is the default.`,
+        href: `${base}/settings/gateways`,
+        cta: "Select default",
+      };
+    case "price":
+      return {
+        label: "Create a price",
+        detail:
+          "A plan bills a subscription. A charge bills a one-time sale. You need one of them.",
+        href: `${base}/catalog/plans/new`,
+        cta: "Create plan",
+        alt: { href: `${base}/catalog/charges/new`, cta: "Create charge" },
+      };
+    case "plan":
+      return {
+        label: "Create a monthly or yearly plan",
+        detail: "A plan bills a subscription.",
+        href: `${base}/catalog/plans/new`,
+        cta: "Create plan",
+      };
+    case "one_time_price":
+      return {
+        label: "Create a one-time charge",
+        detail: "A charge bills a single sale.",
+        href: `${base}/catalog/charges/new`,
+        cta: "Create charge",
+      };
+    case "meter":
+      return {
+        label: "Create a meter",
+        detail: "A meter counts the usage events that your app sends, such as API calls.",
+        href: `${base}/catalog/meters/new`,
+        cta: "Create meter",
+      };
+    case "usage_price":
+      return {
+        label: "Add a usage price to a plan",
+        detail: "A usage price charges for what a meter counts.",
+        href: `${base}/catalog/plans`,
+        cta: "View plans",
+      };
+    case "credit_unit":
+      return {
+        label: "Create a credit unit",
+        detail: "A credit unit is what your customers buy and use, such as AI credits.",
+        href: `${base}/settings/credit-units/new`,
+        cta: "Create credit unit",
+      };
+    case "credit_pack":
+      return {
+        label: "Create a credit pack",
+        detail: "A credit pack is a one-time charge that gives a number of credits.",
+        href: `${base}/catalog/charges/new`,
+        cta: "Create charge",
+      };
+    case "customer":
+      return {
+        label: "Create a customer",
+        detail: "Create a customer to bill.",
+        href: `${base}/customers/new`,
+        cta: "Create customer",
+      };
+    case "first_bill":
+      return {
+        label: test ? "Bill a test customer" : "Bill your first customer",
+        detail: `Create a subscription, or send a payment link for a one-time sale.${realCustomer}`,
+        href: `${base}/subscriptions/new`,
+        cta: "Create subscription",
+        alt: { href: `${base}/catalog/payment_links`, cta: "View payment links" },
+      };
+    case "subscription":
+      return {
+        label: test ? "Bill a test customer" : "Bill your first customer",
+        detail: `Create a subscription.${realCustomer}`,
+        href: `${base}/subscriptions/new`,
+        cta: "Create subscription",
+      };
+    case "sale":
+      return {
+        label: test ? "Make a test sale" : "Make your first sale",
+        detail: `Create a payment link, or send an invoice.${realCustomer}`,
+        href: `${base}/catalog/payment_links`,
+        cta: "View payment links",
+        alt: { href: `${base}/invoices`, cta: "View invoices" },
+      };
+    case "usage_event":
+      return {
+        label: "Send a usage event",
+        detail: "This step is done when we receive the first usage event from your app.",
+        href: `${base}/catalog/meters`,
+        cta: "View meters",
+      };
+    case "credit_grant":
+      return {
+        label: "Give credits to a customer",
+        detail: "Grant credits from a customer's Credits tab, or sell a pack.",
+        href: `${base}/customers`,
+        cta: "View customers",
+      };
+  }
+}
+
+/** Steps with their words and links, from a reading (see `getBusinessSetup`). */
+export function setupSteps(
   biz: string,
-  /** The business's own pricing currency — what the router will be asked to charge in. */
-  currency: string,
+  setup: BusinessSetup,
   opts: {
     livemode: "live" | "test";
     /** The gateway named at sign-up; the gateway step names it and opens its form. */
     signupGateway?: string | null;
-  } = { livemode: "live" },
-): Promise<SetupStep[]> {
-  const base = `/businesses/${biz}`;
-  /**
-   * Three cheap reads in parallel. Gateway accounts and prices are bounded lists (the `ui`
-   * skill's own classification), and customers is a `limit: 1` probe read for its `total` — a
-   * real `count(*)`, never a page length.
-   *
-   * Each soft-fails to "outstanding": a checklist that vanishes because a call failed would
-   * report a half-configured business as ready, which is the one wrong answer here.
-   */
-  const [accounts, prices, customers, subscriptions, invoices] = await Promise.all([
-    listGatewayAccounts(biz).catch(() => null),
-    listPrices(biz).catch(() => null),
-    listCustomers(biz, { limit: 1 }).catch(() => null),
-    listSubscriptions(biz, undefined, { limit: 1 }).catch(() => null),
-    listInvoices(biz, undefined, { limit: 1 }).catch(() => null),
-  ]);
-  // Named only while the step is open: once done, a test mode's built-in gateway may be the
-  // account that settled it, not the one given at sign-up.
-  const open = !(accounts?.data ?? []).some(
-    (a) => a.status === "active" && handlesCurrency(a, currency),
-  );
-  const gatewayName = open ? signupGatewayName(opts.signupGateway) : null;
-  const gatewayKey = open ? signupGatewayKey(opts.signupGateway) : null;
-  const test = opts.livemode === "test";
+  },
+): SetupStep[] {
+  const gatewayOpen = !setup.steps.find((s) => s.id === "gateway")?.done;
+  const ctx = {
+    base: `/businesses/${biz}`,
+    currency: setup.currency,
+    matching: setup.matching_gateway_accounts,
+    test: opts.livemode === "test",
+    // Named only while the step is open: once done, a test mode's built-in gateway may be the
+    // account that settled it, not the one given at sign-up.
+    gateway: gatewayOpen ? signupGatewayName(opts.signupGateway) : null,
+    gatewayKey: gatewayOpen ? signupGatewayKey(opts.signupGateway) : null,
+  };
+  return setup.steps.map((s) => ({ id: s.id, done: s.done, ...copyFor(s.id, ctx) }));
+}
 
-  const active = (accounts?.data ?? []).filter((a) => a.status === "active");
-  const matching = active.filter((a) => handlesCurrency(a, currency));
-  // `ambiguous_gateway` only bites when SEVERAL match and none is the business default. One
-  // matching account routes on its own, so this step must not appear then.
-  const ambiguous = matching.length > 1 && !matching.some((a) => a.default);
-  const priced = (prices?.data ?? []).some((p) => p.active !== false);
-  const billed = (subscriptions?.total ?? 0) > 0 || (invoices?.total ?? 0) > 0;
+/** EU countries; India is the other country whose invoices need the seller's tax ID. */
+const EU = new Set(
+  "AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE".split(" "),
+);
 
-  return [
-    {
-      id: "gateway",
-      label: gatewayName
-        ? `Connect ${gatewayName} to charge in ${currency}`
-        : `Connect a gateway that charges ${currency}`,
-      detail: `Nothing can be charged until an active gateway account settles in ${currency}.`,
-      href: `${base}/settings/gateways/new${gatewayKey ? `?gateway=${gatewayKey}` : ""}`,
-      cta: gatewayName ? `Connect ${gatewayName}` : "Add gateway",
-      done: matching.length > 0,
+/** Stage 3 steps with their words and links. They link to the live business. */
+export function goLiveSteps(
+  biz: string,
+  goLive: NonNullable<BusinessSetup["go_live"]>,
+  opts: { livemode: "live" | "test"; signupGateway?: string | null },
+): SetupStep[] {
+  const live = `/businesses/${goLive.business}`;
+  const gateway = signupGatewayName(opts.signupGateway);
+  const gatewayKey = signupGatewayKey(opts.signupGateway);
+  const taxId =
+    goLive.country === "IN" ? "GSTIN" : EU.has(goLive.country ?? "") ? "VAT ID" : "tax ID";
+  const copy: Record<GoLiveStepId, Copy> = {
+    live_gateway: {
+      label: gateway ? `Connect ${gateway} in live mode` : "Connect a gateway in live mode",
+      detail: "Live mode charges real cards. It needs its own gateway account with live keys.",
+      href: `${live}/settings/gateways/new${gatewayKey ? `?gateway=${gatewayKey}` : ""}`,
+      cta: gateway ? `Connect ${gateway}` : "Add gateway",
     },
-    {
-      id: "gateway_default",
-      label: "Select the default gateway account",
-      detail: `${matching.length} accounts can charge ${currency}. We refuse every charge as ambiguous until one account is the default.`,
-      href: `${base}/settings/gateways`,
-      cta: "Select default",
-      done: !ambiguous,
+    live_price:
+      opts.livemode === "test"
+        ? {
+            label: "Copy your catalog to live mode",
+            detail: "Plans and charges in test mode are not in live mode. Copy them in one step.",
+            href: `/businesses/${biz}/transfer?tab=copy`,
+            cta: "Copy catalog",
+          }
+        : {
+            label: "Create your catalog in live mode",
+            detail: "Live mode needs at least one active plan or charge.",
+            href: `${live}/catalog/plans/new`,
+            cta: "Create plan",
+          },
+    tax_id: {
+      label: `Add your ${taxId}`,
+      detail: `Your invoices must show your ${taxId}.`,
+      href: `${live}/settings/business-profile`,
+      cta: `Add ${taxId}`,
     },
-    {
-      id: "price",
-      label: "Create a price",
-      detail: "A plan bills a subscription. A charge bills a one-time sale. You need one of them.",
-      href: `${base}/catalog/plans/new`,
-      cta: "Create plan",
-      alt: { href: `${base}/catalog/charges/new`, cta: "Create charge" },
-      done: priced,
+    sender: {
+      label: "Send billing emails from your name",
+      detail:
+        "Set a From name and a reply-to address. Then customers see your name, and their replies come to you.",
+      href: `${live}/settings/emails/sender`,
+      cta: "Set sender",
     },
-    {
-      id: "customer",
-      label: "Create a customer",
-      detail: "Create a customer to bill.",
-      href: `${base}/customers/new`,
-      cta: "Create customer",
-      done: (customers?.total ?? 0) > 0,
+    brand: {
+      label: "Add your logo",
+      detail: "Your logo shows on checkout, invoices and the customer portal.",
+      href: `${live}/settings/brand`,
+      cta: "Add logo",
     },
-    {
-      id: "subscription",
-      label: test ? "Bill a test customer" : "Bill your first customer",
-      detail: test
-        ? "Create a subscription, or send a payment link for a one-time sale. Nothing here bills a real customer."
-        : "Create a subscription, or send a payment link for a one-time sale. This bills a real customer. To try it first, switch to test mode.",
-      href: `${base}/subscriptions/new`,
-      cta: "Create subscription",
-      alt: { href: `${base}/catalog/payment_links`, cta: "View payment links" },
-      done: billed,
+    team: {
+      label: "Invite your team (optional)",
+      detail: "Give finance or support their own sign-in and role.",
+      href: "/team",
+      cta: "View team",
     },
-  ];
+  };
+  return goLive.steps.map((s) => ({ id: s.id, done: s.done, ...copy[s.id] }));
+}
+
+const API_COPY: Record<ApiStepId, Copy> = {
+  api_key: {
+    label: "Create an API key",
+    detail: "Your app uses the key to call the API. Start with a test key.",
+    href: "/developer",
+    cta: "Create API key",
+  },
+  api_call: {
+    label: "Make your first API call",
+    detail: "This step is done when we receive the first request made with an API key.",
+    href: "/developer/logs",
+    cta: "View request log",
+  },
+  webhook: {
+    label: "Receive a webhook",
+    detail:
+      "Add your endpoint, then send a test event. This step is done when your endpoint accepts a delivery.",
+    href: "/developer/webhooks",
+    cta: "Add endpoint",
+  },
+};
+
+export function apiSteps(setup: BusinessSetup): SetupStep[] {
+  return setup.api_steps.map((s) => ({ id: s.id, done: s.done, ...API_COPY[s.id] }));
 }

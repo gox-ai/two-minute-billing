@@ -41,7 +41,7 @@ import { assembleInvoiceDocument } from "@/modules/invoicing/document";
 import { renderInvoicePdf } from "@/modules/invoicing/invoice-pdf";
 import { renderInvoiceHtml } from "@/modules/invoicing/ops";
 import { loadGeoReference } from "@/platform/geo";
-import { invoices, subscriptions } from "@db/schema";
+import { invoiceLineItems, invoices, subscriptions } from "@db/schema";
 
 // State codes are normalized through the geo cache, which no script boots for itself.
 await loadGeoReference();
@@ -256,9 +256,10 @@ const checks: Array<[string, boolean]> = [
   [
     "no tax/discount/rounding row carries a SAC",
     await withTenant(orgId, async (tx) => {
-      const rows = await tx.query.invoiceLineItems.findMany({
-        where: (t, { eq: e }) => e(t.invoiceId, intra.invoice.id),
-      });
+      const rows = await tx
+        .select()
+        .from(invoiceLineItems)
+        .where(eq(invoiceLineItems.invoiceId, intra.invoice.id));
       return rows
         .filter((r) => ["discount", "tax", "rounding"].includes(r.kind))
         .every((r) => r.taxCode === null);

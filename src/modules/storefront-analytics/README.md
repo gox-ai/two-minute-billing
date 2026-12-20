@@ -30,14 +30,21 @@ downloads.
 | Event | Sent by | Writes |
 |---|---|---|
 | `entry` | the storefront's checkout entry routes (`/checkout/s/<token>`, `/buy/<link>`), after the redirect | `entered_at`, `referrer_host`, `utm_source/medium/campaign` — first touch, written once |
-| `view` | the page beacon on load (`storefront-beacon.tsx`) | `viewed_at` (once) |
+| `view` | the page beacon on load (`storefront-beacon.tsx`) | `viewed_at` (once); `framed` (the page ran inside a frame; the last view wins, so an embed that fell back to a new tab reads false) |
 | `engage` | the page beacon on `visibilitychange`/`pagehide` | adds visible ms per step or section to `step_ms`, and to `engaged_ms` |
 | `pdf` | the page beacon on an invoice PDF link click | `pdf_downloads + 1` |
+| `fields` | the checkout beacon, with `engage` | adds per field name to `field_focus` (entered) and `field_errors` (turned wrong); sets `last_field` |
 
 Every event also fills `device_category`, `browser`, `os` and `country` if they are empty.
 Engine routes: `POST /checkout/v1/visits` and `POST /portal/v1/visits`, authorised by the
 buyer's session token exactly like `client_errors`; 60 events per session per minute, 2 KB
 body. Storefront routes: `POST /checkout/visit`, `POST /portal/visit` (cookie → bearer).
+
+Checkout fields are reported by their form name (`CHECKOUT_FIELDS` in `steps.ts`, `ship_` for a
+shipping field, `card` for the gateway's frame), **never their value**. A field counts as entered
+when focus moves to it, and as wrong each time it turns invalid (`aria-invalid` or the browser's
+`:user-invalid`). Unknown names are dropped; counts are capped per beacon and per row. The portal
+records no fields. `last_field` of a session that did not complete is where the buyer stopped.
 
 Checkout steps: `details`, `confirm`, `card`, `pay`, `done` (the page's `data-checkout-step`).
 Portal sections: `plan`, `invoices`, `methods`, `details` (each `.portal-pane[data-pane]` at
@@ -91,3 +98,7 @@ Verify: `pnpm verify:storefront-analytics` · unit: `test/unit/storefront-analyt
 - **2026-11-19** — Module created: `storefront_visits` (0547, RLS), the two visit routes, the
   storefront beacon and entry recording, reports, 13-month retention. Wired into the checkout and
   portal reports: `tracking` in both responses, `country`/`device` filters, the NEW TRACKING cards.
+- **2026-12-06** — Checkout field telemetry (0556): `field_focus`, `field_errors`, `last_field`,
+  sent by the beacon as a `fields` event. Field names only.
+- **2026-12-08** — `framed` (0569): whether the page ran inside a business's embed. With the
+  session's `embed_origin` it tells a pop-over payment from one finished in a tab of its own.

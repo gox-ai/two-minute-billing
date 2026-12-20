@@ -63,7 +63,13 @@ import { LIMITS } from "./limits";
 // field names (e.g. `secret_key`, `webhook_secret`) — bounded, not arbitrary
 // blobs — and values must be non-empty strings (every credential the
 // dashboard collects is a pasted token/secret, never a nested structure).
-const credentialsSchema = z.record(z.string().min(1).max(100), z.string().min(1).max(10000));
+// `api_base` points an adapter at another host. Only our own suites use it (through the
+// service); from the API it would make the server call, and echo, any URL a tenant names.
+const credentialsSchema = z
+  .record(z.string().min(1).max(100), z.string().min(1).max(10000))
+  .refine((c) => !("api_base" in c), {
+    message: "credentials.api_base cannot be set. Remove it from the request.",
+  });
 
 const createBody = z.object({
   gateway_key: z.enum(SUPPORTED_GATEWAY_KEYS),

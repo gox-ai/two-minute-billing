@@ -1,25 +1,52 @@
 <script setup lang="ts">
-/** Product overview: the lifecycle in one page, linking to each product page from the site map. */
-import MkIllustration from "~/components/marketing/MkIllustration.vue";
+/**
+ * Product overview: the lifecycle in one page, linking each product page from the site map.
+ * Brief: tmbilling-growth deliverables/product-index (approved J0360).
+ */
 import MkCta from "~/components/marketing/MkCta.vue";
-import { toneClass } from "~/utils/tone";
 import MkFaq from "~/components/marketing/MkFaq.vue";
-import MkPageBleed from "~/components/marketing/MkPageBleed.vue";
-import MkPageFlow from "~/components/marketing/MkPageFlow.vue";
-import MkPageHero from "~/components/marketing/MkPageHero.vue";
-import MkPageTrust from "~/components/marketing/MkPageTrust.vue";
-import MkPageWhy from "~/components/marketing/MkPageWhy.vue";
-import MkPageZig from "~/components/marketing/MkPageZig.vue";
+import MkFold from "~/components/marketing/MkFold.vue";
+import MkIllustration from "~/components/marketing/MkIllustration.vue";
+import MkKit from "~/components/marketing/MkKit.vue";
+import MkProductHero from "~/components/marketing/MkProductHero.vue";
+import MkProductMove from "~/components/marketing/MkProductMove.vue";
+import MkProductRow from "~/components/marketing/MkProductRow.vue";
+import MkProductShelf from "~/components/marketing/MkProductShelf.vue";
+import MkProductStart from "~/components/marketing/MkProductStart.vue";
+import MkProse from "~/components/marketing/MkProse.vue";
+import { toneClass } from "~/utils/tone";
 
 definePageMeta({ layout: "marketing", header: false, footer: false });
 
 const freeBand = await useFreeBand();
+const offers = await useCatalogOffers();
+const reason = computed(
+  () => `Free while you bill less than ${freeBand.value} a month. No credit card.`,
+);
+
+/** The eight parts, in lifecycle order (the site map lists Integrations with them; it has its own page). */
+const ORDER = [
+  "/product/subscriptions",
+  "/product/invoicing",
+  "/product/payments",
+  "/product/recovery",
+  "/product/tax",
+  "/product/checkout-portal",
+  "/product/reporting",
+  "/product/ai-assistant",
+];
+const parts = ORDER.map((to) => PRODUCT.find((p) => p.to === to)).filter((p): p is SiteLink => !!p);
 
 const renewal = [
   {
     icon: "i-lucide-file-text",
     title: "The invoice is raised",
-    body: "Plan, add-ons, last period's usage, discounts, credits and tax, on one document.",
+    body: "Plan, add-ons, last period's usage, discounts and credits, on one document.",
+  },
+  {
+    icon: "i-lucide-landmark",
+    title: "Tax is worked out",
+    body: "Sales tax, VAT or GST per line, from the rates and registrations you set.",
   },
   {
     icon: "i-lucide-credit-card",
@@ -29,74 +56,12 @@ const renewal = [
   {
     icon: "i-lucide-rotate-ccw",
     title: "If it fails, recovery starts",
-    body: "Retries timed by the reason the bank gave, and an email with a link to pay.",
+    body: "Retries by the reason the bank gave, and an email with a link to pay.",
   },
   {
     icon: "i-lucide-book-lock",
     title: "It goes on the record",
     body: "A ledger entry for the money, and a webhook to your own systems.",
-  },
-];
-
-const solutions = [
-  {
-    to: "/solutions/india",
-    icon: "i-lucide-indian-rupee",
-    label: "India",
-    description: "GST invoices by place of supply, TDS, and Razorpay mandates for recurring INR.",
-  },
-  {
-    to: "/solutions/saas",
-    icon: "i-lucide-building-2",
-    label: "SaaS",
-    description: "Plans, seats and add-ons, with entitlements your app can check.",
-  },
-  {
-    to: "/solutions/usage",
-    icon: "i-lucide-gauge",
-    label: "Usage-based",
-    description: "Meters and rate cards, billed with the plan fee.",
-  },
-  {
-    to: "/solutions/ai-billing",
-    icon: "i-lucide-sparkles",
-    label: "AI billing",
-    description: "Model prices, prepaid credits, spend limits and margin.",
-  },
-  {
-    to: "/solutions/ecommerce",
-    icon: "i-lucide-shopping-bag",
-    label: "Ecommerce",
-    description: "Recurring orders, with skips and pauses instead of cancellations.",
-  },
-  {
-    to: "/solutions/developers",
-    icon: "i-lucide-code",
-    label: "Developers",
-    description: "A documented REST API: every dashboard screen is also an endpoint.",
-  },
-];
-
-const principles = [
-  {
-    icon: "i-lucide-wallet",
-    title: "Your gateway, your money",
-    body: "Payments land in your own gateway account. We never hold your funds.",
-  },
-  {
-    icon: "i-lucide-mouse-pointer-click",
-    title: "Every figure traces back",
-    body: "Click a figure in a report to read the invoices, payments and credit notes behind it.",
-  },
-  {
-    icon: "i-lucide-hourglass",
-    title: "A timeout is not a decline",
-    body: "When a gateway answer is lost, the payment stays pending until the gateway confirms what happened.",
-  },
-  {
-    icon: "i-lucide-flask-conical",
-    title: "Test mode in every business",
-    body: "Test cards for every failure, and test businesses that email only your own team.",
   },
 ];
 
@@ -123,22 +88,22 @@ const businesses = [
   },
 ];
 
-const why = [
+const principles = [
   {
-    label: "Seven parts, one record",
-    body: "Subscriptions, invoices, payments, recovery, tax, checkout and reports share one set of customers and one ledger.",
+    title: "Your gateway, your money",
+    body: "Payments land in your own gateway account. We never hold your funds.",
   },
   {
-    label: "No share of your revenue",
-    body: `Free while you bill less than ${freeBand.value} a month. Then a flat monthly price, with no share of your revenue.`,
+    title: "Every figure traces back",
+    body: "Select a figure in a report to read the invoices, payments and credit notes behind it.",
   },
   {
-    label: "Nothing to reconcile between tools",
-    body: "Nothing to sync between a billing tool, a tax tool and a reporting tool. It is one system.",
+    title: "A timeout is not a decline",
+    body: "When a gateway answer is lost, the payment stays pending until the gateway confirms what happened.",
   },
 ];
 
-const faq = [
+const faq = computed(() => [
   {
     label: "What is a subscription management platform?",
     content:
@@ -154,145 +119,457 @@ const faq = [
       "Yes. One organization holds many businesses, each with its own catalog, currencies, tax setup and gateways, and one view of them all.",
   },
   {
-    label: "Is there a free plan?",
-    content: `Yes. Every feature, in test mode and in live mode. Free while you bill less than ${freeBand.value} a month. Then a flat monthly price. No credit card required.`,
+    label: "What does it cost?",
+    content: `Nothing while you bill less than ${freeBand.value} a month, with every feature. Then a fixed monthly fee for your billing range, never a share of your revenue. See the plans and prices.`,
+    link: { text: "plans and prices", to: "/pricing" },
   },
-];
+  {
+    label: "Is there an AI assistant?",
+    content:
+      "Yes. Billy answers questions about your invoices, customers and MRR from your own billing data, and prepares changes that wait for your confirmation. Billy is on every plan.",
+  },
+  {
+    label: "Can I self-host it?",
+    content:
+      "Yes. The billing engine, the dashboard, checkout and the portal are open source under the AGPL-3.0, with every feature. Run it on your own servers, or use Two Minute Billing Cloud.",
+  },
+]);
 
 useMarketingSeo({
   title: "Subscription management platform",
   crumb: "Product",
   description:
-    "One subscription billing engine for plans, invoices, payments, dunning, tax, checkout and MRR reports, on your own payment gateway account.",
+    "One subscription management platform for plans, invoices, payments, dunning, tax, checkout, MRR reports and an AI assistant, on your own payment gateway.",
   og: {
     headline: "Subscription management platform",
-    title: "One billing engine, from first trial to paid invoice",
+    title: "One subscription management platform, from first trial to paid invoice",
     description: "Subscriptions. Invoices. Payments. Recovery. Tax. Reports.",
   },
-  faq,
+  faq: faq.value,
+  offers,
 });
+
+const points = [
+  "Every feature is available in live mode, even when you pay nothing.",
+  "Your own payment gateway account, so the money goes straight to you",
+  "Your monthly price varies by billing range. We never take a share of revenue.",
+];
+const topics = {
+  why: "why one record",
+  parts: "the eight parts",
+  renewal: "what happens on a renewal",
+  solutions: "where to start for your business",
+  businesses: "running several businesses",
+  money: "where the money goes",
+  moving: "moving over and self-hosting",
+  faq: "the platform questions",
+};
 </script>
 
 <template>
   <div>
-    <MkPageHero
-      eyebrow="Subscription management platform"
-      title="One subscription billing engine, from first trial to paid invoice"
-      description="Two Minute Billing is a subscription management platform. It decides what each customer owes, collects it through your own payment gateway, chases what fails, and keeps a record you can trace. Plans, invoices, payments, dunning, tax, checkout and MRR reports in one platform."
-      :secondary="{ label: 'What it does', to: '/help/getting-started/what-it-does' }"
-      :note="`Free while you bill less than ${freeBand} a month. Then a flat monthly price.`"
+    <!-- 1. Hero -->
+    <MkProductHero
+      h1="One subscription management platform, from first trial to paid invoice"
+      lede="Two Minute Billing is a subscription management platform that runs on [your own payment gateway](/product/payments). It decides what each customer owes, raises the invoice with tax, collects it, chases what fails and reports it. Plans, invoices, payments, recovery, tax, checkout, reports and an AI assistant share one record."
+      :reason="reason"
     >
+      <template #proof>
+        <ul class="ix-parts" aria-label="The eight parts">
+          <li v-for="p in parts" :key="p.to">
+            <UIcon :name="p.icon ?? 'i-lucide-box'" class="size-4" />{{ p.label }}
+          </li>
+        </ul>
+      </template>
       <MkIllustration
         name="IllProductHero"
         :width="600"
         :height="460"
-        alt="A renewed Growth plan invoice for Kaveri Freight, $99.00 plus 8.25% sales tax for $107.17 paid, collected in your own gateway, and MRR of $50,520, up 4.8%."
+        alt="Example: a renewed plan invoice with sales tax, paid into your own gateway account, and the MRR it adds."
         eager
       />
-    </MkPageHero>
+    </MkProductHero>
 
-    <MkPageWhy
-      kicker="Why it matters"
-      title="Subscriptions, invoices, payments, tax and reports in one billing platform"
-      description="Billing in one tool, tax in a spreadsheet and MRR in another tool means three versions of the truth. One record means one."
-      :items="why"
-    />
+    <!-- 2. Why one record -->
+    <MkFold id="why" name="why" surface="tint" job="prove">
+      <UContainer>
+        <div class="ix-head">
+          <h2 class="mk-h2 text-highlighted">Why one platform, not three tools</h2>
+          <p>
+            Billing in one tool, tax in a spreadsheet and MRR in another means three versions of the
+            truth. One record means one, and every claim below has a page that shows it.
+          </p>
+        </div>
+        <dl class="ix-claims">
+          <div>
+            <dt>Eight parts, one record</dt>
+            <dd>
+              <MkProse
+                text="Subscriptions, invoices, payments, recovery, tax, checkout, reports and the assistant share one set of customers and [one append-only ledger](/security)."
+              />
+            </dd>
+          </div>
+          <div>
+            <dt>No share of your revenue</dt>
+            <dd>
+              <MkProse
+                :text="`Free while you bill less than ${freeBand} a month. Then a [fixed monthly fee](/pricing), never a percentage.`"
+              />
+            </dd>
+          </div>
+          <div>
+            <dt>Nothing to reconcile between tools</dt>
+            <dd>
+              <MkProse
+                text="Select a figure in [the MRR and churn reports](/product/reporting) to read the invoices and payments behind it."
+              />
+            </dd>
+          </div>
+        </dl>
+      </UContainer>
+    </MkFold>
 
-    <section class="py-6 lg:py-10">
-      <div class="mx-auto max-w-(--ui-container) px-4 sm:px-6 lg:px-8">
-        <div class="max-w-3xl">
-          <p class="mk-kicker mb-4 w-fit">The product</p>
+    <!-- 3. The eight parts -->
+    <MkFold id="parts" name="parts" surface="plain" job="show">
+      <UContainer>
+        <div class="ix-head">
+          <p class="mk-kicker">The product</p>
           <h2 class="mk-h2 text-highlighted">
-            What the subscription management platform does, from sign-up to paid invoice
+            Eight parts, in the order a subscription meets them
           </h2>
         </div>
-        <div class="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div class="ix-grid">
           <NuxtLink
-            v-for="p in PRODUCT"
+            v-for="p in parts"
             :key="p.to"
             :to="p.to"
-            class="mk-card p-6"
+            class="mk-card ix-card"
             :class="toneClass(p.to)"
           >
             <span class="mk-tile size-10!" aria-hidden="true">
               <UIcon :name="p.icon ?? 'i-lucide-box'" class="size-5" />
             </span>
-            <span class="mt-4 flex items-center gap-1.5 font-semibold text-highlighted">
-              {{ p.label }}
+            <span class="ix-card-text">
+              <span class="font-semibold text-highlighted">{{ p.label }}</span>
+              <span class="text-sm leading-relaxed text-muted">{{ p.description }}</span>
             </span>
-            <span class="mt-1.5 text-sm leading-relaxed text-muted">{{ p.description }}</span>
           </NuxtLink>
         </div>
-      </div>
-    </section>
+      </UContainer>
+    </MkFold>
 
-    <MkPageFlow
-      kicker="How it works"
-      title="What happens on a renewal"
-      description="Nobody on your team presses a button. The billing clock runs every renewal, retry and email on time."
-      :steps="renewal"
-    />
+    <!-- 4. What happens on a renewal -->
+    <MkFold id="renewal" name="renewal" surface="geo-grid" job="show">
+      <UContainer>
+        <div class="ix-head">
+          <p class="mk-kicker">How it works</p>
+          <h2 class="mk-h2 text-highlighted">What happens on a renewal</h2>
+          <p>
+            <MkProse
+              text="Nobody on your team presses a button. The billing clock runs every renewal, retry and email on time, and [what it does on each step](/help/getting-started/what-it-does) is in the guide. A charge that fails goes to [failed payment recovery](/product/recovery)."
+            />
+          </p>
+        </div>
+        <ol class="ix-steps">
+          <li v-for="(s, i) in renewal" :key="s.title">
+            <span class="ix-step-n"><UIcon :name="s.icon" class="size-5" /></span>
+            <span class="ix-step-k">Step {{ i + 1 }}</span>
+            <h3>{{ s.title }}</h3>
+            <p>{{ s.body }}</p>
+          </li>
+        </ol>
+      </UContainer>
+    </MkFold>
 
-    <MkPageZig
-      bleed
+    <!-- 5. Solutions: the page's own tool -->
+    <MkFold id="solutions" name="solutions" surface="tint" job="answer">
+      <UContainer>
+        <div class="ix-head">
+          <p class="mk-kicker">Solutions</p>
+          <h2 class="mk-h2 text-highlighted">Where to start for your kind of business</h2>
+          <p>
+            Select your business to see the parts you set up first. Each kind of business also has
+            its own page, written for how it bills.
+          </p>
+        </div>
+        <MkProductStart />
+      </UContainer>
+    </MkFold>
+
+    <!-- 6. Many businesses -->
+    <MkProductRow
+      :shot="{
+        src: '/product/org-home-2026-10-27',
+        alt: 'The organization home: MRR, customers and cash for each business, side by side',
+        scale: 1.45,
+      }"
+      name="businesses"
+      surface="plain"
+      job="show"
       kicker="Many businesses"
       title="One dashboard for every business you run"
-      accent="every business"
-      description="Each business keeps its own catalog, currencies, tax setup and gateways. The organization view puts them side by side."
-      :points="businesses"
-      :links="[{ label: 'Reporting', to: '/product/reporting' }]"
+      text="Each business keeps its own catalog, currencies, tax setup and gateways. The organization view puts them side by side, and [your team](/help/guides/your-team) signs in once with a role in each."
     >
-      <MkPageBleed
-        src="/product/org-home"
-        alt="The organization home: MRR, customers and cash for each business, side by side"
-        :scale="1.45"
-      />
-    </MkPageZig>
+      <ul class="ix-points">
+        <li v-for="b in businesses" :key="b.title">
+          <UIcon :name="b.icon" class="mk-ico mt-0.5 size-4.5 shrink-0" />
+          <span
+            ><b>{{ b.title }}</b
+            ><span>{{ b.body }}</span></span
+          >
+        </li>
+      </ul>
+    </MkProductRow>
 
-    <MkPageZig
+    <!-- 7. Where the money goes -->
+    <MkProductRow
+      name="money"
+      surface="tint"
+      job="reassure"
       flip
-      kicker="Principles"
+      kicker="Where the money goes"
       title="Payments go to your own gateway, and every figure traces back"
-      accent="every figure traces back"
-      description="The parts of billing that must never be wrong are built so they cannot be."
-      :points="principles"
-      :links="[{ label: 'Security', to: '/security' }]"
+      text="The parts of billing that must never be wrong are built so they cannot be. Connect any of the [12 payment gateways](/integrations) you already use."
     >
-      <MkIllustration
-        name="IllMoneyFlow"
-        :width="600"
-        :height="420"
-        alt="Two Minute Billing sends one API call to your gateway (Stripe, PayPal, Razorpay or 8 more). A $79.00 card payment goes from your customer through your gateway to your bank. Two Minute Billing never holds the money."
-      />
-    </MkPageZig>
-
-    <section class="py-14 lg:py-20">
-      <div class="mx-auto max-w-(--ui-container) px-4 sm:px-6 lg:px-8">
-        <div class="max-w-3xl">
-          <p class="mk-kicker mb-4 w-fit">Solutions</p>
-          <h2 class="mk-h2 text-highlighted">
-            Billing for SaaS, usage-based pricing, ecommerce, India and developers
-          </h2>
+      <dl class="ix-princ">
+        <div v-for="p in principles" :key="p.title">
+          <dt>{{ p.title }}</dt>
+          <dd>{{ p.body }}</dd>
         </div>
-        <div class="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-          <NuxtLink v-for="s in solutions" :key="s.to" :to="s.to" class="mk-card p-5">
-            <UIcon :name="s.icon" class="size-6 text-(--mk-plain)" />
-            <span class="mt-3 font-semibold text-highlighted">{{ s.label }}</span>
-            <span class="mt-1 text-sm leading-relaxed text-muted">{{ s.description }}</span>
-          </NuxtLink>
-        </div>
-      </div>
-    </section>
+      </dl>
+      <template #visual>
+        <MkIllustration
+          name="IllMoneyFlow"
+          :width="600"
+          :height="420"
+          alt="Example: a card payment goes from your customer through your own gateway to your bank, never through us."
+        />
+      </template>
+    </MkProductRow>
 
-    <MkPageTrust />
+    <!-- 8. Moving over and open source -->
+    <MkProductMove
+      title="Move from your current tool, or run it yourself"
+      what="your plans, customers, subscriptions and invoice history"
+      lead="Two Minute Billing is [open source under the AGPL-3.0](/open-source), with every feature, so you can also run the same engine on your own servers. Either way, your customers keep their saved cards."
+    />
 
-    <MkFaq :items="faq" title="Subscription management questions" />
+    <!-- 9. FAQ -->
+    <MkFaq
+      id="faq"
+      box
+      :items="faq"
+      title="Subscription management platform questions"
+      data-fold="faq"
+      data-surface="plain"
+      data-job="answer"
+    />
 
+    <!-- 10. Close -->
     <MkCta
+      place="close"
       title="Send your first invoice today"
       accent="today"
-      :description="`Every feature from day one. Free while you bill less than ${freeBand} a month. Then a flat monthly price.`"
-      :secondary="{ label: 'See pricing', to: '/pricing' }"
+      description="Every feature from day one: plans, invoices, payments, recovery, tax, checkout, reports and Billy. Then a fixed monthly fee, never a share of your revenue."
+      shot="/product/business-home-2026-11-11"
+      :zoom="1.6"
+      data-fold="close"
+      data-surface="tint"
+      data-job="act"
+    />
+
+    <MkProductShelf />
+
+    <MkKit
+      title="Start billing on your own gateway"
+      :reason="reason"
+      :points="points"
+      :topics="topics"
     />
   </div>
 </template>
+
+<style scoped>
+.ix-parts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin-top: 1.5rem;
+  max-width: 40rem;
+}
+@media (min-width: 640px) {
+  .ix-parts {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.ix-parts li {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.25rem 0.625rem;
+  border-radius: 999px;
+  background: var(--mk-plain-soft);
+  box-shadow: inset 0 0 0 1px var(--mk-plain-line);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--mk-plain-text);
+}
+.ix-head {
+  display: grid;
+  gap: 0.75rem;
+  max-width: 48rem;
+}
+.ix-head > p:not(.mk-kicker),
+.ix-p {
+  font-size: 1.0625rem;
+  line-height: 1.65;
+  color: var(--ui-text-muted);
+}
+.ix-p {
+  margin-top: 1rem;
+}
+.ix-claims {
+  display: grid;
+  gap: 1rem;
+  margin-top: 2.5rem;
+}
+@media (min-width: 768px) {
+  .ix-claims {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.ix-claims > div {
+  display: grid;
+  align-content: start;
+  gap: 0.375rem;
+  padding: 1.5rem;
+  border-radius: 0.5rem;
+  background: var(--mk-card);
+  box-shadow: 0 0 0 1px var(--mk-ring);
+}
+.ix-claims dt {
+  font-size: 1.125rem;
+  font-weight: 500;
+  color: var(--ui-text-highlighted);
+}
+.ix-claims dd {
+  line-height: 1.6;
+  color: var(--ui-text-muted);
+}
+.ix-grid {
+  display: grid;
+  gap: 1rem;
+  margin-top: 2.5rem;
+}
+@media (min-width: 640px) {
+  .ix-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1024px) {
+  .ix-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.ix-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 0.875rem;
+  padding: 1.25rem;
+}
+.ix-card-text {
+  display: grid;
+  gap: 0.25rem;
+}
+.ix-steps {
+  display: grid;
+  gap: 1.5rem;
+  margin-top: 2.5rem;
+}
+@media (min-width: 1024px) {
+  .ix-card {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 0.875rem;
+    padding: 1.25rem;
+  }
+  .ix-card-text {
+    display: grid;
+    gap: 0.25rem;
+  }
+  .ix-steps {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+.ix-steps li {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+}
+.ix-step-n {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 999px;
+  color: var(--mk-plain);
+  background: var(--mk-plain-soft);
+  box-shadow: inset 0 0 0 1px var(--mk-plain-line);
+}
+.ix-step-k {
+  margin-top: 0.75rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--ui-text-muted);
+}
+.ix-steps h3 {
+  margin-top: 0.25rem;
+  font-weight: 500;
+  color: var(--ui-text-highlighted);
+}
+.ix-steps p {
+  margin-top: 0.375rem;
+  font-size: 0.875rem;
+  line-height: 1.6;
+  color: var(--ui-text-muted);
+}
+.ix-points {
+  display: grid;
+  gap: 1.25rem 1.5rem;
+  margin-top: 1.75rem;
+}
+@media (min-width: 640px) {
+  .ix-points {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.ix-points li {
+  display: flex;
+  gap: 0.625rem;
+}
+.ix-points li > span {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.875rem;
+  line-height: 1.6;
+  color: var(--ui-text-muted);
+}
+.ix-points b,
+.ix-princ dt {
+  font-weight: 500;
+  color: var(--ui-text-highlighted);
+}
+.ix-princ {
+  display: grid;
+  gap: 1rem;
+  margin-top: 1.75rem;
+}
+.ix-princ dd {
+  margin-top: 0.25rem;
+  font-size: 0.875rem;
+  line-height: 1.6;
+  color: var(--ui-text-muted);
+}
+</style>

@@ -3,6 +3,7 @@
  * real usage after it. Created under the customer-balance lock (7401) that invoice commits take,
  * so parallel holds never overspend.
  */
+import { snapshotMemo } from "@/platform/snapshot-memo";
 import { ensureCreditWindows } from "./credit-clock";
 import { and, eq, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { scanBusinessFilter, stampNow } from "@/platform/clock";
@@ -94,7 +95,17 @@ export interface CreditContext {
   };
 }
 
-export async function loadCreditContext(
+export function loadCreditContext(
+  tx: Tx,
+  businessId: string,
+  customerId: string,
+): Promise<CreditContext | null> {
+  return snapshotMemo(`loadCreditContext:${businessId}:${customerId}`, () =>
+    readCreditContext(tx, businessId, customerId),
+  );
+}
+
+async function readCreditContext(
   tx: Tx,
   businessId: string,
   customerId: string,
@@ -130,7 +141,17 @@ export async function loadCreditContext(
 }
 
 /** `grants_credit` of the customer's live recurring prices, the meter's subscription first. */
-export async function livePlanCredits(
+export function livePlanCredits(
+  tx: Tx,
+  customerId: string,
+  firstSubscriptionId: string | null,
+): Promise<Array<PriceGrantsCredit | null>> {
+  return snapshotMemo(`livePlanCredits:${customerId}:${firstSubscriptionId}`, () =>
+    readLivePlanCredits(tx, customerId, firstSubscriptionId),
+  );
+}
+
+async function readLivePlanCredits(
   tx: Tx,
   customerId: string,
   firstSubscriptionId: string | null,

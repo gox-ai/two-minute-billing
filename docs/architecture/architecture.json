@@ -1106,6 +1106,7 @@
         "embedding",
         "invoicing",
         "reason-codes",
+        "retention",
         "subscriptions",
         "tenancy"
       ]
@@ -1507,6 +1508,27 @@
       ],
       "emits": [],
       "dependsOn": []
+    },
+    {
+      "id": "retention",
+      "layer": "customer",
+      "responsibility": "Retention rules: which offers the portal cancel flow shows, by reason and by who is cancelling (tenure, MRR, total paid, plan, period, status, metadata). First enabled match wins; no match = the default offers.",
+      "tables": [
+        "retention-rules"
+      ],
+      "routeFile": "retention-rule-routes.ts",
+      "keyFunctions": [
+        "matchRule",
+        "rulesUseReason",
+        "createRetentionRule",
+        "reorderRetentionRules"
+      ],
+      "emits": [],
+      "dependsOn": [
+        "coupons",
+        "catalog",
+        "reason-codes"
+      ]
     },
     {
       "id": "segments",

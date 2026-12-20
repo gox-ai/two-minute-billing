@@ -1,12 +1,14 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { drizzle } from "drizzle-orm/postgres-js";
+import { PostgresJsSession, PostgresJsTransaction } from "drizzle-orm/postgres-js/session";
+import type { PgDialect } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import postgres from "postgres";
 import { config } from "./config";
-import * as schema from "@db/schema";
 import { createLogger } from "./logger";
 import { activeClockPin } from "./clock";
+import { inRequestScope } from "./request-memo";
 
 const log = createLogger("db");
 
@@ -18,6 +20,7 @@ const queryClient = postgres(config.DATABASE_URL, {
   // rate limit), and it was the only one that could not be seen or changed from config.
   max: config.DB_POOL_MAX,
   ...(config.DB_IDLE_TIMEOUT_S ? { idle_timeout: config.DB_IDLE_TIMEOUT_S } : {}),
+  ...(config.DB_MAX_LIFETIME_S ? { max_lifetime: config.DB_MAX_LIFETIME_S } : {}),
   onnotice: () => {},
   // Opt-in per process (see config.PG_STATEMENT_TIMEOUT_MS). The worker sets it so a
   // query that never returns cannot become a tick that never ends; the API, importer
@@ -27,7 +30,132 @@ const queryClient = postgres(config.DATABASE_URL, {
     : {}),
 });
 
-const pool = drizzle(queryClient, { schema, casing: "snake_case" });
+// ── Prepared statements ───────────────────────────────────────────────────────
+// drizzle sends every statement through `unsafe`, which postgres.js never prepares: each call
+// is parsed and planned again, and a parameterized one costs a Describe round trip first.
+// With DB_PREPARE_STATEMENTS each connection prepares a statement once and reuses it.
+// Parameterless strings stay on the simple protocol (multi-statement scripts need it).
+type PgSql = Record<"unsafe" | "begin" | "savepoint", (...a: unknown[]) => unknown>;
+
+const maxParams = config.DB_PREPARE_MAX_PARAMS || Infinity;
+function preparing(sql: PgSql): PgSql {
+  const unsafe = sql.unsafe.bind(sql);
+  sql.unsafe = (q, args, opts) =>
+    Array.isArray(args) &&
+    args.length > 0 &&
+    args.length <= maxParams &&
+    !(opts && typeof opts === "object" && "prepare" in opts)
+      ? unsafe(q, args, { ...(opts as object | undefined), prepare: true })
+      : unsafe(q, args, opts);
+  for (const k of ["begin", "savepoint"] as const) {
+    const open = sql[k]?.bind(sql);
+    if (!open) continue;
+    sql[k] = (...a) => {
+      const i = a.findIndex((x) => typeof x === "function");
+      if (i >= 0) {
+        const fn = a[i] as (tx: PgSql) => unknown;
+        a[i] = (tx: PgSql) => fn(preparing(tx));
+      }
+      return open(...a);
+    };
+  }
+  return sql;
+}
+if (config.DB_PREPARE_STATEMENTS === "TRUE") preparing(queryClient as unknown as PgSql);
+
+// ── Nested pool use (deadlock detector) ───────────────────────────────────────
+// A query or transaction on the pool from code already inside a pool transaction waits for a
+// SECOND connection while holding the first. With DB_POOL_MAX requests doing that at once the
+// pool deadlocks: postgres.js has no acquire timeout. Inherit the caller's tx (`withTenantTx`).
+// Hooked at the driver, so `withTenant`, `withTenantSnapshot`, `systemDb.transaction`, plain
+// `systemDb` queries and `withTenantRead` without a replica are all covered. Off by default:
+// nothing is patched and production pays nothing.
+// Tests default to warn: three known sites remain (portal retention lock, send-confirmation,
+// bulk-export runner). `verify:pool-nesting` switches to throw for the paths it guards.
+const nestedCheckAtBoot = config.NESTED_TX_CHECK ?? (config.NODE_ENV === "test" ? "warn" : "off");
+let nestedMode = nestedCheckAtBoot;
+
+/** Switch between `warn` and `throw` at runtime (a gate's fixtures warn, its subject throws). */
+export function setNestedTxCheck(mode: "warn" | "throw"): void {
+  if (nestedCheckAtBoot === "off")
+    throw new Error("NESTED_TX_CHECK is off: the detector is not installed.");
+  nestedMode = mode;
+}
+
+/** `opened` is where the outer transaction began: a lazy query's own stack often has no app frame. */
+const openPoolTx = new AsyncLocalStorage<{ open: boolean; opened: Error }>();
+const warnedSites = new Set<string>();
+
+function appFrames(error: Error): string[] {
+  return (error.stack ?? "")
+    .split("\n")
+    .slice(1)
+    .map((l) => l.trim().replace(/^at /, ""))
+    .filter((l) => !/node_modules|platform\/db\.ts|node:/.test(l))
+    .slice(0, 8);
+}
+
+function deepError(): Error {
+  const limit = Error.stackTraceLimit;
+  Error.stackTraceLimit = 50;
+  const error = new Error();
+  Error.stackTraceLimit = limit;
+  return error;
+}
+
+function reportNested(kind: "transaction" | "query", outer: Error, query?: unknown): void {
+  const stack = appFrames(deepError());
+  const outerStack = appFrames(outer);
+  const sqlHead =
+    query === undefined ? undefined : String(query).replace(/\s+/g, " ").slice(0, 160);
+  const message =
+    `nested pool ${kind}: opened while this async context holds a pool transaction, so it ` +
+    `waits for a second connection (pool deadlock under load). Pass the caller's tx instead.`;
+  if (nestedMode === "throw")
+    throw new Error(
+      `${message}${sqlHead ? `\n  sql: ${sqlHead}` : ""}\n  at ${stack.join("\n  at ")}` +
+        `\n  outer transaction opened at ${outerStack.join("\n  at ")}`,
+    );
+  const site = [...stack.slice(0, 3), sqlHead ?? "", ...outerStack.slice(0, 3)].join(" <- ");
+  if (warnedSites.has(site)) return;
+  warnedSites.add(site);
+  log.warn(message, {
+    event: "nested_pool_transaction",
+    kind,
+    sql: sqlHead,
+    stack,
+    outer: outerStack,
+  });
+}
+
+if (nestedCheckAtBoot !== "off") {
+  const client = queryClient as unknown as Record<"begin" | "unsafe", (...a: unknown[]) => unknown>;
+  const rawBegin = client.begin.bind(queryClient);
+  const rawUnsafe = client.unsafe.bind(queryClient);
+  client.begin = (...args) => {
+    const outer = openPoolTx.getStore();
+    if (outer?.open) reportNested("transaction", outer.opened);
+    const mark = { open: true, opened: deepError() };
+    return openPoolTx.run(mark, async () => {
+      try {
+        return await rawBegin(...args);
+      } finally {
+        mark.open = false;
+      }
+    });
+  };
+  // `begin` sends its own BEGIN through the root `unsafe`; that one is not a nested query.
+  client.unsafe = (...args) => {
+    const outer = openPoolTx.getStore();
+    if (outer?.open && !/^begin\b/i.test(String(args[0])))
+      reportNested("query", outer.opened, args[0]);
+    return rawUnsafe(...args);
+  };
+}
+
+// No `schema` at runtime: with it, drizzle builds a relational query helper for every table on
+// each transaction and savepoint (~86 µs, 7% of worker CPU). We do not use `tx.query`.
+const pool = drizzle(queryClient, { casing: "snake_case" });
 
 // Reports and analytics read here (`withTenantRead`). Unset = the primary pool, so nothing
 // changes until a replica exists. Same pool size and idle timeout as the primary.
@@ -35,10 +163,13 @@ const replicaClient = config.DATABASE_REPLICA_URL
   ? postgres(config.DATABASE_REPLICA_URL, {
       max: config.DB_POOL_MAX,
       ...(config.DB_IDLE_TIMEOUT_S ? { idle_timeout: config.DB_IDLE_TIMEOUT_S } : {}),
+      ...(config.DB_MAX_LIFETIME_S ? { max_lifetime: config.DB_MAX_LIFETIME_S } : {}),
       onnotice: () => {},
     })
   : null;
-const readPool = replicaClient ? drizzle(replicaClient, { schema, casing: "snake_case" }) : pool;
+if (replicaClient && config.DB_PREPARE_STATEMENTS === "TRUE")
+  preparing(replicaClient as unknown as PgSql);
+const readPool = replicaClient ? drizzle(replicaClient, { casing: "snake_case" }) : pool;
 
 /**
  * The connection with NO tenant: row-level security does not filter it. Only for work that spans
@@ -189,14 +320,13 @@ export function afterCommit(fn: () => Promise<void>): boolean {
 
 /** RLS role + org (+ Time Travel pin), all transaction-local, so a transaction pooler is safe. */
 async function scopeToTenant(tx: Tx, organizationId: string): Promise<void> {
-  await tx.execute(sql`set local role tmbilling_app`);
-  await tx.execute(sql`select set_config('app.org_id', ${organizationId}, true)`);
   // Time Travel: `app_now()` column defaults read this. Unset outside a pin, so they
   // fall back to now(). ISO string — a Date in a raw sql fragment throws at runtime.
   const pin = activeClockPin();
-  if (pin) {
-    await tx.execute(sql`select set_config('app.business_now', ${pin.now.toISOString()}, true)`);
-  }
+  // One statement: `set_config('role', …, true)` is `set local role`.
+  await tx.execute(sql`select set_config('role', 'tmbilling_app', true),
+    set_config('app.org_id', ${organizationId}, true)
+    ${pin ? sql`, set_config('app.business_now', ${pin.now.toISOString()}, true)` : sql``}`);
 }
 
 /**
@@ -218,10 +348,13 @@ export async function withTenant<T>(
   },
 ): Promise<T> {
   if (replicaScope.getStore()) return withTenantRead(organizationId, fn, config?.isolationLevel);
+  const shared = sharedRead.getStore();
+  if (shared && !config && shared.organizationId === organizationId && shared.pin === pinStamp())
+    return shared.tx.transaction(fn);
   // Only probe while a request is tracking writes for THIS org and has not been
   // marked yet: every other caller (the worker, seeds, verify scripts, and every
-  // request without an Idempotency-Key) pays nothing.
-  const scope = currentWriteScope();
+  // request without an Idempotency-Key) pays nothing. A read-only transaction cannot write.
+  const scope = config?.accessMode === "read only" ? null : currentWriteScope();
   const track = scope && !scope.marked && scope.organizationId === organizationId ? scope : null;
   let stamped = false;
   const hooks: Array<() => Promise<void>> = [];
@@ -247,6 +380,27 @@ export async function withTenant<T>(
   // the request (the next write would then look clean).
   if (track && stamped) track.marked = true;
   return result;
+}
+
+const sharedRead = new AsyncLocalStorage<{ organizationId: string; pin: number | null; tx: Tx }>();
+const pinStamp = () => activeClockPin()?.now.getTime() ?? null;
+
+/**
+ * Run `fn`'s reads for one organization in ONE read-only transaction: each `withTenant` inside
+ * opens a savepoint (one statement) instead of its own transaction (begin, scope, commit). The
+ * savepoint keeps each call's failure its own, as its transaction did; read only, so a write
+ * inside fails instead of committing late. Only on the request memo's routes (the hosted
+ * checkout): a pool query inside waits for a second connection while it holds this one, and
+ * those paths make none. Elsewhere `fn` runs as before.
+ */
+export async function withTenantReads<T>(organizationId: string, fn: () => Promise<T>): Promise<T> {
+  if (sharedRead.getStore() || replicaScope.getStore() || !inRequestScope()) return fn();
+  return rawTenantTx(
+    "read only",
+    organizationId,
+    (tx) => sharedRead.run({ organizationId, pin: pinStamp(), tx }, fn),
+    false,
+  );
 }
 
 /**
@@ -287,6 +441,75 @@ export async function withTenantRead<T>(
     },
     { accessMode: "read only", ...(isolationLevel ? { isolationLevel } : {}) },
   );
+}
+
+/**
+ * `withTenant` for one read-only, repeatable-read snapshot on the primary (the access check):
+ * the transaction opens in one statement and scopes itself in one more, and its statements are
+ * prepared, so the ones issued together (`Promise.all`) are pipelined: one round trip, not N.
+ * Prepared statements live per connection, and connections are recycled (`max_lifetime`).
+ * A write fails (READ ONLY), so there is no side effect to stamp. Inside `onReplica` it is
+ * `withTenantRead`, as `withTenant` would be.
+ */
+export async function withTenantSnapshot<T>(
+  organizationId: string,
+  fn: (tx: Tx) => Promise<T>,
+): Promise<T> {
+  if (replicaScope.getStore()) return withTenantRead(organizationId, fn, "repeatable read");
+  return rawTenantTx("isolation level repeatable read read only", organizationId, fn, true);
+}
+
+/**
+ * A tenant transaction opened in one statement (`begin <mode>`) and scoped in one more, sent
+ * without waiting, so `fn`'s first statement queues behind it. `prepare` forces prepared
+ * statements, so the ones `fn` issues together are pipelined.
+ */
+async function rawTenantTx<T>(
+  mode: string,
+  organizationId: string,
+  fn: (tx: Tx) => Promise<T>,
+  prepare: boolean,
+): Promise<T> {
+  const hooks: Array<() => Promise<void>> = [];
+  const result = await commitHooks.run(hooks, () =>
+    queryClient.begin(mode, async (raw) => {
+      const pin = activeClockPin();
+      // Not awaited: the statements `fn` sends queue behind it on this connection, so the
+      // server runs it first; its answer is awaited after `fn`.
+      const scoped = raw`select set_config('role', 'tmbilling_app', true),
+        set_config('app.org_id', ${organizationId}, true)
+        ${pin ? raw`, set_config('app.business_now', ${pin.now.toISOString()}, true)` : raw``}`;
+      scoped.catch(() => {});
+      if (prepare) {
+        const unsafe = raw.unsafe;
+        (raw as { unsafe: typeof unsafe }).unsafe = ((q: string, args?: unknown[], o?: object) =>
+          unsafe(q, (args ?? []) as never, { ...o, prepare: true })) as typeof unsafe;
+      }
+      // The pool's own dialect and schema: what `pool.transaction` would hand `fn`.
+      const db = pool as unknown as {
+        dialect: PgDialect;
+        _: { fullSchema: unknown; schema: unknown; tableNamesMap: unknown };
+      };
+      // No relational schema on the pool (no `tx.query`): pass none, as `pool.transaction` does.
+      const rel = db._.schema
+        ? { fullSchema: db._.fullSchema, schema: db._.schema, tableNamesMap: db._.tableNamesMap }
+        : undefined;
+      const session = new PostgresJsSession(raw as never, db.dialect, rel as never, {});
+      const out = await fn(
+        new PostgresJsTransaction(db.dialect, session, rel as never) as unknown as Tx,
+      );
+      await scoped;
+      return out;
+    }),
+  );
+  for (const hook of hooks) {
+    try {
+      await hook();
+    } catch (e) {
+      log.error(e, { event: "after_commit_hook_failed" });
+    }
+  }
+  return result as T;
 }
 
 const replicaScope = new AsyncLocalStorage<true>();

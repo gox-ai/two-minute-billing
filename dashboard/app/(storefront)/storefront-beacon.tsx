@@ -8,6 +8,9 @@ import { usePathname } from "next/navigation";
  * of its own: the server keys every event to the session the buyer already has. It reports
  * that the page ran, the visible time on each checkout step (`[data-checkout-step]`) or
  * portal section (`.portal-pane[data-pane]`), and invoice PDF clicks. Honours GPC and DNT.
+ *
+ * Checkout also reports its fields by NAME only, never what was typed: how often each was
+ * entered, how often it turned wrong, and the last one entered. `card` is the gateway's frame.
  */
 const TICK_MS = 1000;
 const PDF = /^\/portal\/invoices\/[^/]+\/pdf$/;
@@ -17,6 +20,32 @@ function surfaceOf(path: string | null): "checkout" | "portal" | null {
   if (path === "/checkout") return "checkout";
   if (path === "/portal") return "portal";
   return null;
+}
+
+const FIELD_NAME = /^[a-z][a-z0-9_]{0,39}$/;
+
+/** The form name of a checkout control, or `card` for a payment frame; null for anything else. */
+function fieldOf(el: Element | null): string | null {
+  if (!el || !el.closest("[data-checkout-step]")) return null;
+  if (el.tagName === "IFRAME") return el.closest("#checkout-bot-check") ? null : "card";
+  const name = (el as HTMLInputElement).name || el.id;
+  return name && FIELD_NAME.test(name) ? name : null;
+}
+
+/** Fields shown as wrong now: marked by our checks, or by the browser after the buyer typed. */
+function invalidFields(): Set<string> {
+  const out = new Set<string>();
+  let els: NodeListOf<Element>;
+  try {
+    els = document.querySelectorAll("[data-checkout-step] :is([aria-invalid=true], :user-invalid)");
+  } catch {
+    els = document.querySelectorAll("[data-checkout-step] [aria-invalid=true]");
+  }
+  for (const el of els) {
+    const f = fieldOf(el);
+    if (f) out.add(f);
+  }
+  return out;
 }
 
 function privacyRefused(): boolean {
@@ -62,7 +91,35 @@ export function StorefrontBeacon() {
       }).catch(() => undefined);
     };
 
-    post({ kind: "view" });
+    post({ kind: "view", framed: window.parent !== window });
+    const fields = surface === "checkout";
+    let focus: Record<string, number> = {};
+    let errors: Record<string, number> = {};
+    let last: string | null = null;
+    let fieldsDirty = false;
+    let wrong = new Set<string>();
+    const entered = (f: string | null) => {
+      if (!f || f === last) return;
+      focus[f] = (focus[f] ?? 0) + 1;
+      last = f;
+      fieldsDirty = true;
+    };
+    const onFocusIn = (e: FocusEvent) => entered(fieldOf(e.target as Element | null));
+    // A gateway's frame takes focus without a focusin on this document.
+    const onBlur = () =>
+      window.setTimeout(() => {
+        const el = document.activeElement;
+        if (el?.tagName === "IFRAME") entered(fieldOf(el));
+      }, 0);
+    const checkWrong = () => {
+      const now = invalidFields();
+      for (const f of now)
+        if (!wrong.has(f)) {
+          errors[f] = (errors[f] ?? 0) + 1;
+          fieldsDirty = true;
+        }
+      wrong = now;
+    };
     let acc: Record<string, number> = {};
     let current = visibleKeys(surface);
     let since = performance.now();
@@ -72,6 +129,7 @@ export function StorefrontBeacon() {
         for (const k of current) acc[k] = (acc[k] ?? 0) + (now - since);
       since = now;
       current = visibleKeys(surface);
+      if (fields) checkWrong();
     };
     const flush = () => {
       tick();
@@ -82,6 +140,12 @@ export function StorefrontBeacon() {
       );
       acc = {};
       if (Object.keys(steps).length) post({ kind: "engage", steps }, true);
+      if (fieldsDirty) {
+        post({ kind: "fields", focus, errors, last }, true);
+        focus = {};
+        errors = {};
+        fieldsDirty = false;
+      }
     };
     const onVisibility = () => {
       if (document.visibilityState === "hidden") flush();
@@ -97,12 +161,18 @@ export function StorefrontBeacon() {
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pagehide", flush);
     document.addEventListener("click", onClick, true);
+    if (fields) {
+      document.addEventListener("focusin", onFocusIn);
+      window.addEventListener("blur", onBlur);
+    }
     return () => {
       flush();
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pagehide", flush);
       document.removeEventListener("click", onClick, true);
+      document.removeEventListener("focusin", onFocusIn);
+      window.removeEventListener("blur", onBlur);
     };
   }, [surface]);
 

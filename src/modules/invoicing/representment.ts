@@ -188,6 +188,7 @@ export async function presentationBlock(input: {
     | "brand"
     | "type"
     | "issuerCountry"
+    | "issuedInIndia"
   >;
   now: Date;
   /** Apply the per-card caps too (automatic re-attempts only). */
@@ -271,12 +272,12 @@ export function presentations(
 
 async function railBlock(input: {
   organizationId: string;
-  pm: Pick<Pm, "id" | "mandateRail" | "type" | "issuerCountry">;
+  pm: Pick<Pm, "id" | "mandateRail" | "type" | "issuerCountry" | "issuedInIndia">;
   now: Date;
   invoiceId: string;
 }): Promise<RailBlock | null> {
   const rail = retryRailOf(input.pm)?.toLowerCase();
-  const cap = networkRetryCap(rail, input.pm.issuerCountry);
+  const cap = networkRetryCap(rail, input.pm.issuerCountry, input.pm.issuedInIndia);
   const gapDays = rail ? RAIL_MIN_RETRY_GAP_DAYS[rail] : undefined;
   if (!rail || (cap == null && gapDays === undefined)) return null;
   return withTenant(input.organizationId, async (tx) => {

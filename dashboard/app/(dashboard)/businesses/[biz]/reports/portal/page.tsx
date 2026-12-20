@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { reportCrumbs } from "@/lib/report-crumbs";
 import { listBusinesses, listProducts } from "@/lib/api";
-import { listOfferedReasons } from "@/lib/api/reason-codes";
 import { getPortalReport, type PortalActionKey } from "@/lib/api/hosted-page-reports";
 import { getBillingModels } from "@/lib/api/billing-models";
 import { hasModel } from "@/lib/billing-models";
@@ -35,7 +34,6 @@ import {
   FunnelTable,
   HostedReportSkeleton,
   LiveStrip,
-  OFFER_LABELS,
   arrivalLabel,
   changeOf,
   count,
@@ -80,15 +78,11 @@ export default async function PortalReportPage({
   await requirePermission("reports:view", "ops");
   const [{ biz }, search] = await Promise.all([params, searchParams]);
 
-  let businesses, products, offered, models;
+  let businesses, products, models;
   try {
-    [businesses, products, offered, models] = await Promise.all([
+    [businesses, products, models] = await Promise.all([
       listBusinesses(),
       listProducts(biz).then(
-        (r) => r.data,
-        () => [],
-      ),
-      listOfferedReasons(biz, "subscription_cancellation").then(
         (r) => r.data,
         () => [],
       ),
@@ -152,9 +146,6 @@ export default async function PortalReportPage({
   const p = r.previous;
   const versus = `vs ${spanLabel(r.previous_start, r.previous_end, tz)}`;
   const arrival = (k: string) => arrivalLabel(k, emailTypeLabel);
-  const reasonLabels = new Map(offered.map((x) => [x.code, x.label]));
-  const reasonLabel = (code: string | null) =>
-    code == null ? "No reason given" : (reasonLabels.get(code) ?? code);
   const actionLabel = new Map(r.actions.map((a) => [a.action, a.label]));
   const csvHref = (() => {
     const qs = new URLSearchParams({ start: r.start, end: r.end });
@@ -523,74 +514,46 @@ export default async function PortalReportPage({
                 <RecordCard
                   title="Plan changes and cancellations"
                   meta={`${count(r.plan_changes.changed_plan)} plan changes · ${count(r.plan_changes.paused)} pauses · ${count(r.plan_changes.cancelled)} cancellations`}
+                  actions={
+                    <Button asChild variant="outline" size="sm">
+                      <Link
+                        href={`/businesses/${biz}/reports/retention?${new URLSearchParams({
+                          range: win.rangeId,
+                          ...(compare ? {} : { compare: "off" }),
+                          ...(plan ? { plan } : {}),
+                        })}`}
+                      >
+                        View the Retention report
+                      </Link>
+                    </Button>
+                  }
                   footer={
                     <span className="text-xs text-muted-foreground">
                       Saved: the customer took an offer and did not cancel in the {ret.hold_days}{" "}
-                      days after it.
+                      days after it. Saved MRR is the MRR before the discount.
                     </span>
                   }
                 >
                   <h3 className="mb-2 text-sm font-medium">Cancel flow</h3>
-                  <FunnelTable
-                    unit="Customers"
-                    steps={[
-                      { label: "Started to cancel", sessions: ret.started },
-                      { label: "Saw an offer", sessions: ret.saw_offer },
-                      { label: "Took an offer", sessions: ret.accepted },
-                      { label: "Saved", sessions: ret.saved },
-                    ]}
-                  />
-                  {ret.offers.length > 0 ? (
-                    <>
-                      <h3 className="mt-5 mb-2 text-sm font-medium">Offers taken</h3>
-                      <BarList
-                        share={false}
-                        rows={ret.offers.map((o) => ({
-                          key: o.offer,
-                          label: `${OFFER_LABELS[o.offer] ?? o.offer} (${count(o.saved)} saved)`,
-                          total: o.accepted,
-                        }))}
-                        format={count}
-                      />
-                    </>
-                  ) : null}
+                  <dl className="grid grid-cols-3 gap-3 text-sm">
+                    <div>
+                      <dt className="text-muted-foreground">Opened</dt>
+                      <dd className="font-medium tabular-nums">{count(ret.opened)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">Save rate</dt>
+                      <dd className="font-medium tabular-nums">{rate(t.save_rate_bps)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">Saved MRR</dt>
+                      <dd className="font-medium tabular-nums">
+                        {money(ret.saved_mrr_minor, ccy)}
+                      </dd>
+                    </div>
+                  </dl>
                 </RecordCard>
               ) : null}
             </Row>
-
-            {hasSubs ? (
-              <RecordCard
-                title="Cancellation reasons"
-                meta={`${count(ret.started)} who started to cancel`}
-                flush
-              >
-                <Table phone="stack">
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead phone="title">Reason</TableHead>
-                      <TableHead className="text-right">Started to cancel</TableHead>
-                      <TableHead className="text-right">Saved</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {ret.reasons.map((x) => (
-                      <TableRow key={x.reason ?? "none"}>
-                        <TableCell>{reasonLabel(x.reason)}</TableCell>
-                        <TableCell className="text-right">{count(x.started)}</TableCell>
-                        <TableCell className="text-right">{count(x.saved)}</TableCell>
-                      </TableRow>
-                    ))}
-                    {ret.reasons.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={3} className="text-muted-foreground">
-                          No customer started to cancel in this period.
-                        </TableCell>
-                      </TableRow>
-                    ) : null}
-                  </TableBody>
-                </Table>
-              </RecordCard>
-            ) : null}
 
             <PortalSections tracking={tracking} note={trackNote} />
             <Row span="6/6">

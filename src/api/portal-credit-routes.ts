@@ -253,7 +253,7 @@ export async function registerPortalCreditRoutes(app: FastifyInstance) {
           ),
         ),
       ];
-      const now = await businessWallClock(ctx.businessId);
+      const now = await businessWallClock(ctx.businessId, tx);
       const balances = [];
       const grants = [];
       for (const currency of currencies) {

@@ -2,7 +2,12 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { authenticate } from "@/platform/auth";
 import { idempotency, idempotencyOnSend } from "@/platform/idempotency";
-import { ingestRateLimit } from "@/platform/ingest-rate";
+import {
+  ingestAdmission,
+  ingestOrgAdmission,
+  ingestRateLimit,
+  releaseIngestAdmission,
+} from "@/platform/ingest-rate";
 import { withTenant } from "@/platform/db";
 import { createLogger } from "@/platform/logger";
 import {
@@ -73,6 +78,10 @@ export async function registerUsageEventRoutes(app: FastifyInstance) {
   // Ingest: numbers are read from their source text, so no float rounds a value before the
   // 12-decimal check. Exempt from `Idempotency-Key`: every event carries its own key.
   await app.register(async (app) => {
+    // Admission control: refuse before the body is read when this process is full.
+    app.addHook("onRequest", ingestAdmission);
+    app.addHook("onResponse", async (req) => releaseIngestAdmission(req));
+    app.addHook("onRequestAbort", async (req) => releaseIngestAdmission(req));
     app.addContentTypeParser(
       "application/json",
       { parseAs: "string", bodyLimit: BATCH_BODY_LIMIT },
@@ -90,7 +99,12 @@ export async function registerUsageEventRoutes(app: FastifyInstance) {
     app.post(
       "/v1/businesses/:biz/usage_events",
       {
-        preHandler: [authenticate, requirePerm("usage_events:manage"), ingestRateLimit],
+        preHandler: [
+          authenticate,
+          requirePerm("usage_events:manage"),
+          ingestRateLimit,
+          ingestOrgAdmission,
+        ],
         config: { requestLog: "meta", usageIngest: true },
       },
       async (req, reply) => {
@@ -123,7 +137,12 @@ export async function registerUsageEventRoutes(app: FastifyInstance) {
     app.post(
       "/v1/businesses/:biz/usage_events/batch",
       {
-        preHandler: [authenticate, requirePerm("usage_events:manage"), ingestRateLimit],
+        preHandler: [
+          authenticate,
+          requirePerm("usage_events:manage"),
+          ingestRateLimit,
+          ingestOrgAdmission,
+        ],
         config: { requestLog: "meta", usageIngest: true },
       },
       async (req, reply) => {

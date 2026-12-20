@@ -95,9 +95,10 @@ export const events = pgTable(
   (t) => [
     uniqueIndex("events_public_id_uq").on(t.publicId),
     index("events_org_idx").on(t.organizationId),
-    index("events_type_idx").on(t.type),
     index("events_biz_type_created_idx").on(t.businessId, t.type, t.createdAt),
     index("events_resource_idx").on(t.resourceType, t.resourceId),
+    // A business's events by resource id, any type: the customer timeline (0594).
+    index("events_biz_resource_idx").on(t.businessId, t.resourceId),
     // Pull every event belonging to one traced execution (a tick's "what changed").
     index("events_trace_idx").on(t.traceId),
   ],
@@ -280,6 +281,10 @@ export const webhookDeliveries = pgTable(
     index("webhook_deliveries_failed_biz_idx")
       .on(t.businessId, t.lastAttemptAt)
       .where(sql`status = 'failed'`),
+    // The outbox pass: a business's pending deliveries in due order (0587).
+    index("webhook_deliveries_pending_biz_idx")
+      .on(t.businessId, t.nextAttemptAt, t.id)
+      .where(sql`status = 'pending'`),
   ],
 );
 

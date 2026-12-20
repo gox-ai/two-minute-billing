@@ -33,6 +33,7 @@ import {
 } from "@/modules/emails/smtp-service";
 import { getSesSettings, saveSesSettings, SesConfigError } from "@/modules/emails/ses-service";
 import { listSuppressions, unsuppressAddress } from "@/modules/emails/suppression";
+import { listUnsubscribes } from "@/modules/emails/unsubscribe";
 import {
   listTemplates,
   getTemplate,
@@ -572,6 +573,21 @@ export async function registerEmailRoutes(app: FastifyInstance) {
           detail: r.detail,
           created_at: r.createdAt,
         })),
+      };
+    },
+  );
+
+  // Addresses that unsubscribed from offers (a footer link or a mail app's one-click
+  // button). Read only: the customer's choice, which only the customer can change.
+  app.get(
+    "/v1/businesses/:biz/emails/unsubscribes",
+    { preHandler: [authenticate, requirePerm("emails:view")] },
+    async (req, reply) => {
+      const business = await resolveBusiness(req, reply);
+      if (!business) return;
+      return {
+        object: "list",
+        data: await listUnsubscribes(req.organization!.id, business.id),
       };
     },
   );

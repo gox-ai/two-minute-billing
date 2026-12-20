@@ -1212,12 +1212,11 @@ function operationPage(op: Operation, nav: string, resource: string, seoName?: s
   out.push(`  description: ${yamlString(operationSnippet(op, title, lead))}`);
   out.push("navigation:");
   out.push(`  title: ${yamlString(nav)}`);
-  if (op.internal) {
-    // Documented for completeness, kept out of search: server/routes/sitemap.xml.ts honours
-    // `sitemap`, and @nuxtjs/robots copies `robots` to `seo.robots`.
-    out.push("sitemap: false");
-    out.push('robots: "noindex, follow"');
-  }
+  // Thin, near-duplicate pages: crawlable, but kept out of the index and the sitemap. The
+  // overview pages stay indexed. server/routes/sitemap.xml.ts honours `sitemap`, and
+  // @nuxtjs/robots copies `robots` to `seo.robots`.
+  out.push("sitemap: false");
+  out.push('robots: "noindex, follow"');
   out.push("---", "", GENERATED_NOTE, "");
 
   out.push(`::api-operation{method="${op.method}" path="${op.path}"}`);
@@ -1363,7 +1362,7 @@ function main() {
       join(dir, "index.md"),
       [
         "---",
-        `title: ${yamlString(tagName)}`,
+        `title: ${yamlString(`${tagName} API`)}`,
         `description: ${yamlString(plain(firstSentence(tagDescription)) || `${ops.length} endpoints.`)}`,
         "seo:",
         `  title: ${yamlString(clip(`${tagName} API reference`, SEO_TITLE_MAX))}`,

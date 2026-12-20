@@ -11,13 +11,19 @@ import { observeSettledResize } from "@/lib/settled-resize";
 export type EmbedEvent =
   | "loaded"
   | "resize"
+  /** `{ busy }`: a payment authentication is open; the loader hides its close button. */
+  | "busy"
   | "step"
   | "success"
   | "close"
   | "error"
   | "subscription_changed"
   | "payment_method_changed"
-  | "invoice_paid";
+  | "invoice_paid"
+  /** `{ outcome: "offer_accepted" | "cancelled" | "kept", subscription, offer? }`: the cancel flow ended. */
+  | "cancel_flow"
+  /** `{ outcome: "claimed" | "checkout" | "declined", subscription }`: the win-back offer ended. */
+  | "winback";
 type EmbedMode = "overlay" | "inline";
 
 interface Embed {

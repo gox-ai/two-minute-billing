@@ -11,3 +11,7 @@ DOCS_DEPLOY_PATH="/var/www/html/projects/tmbilling"
 # NUXT_PRICING_BUSINESS="biz_XXXXXXXXXXXXXXXXXXXXXXXX"
 # Google Analytics on the production site only; dev and test builds leave it unset.
 # NUXT_PUBLIC_GA_ID="G-XXXXXXXXXX"
+# Microsoft Clarity on the production site only: the project ID from clarity.ms/tag/<id>.
+# NUXT_PUBLIC_CLARITY_ID="xxxxxxxxxx"
+# Skald analytics on the production site only: the Skald server's https origin, no path.
+# NUXT_PUBLIC_SKALD_URL="https://analytics.example.com"

@@ -1,5 +1,5 @@
 ---
-title: "Analytics"
+title: "Analytics API"
 description: "The measures behind every board and chart, as one read."
 seo:
   title: "Analytics API reference"

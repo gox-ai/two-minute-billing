@@ -12,7 +12,7 @@ import {
 } from "@/modules/model-prices/units";
 import { customers, customerUsageKeys, meters } from "@db/schema";
 import {
-  isRollable,
+  foldsAtAll,
   METER_AGGREGATIONS,
   pgTextArray,
   rowsOf,
@@ -272,7 +272,7 @@ export async function createMeter(input: {
         costCurrency: d.costCurrency ?? null,
         foldedFrom: watermark,
         // A raw-read meter has nothing to backfill.
-        backfilledAt: isRollable(shape) ? null : watermark,
+        backfilledAt: foldsAtAll(shape) ? null : watermark,
       })
       .returning();
     await emitEvent(tx, {
@@ -405,7 +405,7 @@ export async function updateMeter(input: {
       !same(next.costCurrency, current.costCurrency) ||
       !same(next.limitDimensions, current.limitDimensions);
     if (!changed.length && next.name === m.name && !mappingChanged) return m;
-    const rollableNow = isRollable({ aggregation: next.aggregation, recurring: !!next.recurring });
+    const rollableNow = foldsAtAll({ aggregation: next.aggregation, recurring: !!next.recurring });
     // A new definition folds from scratch: rollups go, and the backfill covers everything.
     const restart = changed.length
       ? await ensureRollupState(tx, input.organizationId, input.businessId)
@@ -432,6 +432,9 @@ export async function updateMeter(input: {
     if (restart) {
       await tx.execute(
         sql`delete from usage_rollups where business_id = ${m.businessId} and meter_id = ${m.id}`,
+      );
+      await tx.execute(
+        sql`delete from usage_unique_days where business_id = ${m.businessId} and meter_id = ${m.id}`,
       );
       await bumpRollupVersion(tx, m.businessId);
     }

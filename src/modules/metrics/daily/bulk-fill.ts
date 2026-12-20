@@ -3,6 +3,7 @@ import type { Tx } from "@/platform/db";
 import { withTenant } from "@/platform/db";
 import { prices, subscriptionItems, subscriptions } from "@db/schema";
 import { computeMetricPeriod } from "./compute";
+import { newLifetimeCarry } from "./lifetime-carry";
 import { writeMetricDay } from "./write";
 import { coarsePeriodEnds } from "./cron";
 import { businessCalendar, type BusinessCalendar } from "@/platform/business-calendar";
@@ -342,15 +343,19 @@ export async function bulkFillMetricDays(input: {
   const stats: CacheStats = { hits: 0, misses: 0, skipped: 0, rows: 0, sqlMs: 0 };
   let rows = 0;
   const now = input.now ?? new Date();
+  // All-time totals carried from day to day: each day reads its own window, not the history.
+  const carry = newLifetimeCarry();
 
   for (let i = 0; i < input.days.length; i += slice) {
-    const chunk = input.days.slice(i, i + slice);
+    // Ascending inside a slice, so each day extends the running totals instead of rebuilding.
+    const chunk = input.days.slice(i, i + slice).sort();
     await withTenant(input.organizationId, async (tx) => {
       const cached = cachingTx(tx, input.businessId, stats, input.maxCachedRows);
       for (const day of chunk) {
         const out = await computeMetricPeriod(cached, input.businessId, input.grain, day, now, {
           onlyNonAdditive: input.onlyNonAdditive ?? false,
           timezone: zone,
+          carry,
           ...(input.measures ? { measures: input.measures } : {}),
         });
         /**

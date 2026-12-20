@@ -317,8 +317,8 @@ export function useChatHistory({
           <DialogHeader>
             <DialogTitle>Share this chat</DialogTitle>
             <DialogDescription>
-              Members of your organization who can see this business can read this chat. They cannot
-              reply.
+              Members of your organization who can see this business can read this chat. They see
+              the text of the answers, without record cards. They cannot reply.
             </DialogDescription>
           </DialogHeader>
           <div className="flex items-center gap-2">

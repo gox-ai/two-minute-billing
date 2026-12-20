@@ -31,6 +31,7 @@ last_response_status). HMAC-signed payloads; ~6 attempts with backoff.
 | `listEndpoints` / `getEndpoint` / `listDeliveriesPage` | read (the delivery log is cursor-paged and filterable) |
 | `redeliverDelivery` / `redeliverLatest` | resend one delivery SYNCHRONOUSLY → settled row + live transcript |
 | `attemptDelivery` | one attempt: sign, POST, judge, re-schedule — shared by the clock and Resend |
+| `startWebhookDeliveryPool` | continuous delivery (`pool.ts`): N requests in flight, refilled as each finishes |
 | `testSendEndpoint` | canned sample payload, no delivery row |
 | `handleProviderEvent` | process a normalized inbound provider event |
 | `listEvents` / `signPayload` | helpers |
@@ -91,6 +92,13 @@ every module's events via `emitEvent`, but those are owned by the emitting modul
 
 ## Changelog
 
+- **2026-12-17** — `STILL_BOOKING_MARK`: the shared text in `CaptureInFlightError` and
+  `OwnChargeNotBookedYetError`. The gateway-errors alert matches it to skip a retry still inside
+  `UNBOOKED_OWN_CHARGE_WAIT_MS`. Messages read the same.
+- **2026-12-14 (Stripe capture race)** — `CAPTURE_MAY_BEAT_OUR_ROW` adds Stripe: its capture webhook
+  arrives 1–7 s before our payment row commits, so every Stripe charge raised a false
+  `unmatched_capture_ours_unattributed` error. `OwnChargeNotBookedYetError` now logs at info
+  (`own_charge_not_booked_yet`); the retry books it, and past the wait the alert still fires.
 - **2026-11-18 (portal pay-and-save)** — `reconcileUnmatchedCapture`: a capture with OUR tag and
   no row, on a gateway in `CAPTURE_MAY_BEAT_OUR_ROW` (RazorPay, where it was measured), younger than `UNBOOKED_OWN_CHARGE_WAIT_MS` (15 min), throws `OwnChargeNotBookedYetError`
   so the retry job applies it once the charging request commits (measured: Razorpay's event 0.5 s
@@ -779,3 +787,15 @@ every module's events via `emitEvent`, but those are owned by the emitting modul
   mandate clears them. `applyMandateStatus` takes the failure as an optional fourth argument.
   Cover: `verify:gocardless-engine` §6.
 - **2026-11-21** — Inbound gateway webhooks (`/v1/gateway_webhooks/:gateway`) and SES notices run with event source `webhook`, actor = the gateway key (`ses` for email). The queued `process_gateway_webhook` job uses the same context, so an answer-first gateway reads the same as an inline one. Cover: `verify:webhook-inbound`.
+- **2026-12-07 (scale)** — Continuous delivery pool (`pool.ts`, `WEBHOOK_DELIVERY_POOL`, default
+  FALSE; the new `webhooks` worker role always runs it). Keeps `WEBHOOK_POOL_IN_FLIGHT` requests in
+  flight and claims the next due rows as each finishes, so a hung endpoint holds one lane, not a
+  pass. Same lease as the pass (`skip locked`, 60 s), so pools and the legacy pass run together;
+  round-robin claim across businesses, one business capped at `WEBHOOK_POOL_PER_BUSINESS` (3/4 of
+  the lanes); breaker tallied per 2 s start window and judged on failure rate (`settleBreakers`);
+  time-travelled businesses excluded; idle = one indexed probe per `WEBHOOK_POOL_IDLE_MS`. With the
+  pool on, the nudge only wakes it. Stop releases leased rows it did not start. Cover:
+  `verify:webhook-pool`.
+- **2026-12-07** — `enqueueDeliveries`: the enabled endpoints of an event's business (or org) are
+  memoized per request on the hosted checkout (`platform/request-memo.ts`); the event-type filter
+  still runs per event. Elsewhere unchanged.

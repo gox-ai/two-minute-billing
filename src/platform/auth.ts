@@ -28,6 +28,7 @@ import { createLogger } from "./logger";
 import { config } from "@/platform/config";
 import { effectiveLiveAccess, effectiveOrganizationStatus, isCloud } from "@/platform/edition";
 import { consumePublicRateLimit, consumeRateLimit } from "@/platform/rate-limit";
+import { refuseOverOrgCap } from "@/platform/org-admission";
 import { noteRequestLogAuth, noteRequestLogBusiness } from "@/modules/request-log/capture";
 import { authenticateOAuthAccess, isOAuthAccessToken } from "@/modules/oauth/service";
 import { isInnerCall } from "@/platform/inner-call";
@@ -167,6 +168,8 @@ declare module "fastify" {
     operatorCustomRoleId?: string | null;
     /** The key's per-resource map (0391). Null = by `apiKeyScope`. */
     apiKeyPermissions?: KeyPermissionMap | null;
+    /** An OAuth grant's member's live permissions; also required (see `AuthContext`). */
+    delegatedPermissions?: ReadonlySet<string>;
   }
 }
 
@@ -505,6 +508,17 @@ async function finishAuthentication(req: FastifyRequest, reply: FastifyReply, ct
     memberUserId: ctx.operator?.userId ?? null,
     keyMode: ctx.keyLivemode,
   });
+  // In-flight cap per organization per process, before the limiter's counter write so a
+  // refusal costs no query. Integration keys only; see platform/org-admission.ts.
+  if (
+    ctx.apiKeyId &&
+    ctx.apiKeyKind !== "dashboard" &&
+    req.routeOptions?.config?.usageIngest !== true &&
+    !isInnerCall(req.headers as Record<string, unknown>) &&
+    refuseOverOrgCap(req, reply, ctx.organization)
+  ) {
+    return reply;
+  }
   // ── Rate limit (#6) ────────────────────────────────────────────────────────
   // Checked here — after the credential is known, before anything expensive. The
   // `dashboardActor` lookup below and the business/livemode read after it are both
@@ -573,6 +587,7 @@ async function finishAuthentication(req: FastifyRequest, reply: FastifyReply, ct
   req.apiKeyKind = ctx.apiKeyKind;
   req.apiKeyScope = ctx.apiKeyScope;
   req.apiKeyPermissions = ctx.apiKeyPermissions;
+  req.delegatedPermissions = ctx.delegatedPermissions;
   req.operatorPermissions = ctx.operator?.permissions;
   req.operatorEmail = ctx.operator?.email;
   req.operatorCustomRoleId = ctx.operator?.customRoleId ?? null;
@@ -711,9 +726,25 @@ declare module "fastify" {
       organizationId: string;
       businessId: string;
       customerId: string;
+      /** A dashboard preview: changes are refused or simulated. */
+      preview: boolean;
     };
   }
 }
+
+/** A preview's "take offer" and "cancel": answered as done, nothing changes. */
+const PREVIEW_SIMULATED: Record<string, (body: Record<string, unknown>) => object> = {
+  "/portal/v1/subscriptions/:sub/retention_offer": (b) => ({
+    object: "portal_retention_offer",
+    offer: b.offer ?? null,
+    starts: "end_of_term",
+    preview: true,
+  }),
+  "/portal/v1/subscriptions/:sub/cancel": () => ({
+    object: "portal_subscription_cancel",
+    preview: true,
+  }),
+};
 
 /**
  * Fastify preHandler for the buyer-facing /portal/v1/* routes: require a valid
@@ -750,6 +781,19 @@ export async function authenticatePortal(req: FastifyRequest, reply: FastifyRepl
     });
   }
   req.portalSession = ctx;
+  // A preview changes nothing: the cancel flow's two steps answer as done, every other
+  // write is refused. Reads go through, so the page shows the real flow.
+  if (ctx.preview && !["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+    const simulate = PREVIEW_SIMULATED[req.routeOptions.url ?? ""];
+    if (simulate) return reply.send(simulate((req.body ?? {}) as Record<string, unknown>));
+    return reply.code(403).send({
+      error: {
+        type: "invalid_request_error",
+        code: "portal_preview",
+        message: "This is a preview. Nothing changes.",
+      },
+    });
+  }
   updateEventContext({ actor: ctx.sessionPublicId });
   await pinRequestClockFor(ctx.businessId);
 }

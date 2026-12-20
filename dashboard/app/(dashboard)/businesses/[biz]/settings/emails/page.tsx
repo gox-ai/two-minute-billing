@@ -90,6 +90,7 @@ export default async function EmailSettings({ params }: { params: Promise<{ biz:
   // …and Checkout reminder is opt-in: off until switched on.
   const isOn = (key: string) =>
     key === "checkout_reminder" ||
+    key === "winback_offer" ||
     key === "spend_limit_reached" ||
     key === "subscription_reactivated"
       ? types[key] === true

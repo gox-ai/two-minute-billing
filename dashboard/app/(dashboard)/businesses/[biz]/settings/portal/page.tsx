@@ -50,6 +50,7 @@ export default async function PortalSettings({ params }: { params: Promise<{ biz
     removePaymentMethod: sc?.allow_remove_payment_method !== false,
     cancel: sc?.allow_cancel_subscription === true,
     cancelTiming: sc?.cancel_timing === "immediately" ? "immediately" : "end_of_term",
+    cancelInPortal: sc?.cancel_in_portal !== false,
     pauseResume: sc?.allow_pause_resume === true,
     reactivate: sc?.allow_reactivate === true,
     restart: sc?.allow_restart === true,
@@ -104,6 +105,11 @@ export default async function PortalSettings({ params }: { params: Promise<{ biz
     retentionCoupon: sc?.retention_coupon ?? "",
     retentionContactUrl: sc?.retention_contact_url ?? "",
     retentionOfferOnce: sc?.retention_offer_once !== false,
+    cancelShowLostBenefits: sc?.cancel_show_lost_benefits === true,
+    cancelCompetitors: sc?.cancel_competitors ?? [],
+    cancelReasonTitle: sc?.cancel_copy?.reason_title ?? "",
+    cancelOffersTitle: sc?.cancel_copy?.offers_title ?? "",
+    cancelConfirmTitle: sc?.cancel_copy?.confirm_title ?? "",
     portalEmailCode: sc?.portal_email_code === true,
     portalLinkHours: sc?.portal_link_hours ?? null,
     portalEmailLinkDays: sc?.portal_email_link_days ?? null,
@@ -203,6 +209,9 @@ function summaryItems(d: PortalDefaults) {
           ? "On · takes effect immediately"
           : "On · at the end of the term",
     },
+    ...(d.cancel && !d.cancelInPortal
+      ? [{ label: "Where customers cancel", value: "Only in your app" }]
+      : []),
     {
       label: "Pay now with a new card",
       value:

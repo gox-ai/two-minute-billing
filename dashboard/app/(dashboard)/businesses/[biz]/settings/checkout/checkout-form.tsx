@@ -28,6 +28,8 @@ export interface CheckoutDefaults {
   cancelUrl: string;
   /** One-time purchases: keep the buyer's payment method? */
   oneTimeSave: "never" | "always" | "ask";
+  /** Null when no gateway of the business takes cards that cannot pay automatically. */
+  cardsWithoutAutopay: "pay_each_invoice" | "refuse" | null;
   /** Checkout: the buyer agrees to the recurring charge. */
   recurringConsent: boolean;
   /** Checkout: the buyer accepts the terms (needs a terms URL). */
@@ -39,6 +41,10 @@ export interface CheckoutDefaults {
   checkoutLayout: "steps" | "one_page";
   /** `payment_form_early`: the payment form shows before the details are saved. */
   paymentFormEarly: boolean;
+  /** `upi_app_buttons`: UPI app buttons on phones (INR purchases through Razorpay). */
+  upiAppButtons: boolean;
+  /** `upi_qr_on_computers`: a UPI QR on computers (INR purchases through Razorpay). */
+  upiQrOnComputers: boolean;
   botCheckAfterFailures: number | null;
 }
 
@@ -55,6 +61,9 @@ export function CheckoutFields({
   const [coupons, setCoupons] = useDefaultState(d.coupons);
   const [couponLimit, setCouponLimit] = useDefaultState(String(d.couponCodeLimit));
   const [oneTimeSave, setOneTimeSave] = useDefaultState<string>(d.oneTimeSave);
+  const [cardsWithoutAutopay, setCardsWithoutAutopay] = useDefaultState<string>(
+    d.cardsWithoutAutopay ?? "pay_each_invoice",
+  );
   const [hideZero, setHideZero] = useDefaultState(d.hideZeroLines);
   const [po, setPo] = useDefaultState(d.collectPoNumber);
   const [fillStreet, setFillStreet] = useDefaultState(d.fillExportStreet);
@@ -63,6 +72,8 @@ export function CheckoutFields({
   const [marketing, setMarketing] = useDefaultState(d.marketingConsent);
   const [layout, setLayout] = useDefaultState<string>(d.checkoutLayout);
   const [early, setEarly] = useDefaultState(d.paymentFormEarly);
+  const [upiApps, setUpiApps] = useDefaultState(d.upiAppButtons);
+  const [upiQr, setUpiQr] = useDefaultState(d.upiQrOnComputers);
   const [botCheck, setBotCheck] = useDefaultState<string>(
     d.botCheckAfterFailures == null ? "" : String(d.botCheckAfterFailures),
   );
@@ -101,6 +112,26 @@ export function CheckoutFields({
           on="The payment form shows before the customer saves their details. With Stripe, the customer can enter their card while they fill in the details. With a payment provider that opens its own window, the Pay button shows at once and becomes available when the details are saved."
           off="The payment form shows after the customer saves their details."
           more="Subscriptions on the checkout keep the current order: details first, then payment."
+        />
+        <SwitchRow
+          name="upi_app_buttons"
+          label="Show UPI app buttons on phones"
+          help="Applies to one-time purchases in INR that are paid through Razorpay."
+          checked={upiApps}
+          onChange={setUpiApps}
+          on="On a phone, the checkout shows buttons for UPI apps (GPay, PhonePe, Paytm, BHIM and CRED). The customer taps one and approves the payment in that app. Razorpay's window does not open for UPI. Pay opens Razorpay's window on the card form."
+          off="The customer selects how to pay in Razorpay's window."
+          more="Subscriptions keep Razorpay's window."
+        />
+        <SwitchRow
+          name="upi_qr_on_computers"
+          label="Show a UPI QR code on computers"
+          help="Applies to one-time purchases in INR that are paid through Razorpay."
+          checked={upiQr}
+          onChange={setUpiQr}
+          on="On a computer, the checkout shows a UPI QR code when the customer details are complete. The customer scans it with a UPI app on their phone, and the checkout completes by itself. Pay opens Razorpay's window on the card form."
+          off="On a computer, the customer selects how to pay in Razorpay's window."
+          more="The QR code uses Razorpay QR Codes, which must be active on your Razorpay account. Subscriptions keep Razorpay's window."
         />
       </SettingsCard>
 
@@ -273,6 +304,34 @@ export function CheckoutFields({
           }
         />
       </SettingsCard>
+
+      {d.cardsWithoutAutopay ? (
+        <SettingsCard title="Cards that cannot pay automatically" meta="Subscriptions">
+          <SettingRow
+            placement="end"
+            label="American Express cards"
+            htmlFor="cards_without_autopay"
+            help="Razorpay takes American Express cards for one payment only. They cannot pay a subscription automatically."
+            control={
+              <SelectAnswer
+                name="cards_without_autopay"
+                value={cardsWithoutAutopay}
+                onValueChange={setCardsWithoutAutopay}
+                ariaLabel="American Express cards"
+                options={[
+                  { value: "pay_each_invoice", label: "Customer pays each invoice" },
+                  { value: "refuse", label: "Not accepted" },
+                ]}
+              />
+            }
+            consequence={
+              cardsWithoutAutopay === "refuse"
+                ? "The checkout asks for a different card. A subscription always pays automatically."
+                : "The customer pays the first invoice with the card. Auto collection is off for that subscription, and the customer pays each invoice. It turns on again when they add a card that can pay automatically."
+            }
+          />
+        </SettingsCard>
+      ) : null}
 
       <EmbeddingCard embedding={embedding} />
 
@@ -520,6 +579,10 @@ function EmbeddingCard({ embedding }: { embedding: EmbeddingSettings | null }) {
         `const checkout = TMB.checkout.open({ url: session.url });`,
         `checkout.on("success", (e) => refreshPlan(e.subscription));`,
         `TMB.portal.open({ url: portalSession.url });`,
+        ``,
+        `// Cancel flow: create the portal session with action: "cancel_flow" and the subscription as object.`,
+        `TMB.cancelFlow.open({ url: cancelSession.url });`,
+        `TMB.cancelFlow.mount("#cancel", { url: cancelSession.url });`,
       ].join("\n")
     : null;
   return (
@@ -552,6 +615,10 @@ function EmbeddingCard({ embedding }: { embedding: EmbeddingSettings | null }) {
                 <pre className="m-0 overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs">
                   {snippet}
                 </pre>
+                <p className="m-0 text-xs text-muted-foreground">
+                  The cancel flow address comes from a portal session with action cancel_flow and
+                  the subscription as object.
+                </p>
                 <p className="m-0 text-xs text-muted-foreground">
                   The script changes when we update it. If your page uses the integrity attribute,
                   paste this tag again after each change to the script.

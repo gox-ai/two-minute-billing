@@ -10,7 +10,7 @@ A customer waiting on a bank approval can pay another way — where we can safel
 first attempt.
 
 - **"Pay now" appears only when the first attempt can be cancelled.**
-  Some banks can authorise a payment retroactively, for up to three days, with nothing for
+  Some banks can authorize a payment retroactively, for up to three days, with nothing for
   the cardholder to decline. Where that is possible, we no longer offer a second route that
   could take the money twice; the invoice waits instead.
 - **The confirmation says what will happen.**

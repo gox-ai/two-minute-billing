@@ -634,7 +634,33 @@ export function analyze(
     } else if (v.refunded_transaction_id != null)
       err(r, "payments", "refunded_transaction_id", "Only a refund gives back a payment.");
   }
+  // Money in for one invoice, less refunds, is at most its total (as the API refuses).
+  const netPaid = new Map<string, { net: number; last: RowResult }>();
+  for (const r of byEntity.get("payments")!) {
+    const v = r.parsed;
+    if ((v.status ?? "succeeded") !== "succeeded") continue;
+    const refund = v.type === "refund";
+    const pay = refund ? paymentRows.get(v.refunded_transaction_id as string) : r;
+    const invId = (refund ? pay?.parsed.invoice_id : v.invoice_id) as string | null | undefined;
+    if (!invId || !invoices.has(invId)) continue;
+    const amount = (v.amount as number | null) ?? 0;
+    const t = netPaid.get(invId) ?? { net: 0, last: r };
+    t.net += refund ? -amount : amount;
+    if (!refund) t.last = r;
+    netPaid.set(invId, t);
+  }
+  for (const [invId, t] of netPaid) {
+    const total = invoices.get(invId)![0]!.parsed.total as number | null;
+    if (total != null && t.net > total)
+      err(
+        t.last,
+        "payments",
+        "amount",
+        "The payments for this invoice, less its refunds, are more than the invoice total.",
+      );
+  }
   once("credit_notes", "credit_note_id");
+  const noteTotals = new Map<string, { all: number; refundable: number }>();
   for (const r of byEntity.get("credit_notes")!) {
     const v = r.parsed;
     const invId = v.invoice_id as string | null;
@@ -662,6 +688,32 @@ export function analyze(
         "amount_available",
         "The allocated, refunded and available amounts are more than the total.",
       );
+    if (invId && invoices.has(invId) && v.voided_at == null && v.total != null) {
+      const t = noteTotals.get(invId) ?? { all: 0, refundable: 0 };
+      const refundable = (v.type ?? "refundable") === "refundable";
+      t.all += v.total as number;
+      if (refundable) t.refundable += v.total as number;
+      noteTotals.set(invId, t);
+      const inv = invoices.get(invId)![0]!.parsed;
+      const total = inv.total as number | null;
+      const status = inv.status as string | null;
+      const due = (inv.amount_due as number | null) ?? (status === "payment_due" ? total : 0);
+      // As the API: refundable credit only up to what was paid, all notes up to the total.
+      if (total != null && t.all > total)
+        err(
+          r,
+          "credit_notes",
+          "total",
+          "The credit notes for this invoice are more than the invoice total.",
+        );
+      else if (refundable && total != null && t.refundable > total - (due ?? 0))
+        err(
+          r,
+          "credit_notes",
+          "total",
+          "The refundable credit notes for this invoice are more than its paid amount. Use the type adjustment for credit that was not paid.",
+        );
+    }
   }
   once("usage", "usage_id");
   for (const r of byEntity.get("usage")!) {

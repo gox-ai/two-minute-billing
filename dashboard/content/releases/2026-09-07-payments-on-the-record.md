@@ -14,7 +14,7 @@ renewing, an operator pressing **Collect now**, or the payer pressing **Pay now*
 - Attempts appear in the customer's **Transactions** and on the invoice itself.
 - Charges the gateway accepts but that never complete are picked up by the sweep, across every
   gateway you have connected.
-- An instrument that is not authorised for the amount is caught before the charge goes out, so the
+- An instrument that is not authorized for the amount is caught before the charge goes out, so the
   payer gets a clear answer instead of a gateway error.
 
 ## Your gateway statement says which flow charged

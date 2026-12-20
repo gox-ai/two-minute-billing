@@ -766,6 +766,11 @@ export function cappedPageTotal(total: number | null): {
   return { total: Math.min(total, TOTAL_CAP), totalCapped: total > TOTAL_CAP };
 }
 
+/** Whether this request asked for exact list totals (`?total=exact`). */
+export function exactTotalsRequested(): boolean {
+  return exactTotals.getStore() === true;
+}
+
 export function requestExactTotals(): void {
   exactTotals.enterWith(true);
 }

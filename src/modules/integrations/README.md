@@ -85,3 +85,5 @@ HubSpot's routes stay at `/v1/businesses/:biz/integrations/hubspot*`; static seg
 - **2026-10-27** — Module created. FirstPromoter moved out of `webhook_endpoints` (0361 copies the
   connection and its delivery history; a later migration drops the legacy columns). HubSpot joins
   the catalogue and the shared sink. Business-level API and dashboard directory.
+- **2026-12-07** — `enqueueIntegrationDeliveries`: the business's connections are memoized per request on the
+  hosted checkout.

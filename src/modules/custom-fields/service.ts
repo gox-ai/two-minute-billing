@@ -2,6 +2,7 @@ import { and, asc, eq, sql, type Column, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { withTenant, type Tx } from "@/platform/db";
 import { publicId } from "@/platform/ids";
+import { forgetRunMemo, runMemo } from "@/platform/run-memo";
 import { customFieldDefinitions } from "@db/schema";
 import { VersionConflictError } from "@/api/helpers";
 import { createLogger } from "@/platform/logger";
@@ -96,7 +97,7 @@ export async function createDefinition(input: {
   position?: number;
 }): Promise<DefRow> {
   assertValidConfig(input);
-  return withTenant(input.organizationId, async (tx) => {
+  const row = await withTenant(input.organizationId, async (tx) => {
     const dup = await tx
       .select({ id: customFieldDefinitions.id })
       .from(customFieldDefinitions)
@@ -132,7 +133,11 @@ export async function createDefinition(input: {
       .returning();
     return row!;
   });
+  forgetRunMemo(defsMemoPrefix(input.businessId));
+  return row;
 }
+
+const defsMemoPrefix = (businessId: string) => `cf_defs:${businessId}:`;
 
 export async function listDefinitions(
   organizationId: string,
@@ -195,7 +200,7 @@ export async function updateDefinition(input: {
   position?: number;
   archived?: boolean;
 }): Promise<DefRow | null> {
-  return withTenant(input.organizationId, async (tx) => {
+  const updated = await withTenant(input.organizationId, async (tx) => {
     const [current] = await tx
       .select()
       .from(customFieldDefinitions)
@@ -236,6 +241,8 @@ export async function updateDefinition(input: {
       .returning();
     return row!;
   });
+  forgetRunMemo(defsMemoPrefix(input.businessId));
+  return updated;
 }
 
 /** Archive (soft-disable) a definition: rejects new values, existing values still read. */
@@ -323,7 +330,9 @@ export async function validateAndCoerce(
     skipRequired?: boolean;
   },
 ): Promise<Record<string, unknown> | null | undefined> {
-  const defs = await listDefinitionsTx(tx, businessId, { entityType, includeArchived: true });
+  const defs = await runMemo(`${defsMemoPrefix(businessId)}${entityType}`, () =>
+    listDefinitionsTx(tx, businessId, { entityType, includeArchived: true }),
+  );
   const activeByName = new Map<string, DefRow>();
   const anyByName = new Map<string, DefRow>();
   for (const d of defs) {

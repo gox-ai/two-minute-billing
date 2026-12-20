@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
 import { forwardedFor } from "@/lib/forwarded-for";
 import {
@@ -43,7 +42,20 @@ const BASE = process.env.TMBILLING_API_URL ?? "http://localhost:4000";
 const GENERIC = "We could not complete the Google sign-in. Try again.";
 
 export async function GET() {
-  const nonce = randomBytes(32).toString("base64url");
+  // The API mints the nonce and spends it once (pentest A-M1): a nonce chosen here would let
+  // a captured token be posted straight to the API again.
+  let nonce: string | undefined;
+  try {
+    const res = await fetch(`${BASE}/auth/google/one-tap/nonce`, {
+      method: "POST",
+      headers: { ...(await forwardedFor()) },
+      cache: "no-store",
+    });
+    if (res.ok) nonce = ((await res.json()) as { nonce?: string }).nonce;
+  } catch {
+    // Reported below as no nonce.
+  }
+  if (!nonce) return Response.json({ error: GENERIC }, { status: 503 });
   // Same scope and lifetime as the code flow's `state`: ten minutes, path-scoped to
   // `/auth/google`, so it rides on nothing else and cannot outlive the attempt.
   (await cookies()).set(GOOGLE_NONCE_COOKIE, nonce, googleStateCookieOptions());

@@ -1,5 +1,5 @@
 ---
-title: "Organization"
+title: "Organization API"
 description: "Your account, and the boundary nothing crosses."
 seo:
   title: "Organization API reference"

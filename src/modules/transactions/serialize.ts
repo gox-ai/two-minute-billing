@@ -13,6 +13,7 @@ import { transactions, invoices } from "@db/schema";
 // `events/emit`, which reaches back here via events/content and would close the very
 // cycle this file was split out to break.
 import { debitAwaitsBuyerAuthentication } from "@/modules/payment-methods/mandate-afa";
+import { withoutRequestId } from "@/platform/gateway-text";
 
 type Transaction = typeof transactions.$inferSelect;
 
@@ -113,7 +114,7 @@ export function serializeTransaction(t: Transaction, extra?: TransactionSerializ
     trace_id: t.traceId ?? null,
     span_id: t.spanId ?? null,
     error_code: t.errorCode,
-    error_text: t.errorText,
+    error_text: withoutRequestId(t.errorText),
     /** The gateway's own code beside our `error_code` (single read of a failed row only). */
     gateway_code: extra?.gatewayCode ?? null,
     /**

@@ -37,6 +37,7 @@ import {
   resolveSessionCurrency,
   gatewayRailCapMinor,
   checkoutFirstChargeMinor,
+  withCheckoutQuote,
   resolveHeldPaymentMethod,
   recordCheckoutSetupIntent,
   markCheckoutPaymentStarted,
@@ -47,6 +48,7 @@ import {
   CheckoutDetailsRequiredError,
   CheckoutPaymentRefusedError,
   resolveCheckoutConsent,
+  payOnceBrandForAttempt,
   recordCheckoutConsent,
   recordCheckoutSetupConsent,
   type CheckoutConsentRecord,
@@ -334,7 +336,13 @@ const checkoutCustomerBody = z.object({
   // two would disagree about what a valid id is. No format regex: a wrong GSTIN is
   // bad, but a checkout that refuses a valid-but-unusual one loses the sale outright.
   tax_registration_number: z.string().trim().max(50).optional(),
+  // Saved before the buyer's name: everything that sets the amount and reaches the gateway is
+  // still checked, so a UPI QR can show while they type it. The full save follows.
+  partial: z.boolean().optional(),
 });
+
+/** What a `partial` details save may leave out: the name, which changes no amount. */
+const NAME_FIELDS = new Set(["first_name", "last_name", "company"]);
 
 const consentAnswer = z.object({
   recurring: z.boolean().optional(),
@@ -442,6 +450,13 @@ const checkoutCompleteBody = z.object({
    * `po_number` on `subscription-routes.ts`'s update body.
    */
   po_number: z.string().trim().max(100).optional(),
+  /** Purchase on a computer: pay by a UPI QR shown on the page (`upi_app_buttons`). */
+  upi_qr: z.boolean().optional(),
+  /**
+   * Create mode: pay the first invoice once with a card that cannot pay automatically (the
+   * brand, e.g. `amex`, from the session's `pay_once_offer`). The subscription renews by invoice.
+   */
+  pay_once: z.string().trim().min(1).max(40).optional(),
 });
 
 /**
@@ -543,6 +558,12 @@ const refuseSpent = (reply: FastifyReply) =>
       message: "This checkout is already complete",
     },
   });
+
+/** The kind of challenge a `next_action` sends the buyer to, for the authentication funnel. */
+function authModeOf(next: unknown): string | null {
+  const mode = (next as { mode?: unknown } | null)?.mode;
+  return typeof mode === "string" ? mode.slice(0, 32) : null;
+}
 
 export async function registerCheckoutRoutes(app: FastifyInstance) {
   // ——— Operator: mint a checkout link ——————————————————————————————————————
@@ -859,9 +880,11 @@ export async function registerCheckoutRoutes(app: FastifyInstance) {
         if (parsed.data.address)
           parsed.data.address = await fillBodyAddressFromPostal(parsed.data.address, postalFilled);
         // Only an address the caller sent is checked: an early step may set the email alone.
-        const missing = parsed.data.address
-          ? addressRequirementIssues(fieldConfig, parsed.data.address, gatewayRules)
-          : [];
+        const missing = (
+          parsed.data.address
+            ? addressRequirementIssues(fieldConfig, parsed.data.address, gatewayRules)
+            : []
+        ).filter((i) => !(parsed.data.partial && NAME_FIELDS.has(i.field)));
         if (missing.length > 0) return badRequest(reply, requirementIssuesError(missing));
         if (
           isRequired(fieldConfig, "customer.tax_registration_number") &&
@@ -920,7 +943,8 @@ export async function registerCheckoutRoutes(app: FastifyInstance) {
               taxRegistrationNumber: parsed.data.tax_registration_number,
               shippingAddress,
             });
-        await markCheckoutDetailsSubmitted(ctx);
+        // The funnel's "details submitted" is the full save, not the early one.
+        if (!parsed.data.partial) await markCheckoutDetailsSubmitted(ctx);
         const billingMissing = billingDetailsMissing(
           fieldConfig,
           hasBillingName(customer),
@@ -1247,135 +1271,154 @@ export async function registerCheckoutRoutes(app: FastifyInstance) {
     },
   );
 
+  // A card the buyer tried for the setup failed: is it one this checkout takes once (amex)?
+  app.post(
+    "/checkout/v1/setup/card-check",
+    { preHandler: [authenticateCheckout] },
+    async (req, reply) => {
+      const ctx = req.checkoutSession!;
+      if (isSpent(ctx.status)) return refuseSpent(reply);
+      const parsed = parseRequest(
+        z.object({ payment_id: z.string().trim().min(1).max(64) }),
+        req.body,
+      );
+      if (!parsed.success) return badRequest(reply, parsed.error);
+      const brand = await payOnceBrandForAttempt(ctx, parsed.data.payment_id);
+      return reply.code(200).send({ object: "checkout_card_check", pay_once_brand: brand });
+    },
+  );
+
   // Begin an add-card flow for the checkout's customer (must be set first).
   app.post(
     "/checkout/v1/setup",
     { preHandler: [authenticateCheckout, idempotency], onSend: idempotencyOnSend },
-    async (req, reply) => {
-      const ctx = req.checkoutSession!;
-      // No new add-card flow may be STARTED on a spent link — see `isSpent`.
-      if (isSpent(ctx.status)) return refuseSpent(reply);
-      const parsed = parseRequest(checkoutSetupBody, req.body);
-      if (!parsed.success) return badRequest(reply, parsed.error);
-      if (!ctx.resultingCustomerId)
-        return badRequest(reply, "Set customer details before adding a card");
-      const customer = await getCustomerById(ctx.organizationId, ctx.resultingCustomerId);
-      if (!customer) return notFound(reply, "Checkout session customer no longer exists");
-      /**
-       * 0243 — `return_url`/`cancel_url` used to be REQUIRED on every call; now a business
-       * default (`storefront_config.default_return_url`/`default_cancel_url`) can stand in
-       * for either. The call's own value always wins when present.
-       *
-       * Both still absent is refused here rather than let through: this is the whole safety
-       * property the fallback exists to preserve — an add-card flow must never begin with
-       * nowhere to send the buyer back.
-       */
-      const business = await getBusinessById(ctx.organizationId, ctx.businessId);
-      const storefrontConfig = resolveStorefrontConfig(business);
-      const redirect = resolveCheckoutRedirect(storefrontConfig, {
-        returnUrl: parsed.data.return_url,
-        cancelUrl: parsed.data.cancel_url,
-      });
-      if (!redirect) {
-        return badRequest(
-          reply,
-          "return_url and cancel_url are required. To omit them, configure default_return_url and " +
-            "default_cancel_url on this business in Settings → Checkout",
-        );
-      }
-      const { returnUrl, cancelUrl } = redirect;
-      try {
-        await recordCheckoutSetupConsent(ctx, parsed.data.consent, clientIp(req));
-      } catch (e) {
-        if (e instanceof CheckoutError) return badRequest(reply, e.message);
-        throw e;
-      }
-      await markCheckoutPaymentStarted(ctx);
-      try {
+    // One quote for the consent sentence, the mandate size and the first charge.
+    async (req, reply) =>
+      withCheckoutQuote(async () => {
+        const ctx = req.checkoutSession!;
+        // No new add-card flow may be STARTED on a spent link — see `isSpent`.
+        if (isSpent(ctx.status)) return refuseSpent(reply);
+        const parsed = parseRequest(checkoutSetupBody, req.body);
+        if (!parsed.success) return badRequest(reply, parsed.error);
+        if (!ctx.resultingCustomerId)
+          return badRequest(reply, "Set customer details before adding a card");
+        const customer = await getCustomerById(ctx.organizationId, ctx.resultingCustomerId);
+        if (!customer) return notFound(reply, "Checkout session customer no longer exists");
         /**
-         * The ceiling this session's outcome needs — the SAME number the change page
-         * recommended, from the same resolver.
+         * 0243 — `return_url`/`cancel_url` used to be REQUIRED on every call; now a business
+         * default (`storefront_config.default_return_url`/`default_cancel_url`) can stand in
+         * for either. The call's own value always wins when present.
          *
-         * Without it the mandate was sized by `deriveMandateCeiling`, which reads the
-         * customer's CURRENT subscriptions: on a change checkout that is the plan the buyer
-         * is LEAVING, so an upgrade registered a mandate too small for the very proration
-         * invoice that followed it — and "Use a different card", the one remedy offered,
-         * re-registered it just as small. On a signup it is worse: there are no
-         * subscriptions at all, so every INR mandate registered at the ₹15,000 fallback
-         * however large the plan was (measured 2026-08-13, a ₹2,595 subscription refused on
-         * its first invoice). The session knows what it is selling; it should say so.
-         *
-         * Null (nothing priceable) deliberately falls through to the derivation rather than
-         * to a guess.
+         * Both still absent is refused here rather than let through: this is the whole safety
+         * property the fallback exists to preserve — an add-card flow must never begin with
+         * nowhere to send the buyer back.
          */
-        const mandate = await resolveSessionMandateRequirement(ctx);
-        // A gateway that caps this rail below the debit cannot carry it (PayU UPI: ₹15,000).
-        let ceilingMinor = mandate?.requiredCeilingMinor;
-        if (mandate && parsed.data.method_type && parsed.data.gateway_account) {
-          const gws = await listVaultGatewaysForBusiness(
-            ctx.organizationId,
-            ctx.businessId,
-            mandate.currency,
-          );
-          const key = gws.find((g) => g.id === parsed.data.gateway_account)?.gatewayKey;
-          const cap = key
-            ? gatewayRailCapMinor(key, parsed.data.method_type, mandate.currency)
-            : null;
-          if (cap != null && mandate.largestDebitMinor > cap)
-            return badRequest(
-              reply,
-              `This payment method can take at most ${formatMoney(cap, mandate.currency)} for each payment. Select a different payment method.`,
-            );
-          if (cap != null && ceilingMinor != null && ceilingMinor > cap) ceilingMinor = cap;
-        }
-        // A registration that can collect the first invoice does (PayU): one payment at signup.
-        const firstChargeMinor = await checkoutFirstChargeMinor(ctx);
-        // Recorded as a zero-amount `setup` payment intent where that changes nothing
-        // about the gateway call (see src/api/vault-setup.ts); the response fields are
-        // the same either way, with `payment_intent`/`next_action` added.
-        const outcome = await beginVaultSetup({
-          organizationId: ctx.organizationId,
-          businessId: ctx.businessId,
-          customer,
-          returnUrl,
-          cancelUrl,
-          gatewayAccountId: parsed.data.gateway_account,
-          // The mandate is registered in the currency the session bills in, and sized in it
-          // (capped by the rail's per-payment limit where the gateway has one).
-          ...(mandate
-            ? {
-                currency: mandate.currency,
-                maxAmountMinor: ceilingMinor ?? mandate.requiredCeilingMinor,
-              }
-            : await resolveSessionCurrency(ctx).then((c) => (c ? { currency: c } : {}))),
-          ...(firstChargeMinor ? { firstChargeMinor } : {}),
-          // Buyer-facing card step — ask for the card rail explicitly (see the same
-          // note on the portal setup route: RazorPay otherwise mandates netbanking).
-          methodTypes: parsed.data.method_type ? [parsed.data.method_type] : ["card"],
+        const business = await getBusinessById(ctx.organizationId, ctx.businessId);
+        const storefrontConfig = resolveStorefrontConfig(business);
+        const redirect = resolveCheckoutRedirect(storefrontConfig, {
+          returnUrl: parsed.data.return_url,
+          cancelUrl: parsed.data.cancel_url,
         });
-        /**
-         * Remember which intent this session is waiting on, so the WEBHOOK can finish the
-         * checkout for a buyer who cannot come back — the netbanking e-mandate rail, where
-         * RazorPay never returns the payer. See `completeCheckoutForSetupIntent`.
-         */
-        if (outcome.intent) await recordCheckoutSetupIntent(ctx, outcome.intent.publicId);
-        return reply.code(201).send(serializeVaultSetup(outcome));
-      } catch (e) {
-        if (e instanceof PhoneRequiredError) return phoneRequired(reply);
-        if (
-          e instanceof PaymentMethodConfigError ||
-          e instanceof VaultSetupUnsupportedError ||
-          e instanceof ProviderRefusalError ||
-          // The buyer's gateway pick cannot take this currency or method (`beginVaultSetup`).
-          e instanceof GatewayRouterError
-        ) {
-          return reply
-            .code(400)
-            .send({ error: { type: "invalid_request_error", message: e.message } });
+        if (!redirect) {
+          return badRequest(
+            reply,
+            "return_url and cancel_url are required. To omit them, configure default_return_url and " +
+              "default_cancel_url on this business in Settings → Checkout",
+          );
         }
-        throw e;
-      }
-    },
+        const { returnUrl, cancelUrl } = redirect;
+        try {
+          await recordCheckoutSetupConsent(ctx, parsed.data.consent, clientIp(req));
+        } catch (e) {
+          if (e instanceof CheckoutError) return badRequest(reply, e.message);
+          throw e;
+        }
+        await markCheckoutPaymentStarted(ctx);
+        try {
+          /**
+           * The ceiling this session's outcome needs — the SAME number the change page
+           * recommended, from the same resolver.
+           *
+           * Without it the mandate was sized by `deriveMandateCeiling`, which reads the
+           * customer's CURRENT subscriptions: on a change checkout that is the plan the buyer
+           * is LEAVING, so an upgrade registered a mandate too small for the very proration
+           * invoice that followed it — and "Use a different card", the one remedy offered,
+           * re-registered it just as small. On a signup it is worse: there are no
+           * subscriptions at all, so every INR mandate registered at the ₹15,000 fallback
+           * however large the plan was (measured 2026-08-13, a ₹2,595 subscription refused on
+           * its first invoice). The session knows what it is selling; it should say so.
+           *
+           * Null (nothing priceable) deliberately falls through to the derivation rather than
+           * to a guess.
+           */
+          const mandate = await resolveSessionMandateRequirement(ctx);
+          // A gateway that caps this rail below the debit cannot carry it (PayU UPI: ₹15,000).
+          let ceilingMinor = mandate?.requiredCeilingMinor;
+          if (mandate && parsed.data.method_type && parsed.data.gateway_account) {
+            const gws = await listVaultGatewaysForBusiness(
+              ctx.organizationId,
+              ctx.businessId,
+              mandate.currency,
+            );
+            const key = gws.find((g) => g.id === parsed.data.gateway_account)?.gatewayKey;
+            const cap = key
+              ? gatewayRailCapMinor(key, parsed.data.method_type, mandate.currency)
+              : null;
+            if (cap != null && mandate.largestDebitMinor > cap)
+              return badRequest(
+                reply,
+                `This payment method can take at most ${formatMoney(cap, mandate.currency)} for each payment. Select a different payment method.`,
+              );
+            if (cap != null && ceilingMinor != null && ceilingMinor > cap) ceilingMinor = cap;
+          }
+          // A registration that can collect the first invoice does (PayU): one payment at signup.
+          const firstChargeMinor = await checkoutFirstChargeMinor(ctx);
+          // Recorded as a zero-amount `setup` payment intent where that changes nothing
+          // about the gateway call (see src/api/vault-setup.ts); the response fields are
+          // the same either way, with `payment_intent`/`next_action` added.
+          const outcome = await beginVaultSetup({
+            organizationId: ctx.organizationId,
+            businessId: ctx.businessId,
+            customer,
+            returnUrl,
+            cancelUrl,
+            gatewayAccountId: parsed.data.gateway_account,
+            // The mandate is registered in the currency the session bills in, and sized in it
+            // (capped by the rail's per-payment limit where the gateway has one).
+            ...(mandate
+              ? {
+                  currency: mandate.currency,
+                  maxAmountMinor: ceilingMinor ?? mandate.requiredCeilingMinor,
+                }
+              : await resolveSessionCurrency(ctx).then((c) => (c ? { currency: c } : {}))),
+            ...(firstChargeMinor ? { firstChargeMinor } : {}),
+            // Buyer-facing card step — ask for the card rail explicitly (see the same
+            // note on the portal setup route: RazorPay otherwise mandates netbanking).
+            methodTypes: parsed.data.method_type ? [parsed.data.method_type] : ["card"],
+          });
+          /**
+           * Remember which intent this session is waiting on, so the WEBHOOK can finish the
+           * checkout for a buyer who cannot come back — the netbanking e-mandate rail, where
+           * RazorPay never returns the payer. See `completeCheckoutForSetupIntent`.
+           */
+          if (outcome.intent) await recordCheckoutSetupIntent(ctx, outcome.intent.publicId);
+          return reply.code(201).send(serializeVaultSetup(outcome));
+        } catch (e) {
+          if (e instanceof PhoneRequiredError) return phoneRequired(reply);
+          if (
+            e instanceof PaymentMethodConfigError ||
+            e instanceof VaultSetupUnsupportedError ||
+            e instanceof ProviderRefusalError ||
+            // The buyer's gateway pick cannot take this currency or method (`beginVaultSetup`).
+            e instanceof GatewayRouterError
+          ) {
+            return reply
+              .code(400)
+              .send({ error: { type: "invalid_request_error", message: e.message } });
+          }
+          throw e;
+        }
+      }),
   );
 
   // Complete: vault the confirmed card + create the subscription. Idempotent-ish.
@@ -1511,7 +1554,9 @@ export async function registerCheckoutRoutes(app: FastifyInstance) {
       let consentRecord: CheckoutConsentRecord | null = null;
       if (!replaying) {
         try {
-          consentRecord = await resolveCheckoutConsent(ctx, parsed.data.consent);
+          consentRecord = await resolveCheckoutConsent(ctx, parsed.data.consent, {
+            payOnce: Boolean(parsed.data.pay_once),
+          });
         } catch (e) {
           if (e instanceof CheckoutError) return badRequest(reply, e.message);
           throw e;
@@ -1533,6 +1578,8 @@ export async function registerCheckoutRoutes(app: FastifyInstance) {
           ...(parsed.data.return_url ? { returnUrl: parsed.data.return_url } : {}),
           ...(parsed.data.cancel_url ? { cancelUrl: parsed.data.cancel_url } : {}),
           ...(parsed.data.po_number ? { poNumber: parsed.data.po_number } : {}),
+          ...(parsed.data.upi_qr ? { upiQr: true } : {}),
+          ...(parsed.data.pay_once ? { payOnce: parsed.data.pay_once } : {}),
         });
         if (!replaying) {
           // `processing`, or outstanding with no recorded failure, is not a refusal.
@@ -1572,6 +1619,7 @@ export async function registerCheckoutRoutes(app: FastifyInstance) {
         // session is open again — the buyer completes `next_action` and re-posts
         // this route with `payment_intent`.
         if (e instanceof CheckoutActionRequiredError) {
+          const view = serializePaymentIntent(e.intent);
           // So the webhook can finish it if this page never posts the second leg.
           try {
             await recordCheckoutChargeIntent(
@@ -1584,8 +1632,11 @@ export async function registerCheckoutRoutes(app: FastifyInstance) {
                   ? { gatewayAccountId: parsed.data.gateway_account }
                   : {}),
                 ...(parsed.data.po_number ? { poNumber: parsed.data.po_number } : {}),
+                ...(parsed.data.upi_qr ? { upiQr: true } : {}),
+                ...(parsed.data.pay_once ? { payOnce: parsed.data.pay_once } : {}),
               },
               parsed.data.consent ? { answer: parsed.data.consent, ip: clientIp(req) } : null,
+              authModeOf(view.next_action),
             );
           } catch (recordError) {
             log.error(recordError, {
@@ -1593,7 +1644,6 @@ export async function registerCheckoutRoutes(app: FastifyInstance) {
               intent: e.intent.publicId,
             });
           }
-          const view = serializePaymentIntent(e.intent);
           return reply.code(402).send({
             error: {
               type: "payment_error",

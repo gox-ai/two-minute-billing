@@ -23,7 +23,12 @@ export function majorTextToMinorFixed12(
   text: string,
   exponent = 2,
 ): { value: bigint; rounded: boolean } {
-  const plain = expandExponent(text.trim());
+  let plain: string;
+  try {
+    plain = expandExponent(text.trim());
+  } catch {
+    throw new SourceDecimalError(text);
+  }
   const m = UNSIGNED_DECIMAL_RE.exec(plain);
   if (!m) throw new SourceDecimalError(text);
   const int = m[1]!;

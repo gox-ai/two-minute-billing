@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { SettingSwitch } from "@/components/settings/setting-switch";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { useStepUp } from "@/components/account/step-up";
 import { setRequireTwoFactorAction } from "@/app/(dashboard)/settings/security-actions";
 
 /**
@@ -30,13 +31,18 @@ export function RequireTwoFactorSwitch({
   const router = useRouter();
   const [pending, setPending] = React.useState<boolean | null>(null);
 
-  async function save(enabled: boolean) {
-    const r = await setRequireTwoFactorAction(enabled);
-    if (r.ok) {
-      toast.success(r.message ?? "Saved");
-      router.refresh();
-    } else toast.error(r.message ?? "We could not save the setting.");
-  }
+  const { guard } = useStepUp();
+  // Turning it off needs a fresh identity check: `guard` asks for it and saves again.
+  const save = (enabled: boolean) =>
+    guard(
+      () => setRequireTwoFactorAction(enabled),
+      (r) => {
+        if (r.ok) {
+          toast.success(r.message ?? "Saved");
+          router.refresh();
+        } else toast.error(r.message ?? "We could not save the setting.");
+      },
+    );
 
   return (
     <>

@@ -225,6 +225,9 @@ export const RAZORPAY_WEBHOOK_EVENTS = [
   "payment.authorized",
   "order.paid",
   "payment.failed",
+  // A UPI QR payment (`upiQr` intents): the only event that names the QR the payment paid.
+  // An account without QR Codes rejects the name and provisioning drops it (see the adapter).
+  "qr_code.credited",
   // ⚠️ `subscription.charged` / `subscription.authenticated` are NOT subscribed, and
   // removing them was a correctness fix rather than tidying.
   //

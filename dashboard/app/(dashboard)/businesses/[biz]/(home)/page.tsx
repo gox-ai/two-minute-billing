@@ -15,9 +15,8 @@ import { PageHeader } from "@/components/page-header";
 import { PaletteWelcome } from "@/components/palette-hints";
 import { ErrorState } from "@/components/states";
 import { Alert } from "@/components/ui/alert";
-import { SetupChecklist } from "@/components/home/setup-checklist";
-import { resolveSetupSteps, setupHiddenCookie } from "@/lib/setup-readiness";
-import { cookies } from "next/headers";
+import { SetupBanner } from "@/components/home/setup-banner";
+import { getBusinessSetup, setupSteps, type SetupStep } from "@/lib/setup-readiness";
 import { HomeTabs, type HomeTab } from "@/components/analytics/home/tabs";
 import { CurrencyPicker } from "@/components/analytics/home/currency-picker";
 import { BoardRangePicker } from "@/components/reports/board-range-picker";
@@ -751,19 +750,24 @@ export default async function BizHome({
     : periodLabel;
 
   /**
-   * First-run checklist, skipped once the stored count shows an active subscription. A brand-new
-   * business has no stored count yet (null), so it asks the list API instead; the card hides
-   * itself when every step is done.
+   * The setup banner, skipped once the stored count shows an active subscription. A brand-new
+   * business has no stored count yet (null), so it asks the engine instead. A member who hid
+   * Get started sees no banner; a failed read shows an error (`null`).
    */
   const activeSubs = pick(batch, "subs_active")?.total ?? null;
-  const setupHidden = (await cookies()).get(setupHiddenCookie(biz))?.value === "1";
-  const setupSteps =
-    !setupHidden && (activeSubs === 0 || activeSubs === null)
-      ? await resolveSetupSteps(biz, baseCurrency, {
-          livemode: business?.livemode ?? "live",
-          signupGateway: user.organization_signup_gateway,
-        })
-      : null;
+  const setupReading =
+    activeSubs === 0 || activeSubs === null ? await getBusinessSetup(biz) : undefined;
+  const setupStepsShown: SetupStep[] | null | undefined =
+    setupReading === undefined
+      ? undefined
+      : setupReading === null
+        ? null
+        : setupReading.hidden
+          ? undefined
+          : setupSteps(biz, setupReading, {
+              livemode: business?.livemode ?? "live",
+              signupGateway: user.organization_signup_gateway,
+            });
 
   // Paying customers who cannot be charged, and those whose card is expiring: the customers
   // list's own counts through its filters, so each figure and the list it opens agree.
@@ -908,12 +912,8 @@ export default async function BizHome({
       />
 
       {/* A business still in setup has better first steps than a search shortcut. */}
-      {setupSteps ? (
-        <SetupChecklist
-          biz={biz}
-          steps={setupSteps}
-          sampleDataHref={`/businesses/${biz}/transfer`}
-        />
+      {setupStepsShown !== undefined ? (
+        <SetupBanner biz={biz} steps={setupStepsShown} />
       ) : (
         <PaletteWelcome />
       )}

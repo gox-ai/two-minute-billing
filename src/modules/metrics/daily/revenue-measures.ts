@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { Tx } from "@/platform/db";
-import { revenueTotalsByInvoice } from "./revenue-totals";
+import { billedInvoicesIn, withStoredRevenue } from "./billed-revenue";
+import { closePeriod, newSlot, periodState, stateBefore, type PrefixSlot } from "./lifetime-carry";
 import type { DimensionId } from "./measures";
 import type { MetricDailyRow } from "./write";
 
@@ -28,17 +29,20 @@ export const REVENUE_MEASURE_DIMS: Record<string, readonly DimensionId[]> = Obje
 );
 
 const TOP = 10;
-const BILLED = sql`('posted', 'payment_due', 'not_paid', 'paid')`;
 const reportable = (col: string) =>
   sql.raw(
     `not exists (select 1 from customers rx where rx.id = ${col} and rx.exclude_from_reporting)`,
   );
+
+/** Per currency, everything billed before an instant: the revenue and who paid it. */
+export type RevenueLifetime = Map<string, { lifetime: bigint; customers: Set<string> }>;
 
 export async function computeRevenueMeasures(input: {
   tx: Tx;
   businessId: string;
   from: Date;
   toExclusive: Date;
+  carry?: PrefixSlot<RevenueLifetime>;
 }): Promise<MetricDailyRow[]> {
   const { tx, businessId, from, toExclusive } = input;
   const startsAt = from.toISOString();
@@ -47,19 +51,55 @@ export async function computeRevenueMeasures(input: {
   ).toISOString();
   const endsAt = toExclusive.toISOString();
 
-  // Every billed invoice up to the period's end; the lifetime figure needs them all.
-  const docs = (await tx.execute(sql`
-    select i.id, i.customer_id::text as customer, upper(i.currency) as currency,
-      case when i.created_at >= ${startsAt}::timestamptz then 'current'
-        when i.created_at >= ${prevFrom}::timestamptz then 'previous' else 'earlier' end as at
-    from invoices i
-    where i.business_id = ${businessId} and i.status in ${BILLED}
-      and i.created_at < ${endsAt}::timestamptz and ${reportable("i.customer_id")}`)) as unknown as Array<{
-    id: string;
-    customer: string;
-    currency: string;
-    at: "current" | "previous" | "earlier";
-  }>;
+  // Per currency and customer: the stored revenue of billed invoices issued in `[lo, hi)`,
+  // split at `split` (before = `prev`, from it = `now`).
+  const customerSums = (lo: string | null, split: string, hi: string) =>
+    withStoredRevenue(
+      tx,
+      businessId,
+      lo,
+      hi,
+      async () =>
+        (await tx.execute(sql`
+        select upper(i.currency) as currency, i.customer_id::text as customer,
+          coalesce(sum(r.revenue_minor) filter (where i.created_at < ${split}::timestamptz), 0)::text as prev,
+          coalesce(sum(r.revenue_minor) filter (where i.created_at >= ${split}::timestamptz), 0)::text as now,
+          count(*) filter (where i.created_at >= ${split}::timestamptz)::int as now_docs,
+          count(*) filter (where r.invoice_id is null)::int as missing
+        from invoices i left join invoice_billed_revenue r on r.invoice_id = i.id
+        where ${billedInvoicesIn(businessId, lo, hi)}
+        group by 1, 2`)) as unknown as Array<{
+          currency: string;
+          customer: string;
+          prev: string;
+          now: string;
+          now_docs: number;
+          missing: number;
+        }>,
+    );
+  const add = (state: RevenueLifetime, currency: string, customer: string, v: bigint) => {
+    let a = state.get(currency);
+    if (!a) state.set(currency, (a = { lifetime: 0n, customers: new Set() }));
+    a.lifetime += v;
+    a.customers.add(customer);
+  };
+
+  // Everything before the window comes from the running total; only the window and the
+  // window before it are read per day.
+  const slot = input.carry ?? newSlot<RevenueLifetime>();
+  const prefix = await stateBefore(
+    slot,
+    from,
+    () => new Map(),
+    async (state, lo, hi) => {
+      const end = hi.toISOString();
+      for (const r of await customerSums(lo?.toISOString() ?? null, end, end)) {
+        add(state, r.currency, r.customer, BigInt(r.prev));
+      }
+    },
+  );
+  const ever = periodState(slot, prefix);
+  const window = await customerSums(prevFrom, startsAt, endsAt);
   const paid = (await tx.execute(sql`
     select upper(p.currency) as currency, count(distinct p.customer_id)::text as customers
     from payments p
@@ -67,12 +107,9 @@ export async function computeRevenueMeasures(input: {
       and p.created_at >= ${startsAt}::timestamptz and p.created_at < ${endsAt}::timestamptz
       and p.customer_id is not null and ${reportable("p.customer_id")}
     group by 1`)) as unknown as Array<{ currency: string; customers: string }>;
-  if (docs.length === 0 && paid.length === 0) return [];
-
-  const revenue = await revenueTotalsByInvoice(
-    tx,
-    docs.map((d) => d.id),
-  );
+  for (const r of window) if (r.now_docs > 0) add(ever, r.currency, r.customer, BigInt(r.now));
+  closePeriod(slot, toExclusive);
+  if (ever.size === 0 && paid.length === 0) return [];
 
   interface Acc {
     lifetime: bigint;
@@ -89,15 +126,13 @@ export async function computeRevenueMeasures(input: {
     }
     return a;
   };
-  for (const d of docs) {
-    const a = accOf(d.currency);
-    const v = revenue.get(d.id) ?? 0n;
-    a.lifetime += v;
-    a.everCustomers.add(d.customer);
-    if (d.at === "earlier") continue;
-    const pair = a.byCustomer.get(d.customer) ?? [0n, 0n];
-    pair[d.at === "current" ? 1 : 0] += v;
-    a.byCustomer.set(d.customer, pair);
+  for (const [currency, e] of ever) {
+    const a = accOf(currency);
+    a.lifetime = e.lifetime;
+    a.everCustomers = e.customers;
+  }
+  for (const r of window) {
+    accOf(r.currency).byCustomer.set(r.customer, [BigInt(r.prev), BigInt(r.now)]);
   }
   for (const p of paid) accOf(p.currency);
 

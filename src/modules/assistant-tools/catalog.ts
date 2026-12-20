@@ -22,6 +22,31 @@ import { queryRecords, type Metric } from "./query";
 import { formatMoney } from "@/platform/currency";
 import { zonedDayString } from "@/platform/timezones";
 
+// Bounded: a call evaluates every path for up to 5,000 rows, so unbounded lists would let one
+// read-only call hold the event loop for seconds (pentest M-M1).
+const whereScalar = z.union([z.string().max(200), z.number(), z.boolean(), z.null()]);
+const whereList = z.array(whereScalar).max(100);
+const whereSchema = z
+  .record(
+    z.string().max(80),
+    z.union([
+      whereScalar,
+      whereList,
+      z
+        .object({
+          in: whereList.optional(),
+          not_in: whereList.optional(),
+          gt: z.union([z.number(), z.string().max(200)]).optional(),
+          gte: z.union([z.number(), z.string().max(200)]).optional(),
+          lt: z.union([z.number(), z.string().max(200)]).optional(),
+          lte: z.union([z.number(), z.string().max(200)]).optional(),
+          contains: z.string().max(200).optional(),
+          is_present: z.boolean().optional(),
+        })
+        .strict(),
+    ]),
+  )
+  .refine((w) => Object.keys(w).length <= 20, { message: "where takes at most 20 paths" });
 export interface ToolBusiness {
   id: string;
   name: string;
@@ -1428,8 +1453,7 @@ export const TOOLS: ToolDef[] = [
         .boolean()
         .optional()
         .describe("Join each row's customer (name, email) and how they pay, as payer."),
-      where: z
-        .record(z.string().max(80), z.unknown())
+      where: whereSchema
         .optional()
         .describe(
           'Keep rows where each dot path matches: a value (strings compare without case), a list (one of), or {in, not_in, gt, gte, lt, lte, contains, is_present}. Example: {"payer.pays_with.type": "paypal", "amount_due_minor": {"gt": 0}}.',

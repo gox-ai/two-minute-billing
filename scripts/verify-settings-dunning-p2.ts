@@ -528,6 +528,161 @@ const endAction = (subscription: string, extra: Record<string, unknown> = {}) =>
   );
 }
 
+// ── 2.17 a late payment undoes the end action dunning applied ────────────────────────
+{
+  const restore = (subscription: string) => endAction(subscription, { on_late_payment: "restore" });
+  const waitFor = async (fn: () => Promise<boolean>) => {
+    for (let i = 0; i < 60; i++) {
+      if (await fn()) return true;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return false;
+  };
+  // The undo runs after the paying transaction commits, so the checks wait for it.
+  const pay = (sub: { businessId: string }, inv: { publicId: string }) =>
+    recordOfflinePayment({
+      organizationId: orgId,
+      businessId: sub.businessId,
+      invoicePublicId: inv.publicId,
+    });
+
+  const term = await exhausted(await newBiz(restore("cancel_at_term_end")));
+  check(
+    "late payment: dunning marks the term-end cancel it scheduled",
+    term.sub.dunningEndAction?.action === "cancel_at_term_end" &&
+      term.sub.dunningEndAction.invoice_id === term.inv.id &&
+      term.sub.cancelReason === "not_paid",
+    JSON.stringify(term.sub.dunningEndAction),
+  );
+  await pay(term.sub, term.inv);
+  const termUndone = await waitFor(
+    async () => (await subRow(term.sub.id)).cancelAtPeriodEnd === false,
+  );
+  const termAfter = await subRow(term.sub.id);
+  check(
+    "late payment + restore: term-end cancel removed, reason cleared, marker cleared",
+    termUndone &&
+      termAfter.status === "active" &&
+      termAfter.cancelReason === null &&
+      termAfter.dunningEndAction === null,
+    `atEnd=${termAfter.cancelAtPeriodEnd} reason=${termAfter.cancelReason}`,
+  );
+
+  const pz = await exhausted(await newBiz(restore("pause")));
+  check(
+    "late payment: dunning marks the pause it applied",
+    pz.sub.dunningEndAction?.action === "pause",
+  );
+  await pay(pz.sub, pz.inv);
+  const pzUndone = await waitFor(async () => (await subRow(pz.sub.id)).status === "active");
+  check(
+    "late payment + restore: paused subscription resumed, marker cleared",
+    pzUndone && (await subRow(pz.sub.id)).dunningEndAction === null,
+  );
+
+  const stopOn = await exhausted(await newBiz(restore("stop_charging")), (subId) =>
+    systemDb
+      .update(subscriptions)
+      .set({ autoCollection: "on" })
+      .where(eq(subscriptions.id, subId))
+      .then(() => undefined),
+  );
+  check(
+    "late payment: stop charging stores the earlier auto-collection value",
+    stopOn.sub.dunningEndAction?.prev_auto_collection === "on" &&
+      stopOn.sub.autoCollection === "off",
+  );
+  await pay(stopOn.sub, stopOn.inv);
+  const stopUndone = await waitFor(
+    async () => (await subRow(stopOn.sub.id)).autoCollection === "on",
+  );
+  check(
+    "late payment + restore: auto-collection returns to the earlier value",
+    stopUndone && (await subRow(stopOn.sub.id)).dunningEndAction === null,
+  );
+  const stopInherit = await exhausted(await newBiz(restore("stop_charging")));
+  await pay(stopInherit.sub, stopInherit.inv);
+  const inheritUndone = await waitFor(
+    async () => (await subRow(stopInherit.sub.id)).autoCollection === null,
+  );
+  check("late payment + restore: an inherited auto-collection returns to inherit", inheritUndone);
+
+  const keepIt = await exhausted(
+    await newBiz(endAction("cancel_at_term_end", { on_late_payment: "keep" })),
+  );
+  await pay(keepIt.sub, keepIt.inv);
+  await new Promise((r) => setTimeout(r, 1500));
+  check(
+    "late payment + keep: the end action stays",
+    (await subRow(keepIt.sub.id)).cancelAtPeriodEnd === true,
+  );
+
+  const operator = await exhausted(await newBiz(restore("cancel_at_term_end")), (subId) =>
+    systemDb
+      .update(subscriptions)
+      .set({ cancelAtPeriodEnd: true, cancelReason: "not_paid" })
+      .where(eq(subscriptions.id, subId))
+      .then(() => undefined),
+  );
+  check(
+    "late payment: an operator's term-end cancel is not marked",
+    operator.sub.dunningEndAction === null,
+  );
+  await pay(operator.sub, operator.inv);
+  await new Promise((r) => setTimeout(r, 1500));
+  check(
+    "late payment + restore: an operator's term-end cancel stays",
+    (await subRow(operator.sub.id)).cancelAtPeriodEnd === true,
+  );
+
+  const two = await exhausted(await newBiz(restore("cancel_at_term_end")));
+  const second = await createInvoiceFromLines({
+    organizationId: orgId,
+    businessId: two.sub.businessId,
+    customerId: two.c.id,
+    subscriptionId: two.sub.id,
+    currency: "USD",
+    lines: [{ description: "Term 2", amountMinor: 1000n, kind: "one_time" }],
+    collect: false,
+    subscription: two.sub,
+  });
+  await systemDb
+    .update(invoices)
+    .set({ status: "not_paid", dunningStatus: "exhausted" })
+    .where(eq(invoices.id, second.invoice.id));
+  await pay(two.sub, two.inv);
+  await new Promise((r) => setTimeout(r, 1500));
+  check(
+    "late payment + restore: another exhausted invoice keeps the end action",
+    (await subRow(two.sub.id)).cancelAtPeriodEnd === true,
+  );
+  await recordOfflinePayment({
+    organizationId: orgId,
+    businessId: two.sub.businessId,
+    invoicePublicId: second.invoice.publicId,
+  });
+  const twoUndone = await waitFor(
+    async () => (await subRow(two.sub.id)).cancelAtPeriodEnd === false,
+  );
+  check(
+    "late payment + restore: paying the last exhausted invoice undoes the end action",
+    twoUndone && (await subRow(two.sub.id)).dunningEndAction === null,
+  );
+
+  const manual = await exhausted(await newBiz(restore("cancel_at_term_end")));
+  const { removeScheduledCancellation } = await import("@/modules/subscriptions/service");
+  await removeScheduledCancellation({
+    organizationId: orgId,
+    businessId: manual.sub.businessId,
+    subscriptionId: manual.sub.id,
+  });
+  const manualAfter = await subRow(manual.sub.id);
+  check(
+    "removing the scheduled cancel by hand clears the marker and the cancel reason",
+    manualAfter.dunningEndAction === null && manualAfter.cancelReason === null,
+  );
+}
+
 // ── 2.48 plan policies ───────────────────────────────────────────────────────────────
 {
   const b = await newBiz({ dunningConfig: { retries: [{ after_days: 2 }] } });

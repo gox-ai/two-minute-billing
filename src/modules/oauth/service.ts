@@ -25,6 +25,7 @@ import {
 } from "@db/schema";
 import { createApiKey, revokeApiKey, type AuthContext } from "@/modules/tenancy/service";
 import { PERMISSIONS, type KeyPermissionMap } from "@/modules/auth/permissions";
+import { livePermissionsOf } from "@/modules/auth/service";
 
 const log = createLogger("oauth");
 
@@ -296,7 +297,7 @@ export function readMapFor(memberPermissions: Iterable<string>): KeyPermissionMa
   for (const p of PERMISSIONS) {
     if (p.mode === "read" && !p.operatorOnly && held.has(p.key)) map[p.resource] = "read";
   }
-  map.mcp = "read";
+  if (held.has("mcp:use")) map.mcp = "read";
   return map;
 }
 
@@ -493,6 +494,13 @@ export async function refreshTokens(input: { refresh_token?: string; client_id?:
   if (row.expiresAt.getTime() < Date.now() || row.grant.revokedAt) {
     throw new OAuthError("invalid_grant", "The refresh token expired or the grant was revoked.");
   }
+  if (!(await livePermissionsOf(org, row.grant.userId))) {
+    await revokeGrant(org, row.grantId);
+    throw new OAuthError(
+      "invalid_grant",
+      "The person who connected this app is no longer a member.",
+    );
+  }
   if (!(await consumeOnce(org, row.id))) {
     await revokeGrant(org, row.grantId);
     throw new OAuthError("invalid_grant", "The refresh token was already used.");
@@ -530,6 +538,7 @@ export async function authenticateOAuthAccess(raw: string): Promise<OAuthAccess 
       organization: organizations,
       apiKey: apiKeys,
       businessPublicId: businesses.publicId,
+      userId: oauthGrants.userId,
     })
     .from(oauthTokens)
     .innerJoin(oauthGrants, eq(oauthTokens.grantId, oauthGrants.id))
@@ -547,6 +556,9 @@ export async function authenticateOAuthAccess(raw: string): Promise<OAuthAccess 
     )
     .limit(1);
   if (!row) return null;
+  // The member as they stand now: removed → no access; a narrower role → narrower reads.
+  const delegated = await livePermissionsOf(row.organization.id, row.userId);
+  if (!delegated) return null;
   return {
     businessPublicId: row.businessPublicId,
     ctx: {
@@ -557,6 +569,7 @@ export async function authenticateOAuthAccess(raw: string): Promise<OAuthAccess 
       apiKeyKind: row.apiKey.kind as AuthContext["apiKeyKind"],
       apiKeyScope: row.apiKey.scope as AuthContext["apiKeyScope"],
       apiKeyPermissions: row.apiKey.permissions ?? null,
+      delegatedPermissions: delegated,
     },
   };
 }

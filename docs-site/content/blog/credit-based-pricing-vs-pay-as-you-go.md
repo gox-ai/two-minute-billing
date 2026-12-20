@@ -3,6 +3,7 @@ title: "Credit-based pricing vs pay-as-you-go: how to choose"
 seoTitle: "Credit-based pricing vs pay-as-you-go"
 description: "Pay-as-you-go vs prepaid, worked through one customer's month: pack discounts, rollover, running out of credit, and how ASC 606 treats unused credit."
 date: "2026-11-09"
+updated: "2026-12-12"
 category: Pricing and proration
 type: Guide
 draft: false
@@ -31,8 +32,10 @@ bridge:
 sources:
   - title: "FASB, Accounting Standards Update 2014-09, Revenue from Contracts with Customers (Topic 606), Section A, paragraphs 606-10-55-46 to 55-49 (customers' unexercised rights)"
     url: "https://storage.fasb.org/ASU%202014-09_Section%20A.pdf"
-    checked: "2026-11-02"
+    checked: "2026-12-12"
 ---
+
+Credit-based pricing means the customer pays first and spends a balance of credits as they use your product. Pay-as-you-go means they use your product first and pay at the end of the period for what they used. Choose credits when you need cash before usage and customers want a spending cap; choose pay-as-you-go when customers expect an invoice and must never be stopped mid-task. Many products combine the two.
 
 ::in-short
 - With credit-based pricing, the customer pays first and spends a balance as they use your product. With pay-as-you-go, they use first and pay at the end of the period.
@@ -72,6 +75,10 @@ The main difference is timing. With credit-based pricing the customer pays befor
 | What happens at zero | You choose: stop, overdraft or bill later | Nothing; usage keeps billing |
 | Unused value | Credit left on the balance, which can expire | None |
 | What the customer has to understand | What one credit buys | Your rates per unit |
+
+### Is pay-per-use the same as pay-as-you-go?
+
+Yes, in practice. Both names describe a price per unit of usage, billed after the usage, with no commitment up front. Some writers use "pay-per-use" for a price on each single action, such as $0.05 per document, and "pay-as-you-go" for the whole model of billing usage at the end of the period. The billing works the same way in both cases: you measure the usage, price it at your rates and put it on the next invoice.
 
 ## How does the same month look under each model?
 
@@ -168,4 +175,35 @@ Choose pay-as-you-go when:
 - stopping a customer mid-task would hurt more than the risk of an unpaid bill;
 - you want the simplest possible price page: one rate per unit.
 
-Many products use both. A plan includes credit each month, and usage beyond it bills at the end of the month at a rate card. For example, the $49 plan above includes 5,000 credits. A customer who uses 6,200 credits in a month pays $49 plus 1,200 × $0.01 = $12.00 on the next invoice, $61.00 in all. The customer gets a predictable base, and you never have to refuse work.
+## What is hybrid pricing with credits and overage?
+
+Hybrid pricing combines the two models: a plan includes credit each month, and usage beyond it bills at the end of the month at your rate card. It suits AI products well, because it gives the customer a predictable base and never forces you to refuse work.
+
+A hybrid plan has three parts:
+
+1. **A fixed monthly price**, for example $49, billed in advance like any [subscription](/product/subscriptions).
+2. **Included credit**, for example 5,000 credits a month, with the rollover rule you chose above.
+3. **An overage rate** for usage beyond the included credit, for example $0.01 per credit, billed in arrears on the next invoice.
+
+Here is one month on that plan, for three customers:
+
+| Credits used in the month | Included | Overage | Invoice for the month |
+|---|---|---|---|
+| 3,800 | 3,800 | 0 | $49.00 (1,200 credits left for the rollover rule) |
+| 5,000 | 5,000 | 0 | $49.00 |
+| 6,200 | 5,000 | 1,200 × $0.01 = $12.00 | $49.00 + $12.00 = $61.00 |
+
+Two choices decide how a hybrid plan feels. First, the overage rate: price it at or above your normal rate, so the plan stays the better deal. Second, the warning: tell the customer when the included credit is almost used, so the overage on the invoice is not a surprise. A customer who expects to go over every month can buy a credit pack at a discount instead, if you sell one.
+
+## What other pricing models are there?
+
+Credits and pay-as-you-go are two of several ways to price a subscription product, and each is charged through [recurring billing](/blog/recurring-billing). Six common ones:
+
+- **Flat rate:** one price for the plan, whatever the usage.
+- **Per seat:** a price for each user.
+- **Tiered:** a price per unit that changes as usage crosses set levels.
+- **Pay-as-you-go:** a price per unit, billed after the usage.
+- **Credits:** a prepaid balance spent as the customer uses the product.
+- **Hybrid:** a plan with included usage or credit, plus overage.
+
+For an AI product, the choice usually comes down to the last three, because your own cost changes with every request. The AI pricing models post linked above covers that cost side, and [AI billing in Two Minute Billing](/solutions/ai-billing) shows how credits, rate cards and overage are billed.

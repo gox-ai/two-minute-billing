@@ -61,7 +61,7 @@ import {
 } from "./exchange-rate";
 import { billingModeFor } from "@/modules/subscriptions/billing-mode";
 import { publicId } from "@/platform/ids";
-import { currentChannel } from "@/platform/event-context";
+import { currentChannel, currentEventContext } from "@/platform/event-context";
 import { withSpan } from "@/platform/trace";
 import { activeClockPin, businessNow, businessWallClock, stampNow } from "@/platform/clock";
 import { postEntries } from "@/modules/ledger/service";
@@ -271,6 +271,7 @@ import { applyPlanCredits, grantPlanCycle, settlePlanCycles } from "@/modules/cr
 import { ensureCreditWindows } from "@/modules/credits/credit-clock";
 import { withGrantSlices } from "@/modules/credits/slices";
 import {
+  hasCreditUsage,
   insertCreditUsageLines,
   settleCustomerCreditUsage,
 } from "@/modules/credits/usage-settlement";
@@ -2833,89 +2834,43 @@ export async function commitSubscriptionPeriodInvoice(
     // therefore the one that matters most: the manual-invoice path goes through
     // `insertLines`, and covering only that left every RENEWAL invoice uncoded.
     const billTaxCodes = lines.length > 0 ? await resolveLineTaxCodes(tx, businessId, lines) : [];
-    const insertedLines =
-      lines.length > 0
-        ? await tx
-            .insert(invoiceLineItems)
-            .values(
-              lines.map((l, i) => ({
-                organizationId,
-                businessId,
-                invoiceId: inv!.id,
-                publicId: publicId("il"),
-                description: l.description,
-                priceId: l.priceId,
-                quantity: l.quantity,
-                unitAmountMinor: l.unitAmountMinor,
-                amountMinor: l.amountMinor,
-                // `line_items[].discount_amount` — BOTH stages, since document-level
-                // discounts are attributed to lines too. Only the item-level part is inside
-                // `subtotalMinor` above; this column is for display and reconciliation.
-                discountMinor:
-                  (plan.discStack.lineDiscountByIndex[i] ?? 0n) +
-                  (plan.discStack.invoiceLevelByIndex[i] ?? 0n),
-                kind: l.kind,
-                taxCode: billTaxCodes[i] ?? null,
-                periodStart: l.periodStart,
-                periodEnd: l.periodEnd,
-                rating: l.rating ?? null,
-                adjustment: l.adjustment ?? null,
-                quantityDecimal: l.quantityDecimal ?? null,
-                unitAmountDecimal: l.unitAmountDecimal ?? null,
-                costMinor: l.costBasis ? (l.costMinor ?? null) : null,
-                costBasis: l.costBasis ?? null,
-              })),
-            )
-            .returning({ id: invoiceLineItems.id, amountMinor: invoiceLineItems.amountMinor })
-        : [];
-    // Information lines: usage that credits paid, zero amount. Period invoices only.
-    if (!plan.purpose)
-      await insertCreditUsageLines(tx, {
-        organizationId,
-        businessId,
-        customerId: subscription.customerId,
-        subscriptionId: subscription.id,
-        subscriptionStart: subscription.startedAt ?? subscription.createdAt,
-        invoiceId: inv!.id,
-        periodStart: plan.periodStart,
-      });
-    // Meter lines: advance each billing pointer and record recurring levels, atomically with
-    // the invoice. A rollback leaves the pointer where it was, so nothing is lost.
-    if (plan.meterCommit)
-      await commitMeterRating(tx, { organizationId, businessId, ...plan.meterCommit });
-    // `line_item_discounts[]`: the (line, coupon, stage) attribution. Inserted from
-    // the SAME `insertedLines` order the values above were built from, which is the only
-    // thing tying `share.lineIndex` back to a real row id.
-    if (plan.discStack.shares.length > 0 && insertedLines.length > 0) {
-      await tx.insert(invoiceLineDiscounts).values(
-        plan.discStack.shares
-          .filter((s) => insertedLines[s.lineIndex] != null)
-          .map((s) => ({
-            organizationId,
-            businessId,
-            invoiceId: inv!.id,
-            invoiceLineItemId: insertedLines[s.lineIndex]!.id,
-            appliedCouponId: s.appliedCouponId,
-            label: s.label,
-            scope: s.scope,
-            amountMinor: s.amountMinor,
-          })),
-      );
-    }
+    const supplyRows = lines.map((l, i) => ({
+      organizationId,
+      businessId,
+      invoiceId: inv!.id,
+      publicId: publicId("il"),
+      description: l.description,
+      priceId: l.priceId,
+      quantity: l.quantity,
+      unitAmountMinor: l.unitAmountMinor,
+      amountMinor: l.amountMinor,
+      // `line_items[].discount_amount` — BOTH stages, since document-level
+      // discounts are attributed to lines too. Only the item-level part is inside
+      // `subtotalMinor` above; this column is for display and reconciliation.
+      discountMinor:
+        (plan.discStack.lineDiscountByIndex[i] ?? 0n) +
+        (plan.discStack.invoiceLevelByIndex[i] ?? 0n),
+      kind: l.kind,
+      taxCode: billTaxCodes[i] ?? null,
+      periodStart: l.periodStart,
+      periodEnd: l.periodEnd,
+      rating: l.rating ?? null,
+      adjustment: l.adjustment ?? null,
+      quantityDecimal: l.quantityDecimal ?? null,
+      unitAmountDecimal: l.unitAmountDecimal ?? null,
+      costMinor: l.costBasis ? (l.costMinor ?? null) : null,
+      costBasis: l.costBasis ?? null,
+    }));
+    // The summary lines below the supply lines, in document order: discounts, tax, rounding.
+    const summaryRows: Array<typeof invoiceLineItems.$inferInsert> = [];
     // One discount line PER coupon that actually discounted, shown separately —
     // but for its DOCUMENT-LEVEL portion only. The item-level portion is already inside
     // `subtotalMinor` (0169), so a line for the full `discountMinor` would subtract it a
     // second time and the invoice would not add up. A coupon can straddle both stages, so
     // this is a per-row amount and not a filter on the coupon's `applyOn`.
-    //
-    // ⚠️ REDEMPTION IS NOT GATED ON THAT LINE EXISTING. A redemption counts whenever the
-    // coupon reduced the bill, which an item-level-only coupon does without producing any
-    // line here — so `consumeDiscount` runs over `discountRows` (discountMinor > 0), not
-    // over the rows that got a line. Gating it would let a `once` item-level coupon
-    // discount every renewal forever.
     for (const row of discountRows) {
       if (row.documentLevelMinor > 0n) {
-        await tx.insert(invoiceLineItems).values({
+        summaryRows.push({
           organizationId,
           businessId,
           invoiceId: inv!.id,
@@ -2931,12 +2886,6 @@ export async function commitSubscriptionPeriodInvoice(
           periodEnd: plan.periodEnd,
         });
       }
-      // 0247. This invoice bills `plan.periodStart`, so that is the period whose
-      // allowance it drew from and the period it spends.
-      await settlePeriodDiscount(tx, row.appliedCouponId, {
-        periodStart: plan.periodStart,
-        appliedMinor: row.discountMinor,
-      });
     }
     // Additive (exclusive) tax is shown as synthetic tax line items — ONE PER
     // COMPONENT, because an India GST invoice must show CGST and SGST/UTGST separately.
@@ -2965,7 +2914,7 @@ export async function commitSubscriptionPeriodInvoice(
         // A component whose charges and reversals cancel exactly owes nothing and gets no
         // line; a component with a net amount gets one, whatever its sign.
         if (c.amountMinor === 0n) continue;
-        await tx.insert(invoiceLineItems).values({
+        summaryRows.push({
           organizationId,
           businessId,
           invoiceId: inv!.id,
@@ -2983,7 +2932,7 @@ export async function commitSubscriptionPeriodInvoice(
     }
     // Round-off line (E6): shows the ±delta that rounded the total to a whole unit.
     if (roundingDelta !== 0n) {
-      await tx.insert(invoiceLineItems).values({
+      summaryRows.push({
         organizationId,
         businessId,
         invoiceId: inv!.id,
@@ -2998,6 +2947,68 @@ export async function commitSubscriptionPeriodInvoice(
         periodEnd: plan.periodEnd,
       });
     }
+    // Information lines (usage that credits paid, zero amount; period invoices only) sit
+    // between the supply and summary lines. Without them, all lines go in one statement.
+    const creditUsage = !plan.purpose && (await hasCreditUsage(tx, subscription.customerId));
+    const firstRows = creditUsage ? supplyRows : [...supplyRows, ...summaryRows];
+    const insertedLines =
+      firstRows.length > 0
+        ? (
+            await tx
+              .insert(invoiceLineItems)
+              .values(firstRows)
+              .returning({ id: invoiceLineItems.id, amountMinor: invoiceLineItems.amountMinor })
+          ).slice(0, supplyRows.length)
+        : [];
+    if (creditUsage)
+      await insertCreditUsageLines(tx, {
+        organizationId,
+        businessId,
+        customerId: subscription.customerId,
+        subscriptionId: subscription.id,
+        subscriptionStart: subscription.startedAt ?? subscription.createdAt,
+        invoiceId: inv!.id,
+        periodStart: plan.periodStart,
+        anyUsage: true,
+      });
+    // Meter lines: advance each billing pointer and record recurring levels, atomically with
+    // the invoice. A rollback leaves the pointer where it was, so nothing is lost.
+    if (plan.meterCommit)
+      await commitMeterRating(tx, { organizationId, businessId, ...plan.meterCommit });
+    // `line_item_discounts[]`: the (line, coupon, stage) attribution. Inserted from
+    // the SAME `insertedLines` order the values above were built from, which is the only
+    // thing tying `share.lineIndex` back to a real row id.
+    if (plan.discStack.shares.length > 0 && insertedLines.length > 0) {
+      await tx.insert(invoiceLineDiscounts).values(
+        plan.discStack.shares
+          .filter((s) => insertedLines[s.lineIndex] != null)
+          .map((s) => ({
+            organizationId,
+            businessId,
+            invoiceId: inv!.id,
+            invoiceLineItemId: insertedLines[s.lineIndex]!.id,
+            appliedCouponId: s.appliedCouponId,
+            label: s.label,
+            scope: s.scope,
+            amountMinor: s.amountMinor,
+          })),
+      );
+    }
+    // ⚠️ REDEMPTION IS NOT GATED ON A DISCOUNT LINE EXISTING. A redemption counts whenever the
+    // coupon reduced the bill, which an item-level-only coupon does without producing any
+    // line above — so `consumeDiscount` runs over `discountRows` (discountMinor > 0), not
+    // over the rows that got a line. Gating it would let a `once` item-level coupon
+    // discount every renewal forever.
+    for (const row of discountRows) {
+      // 0247. This invoice bills `plan.periodStart`, so that is the period whose
+      // allowance it drew from and the period it spends.
+      await settlePeriodDiscount(tx, row.appliedCouponId, {
+        periodStart: plan.periodStart,
+        appliedMinor: row.discountMinor,
+      });
+    }
+    if (creditUsage && summaryRows.length > 0)
+      await tx.insert(invoiceLineItems).values(summaryRows);
     // Per-line tax breakdown. computeInvoiceTax keyed rows by line index (as string);
     // map those back to the inserted line-item ids (insertedLines is in `lines` order).
     if (invoiceTax.rows.length > 0) {
@@ -3420,6 +3431,7 @@ export async function commitSubscriptionPeriodInvoice(
           subscription,
           periodStart: plan.heldClose.windowEnd,
           periodEnd: plan.periodEnd,
+          customerLocked: true,
         });
       await activatePaidCreditGrants(tx, { organizationId, invoiceId: inv!.id });
     } else if (plan.purpose !== "late_usage" && isOwnTermInvoice(plan, subscription))
@@ -3430,6 +3442,8 @@ export async function commitSubscriptionPeriodInvoice(
         periodStart: plan.periodStart,
         periodEnd: plan.periodEnd,
         invoiceId: inv!.id,
+        // Taken at the top of this transaction.
+        customerLocked: true,
       });
     if (opts.afterInvoice) await opts.afterInvoice(tx);
     return { inv: inv!, prepaidPayment, deferNumber };
@@ -5198,6 +5212,21 @@ export class CollectionDeferredError extends CollectionInFlightError {
 }
 
 /**
+ * The gateway account's shared limit (`gateway/account-limit.ts`) had no slot, so a clock
+ * collection was deferred: nothing booked, `next_attempt_at` (and the collect pump's lease)
+ * set to `until`. A {@link CollectionDeferredError}, so every caller treats it as one.
+ */
+export class GatewayBusyError extends CollectionDeferredError {
+  constructor(invoicePublicId: string, until: Date) {
+    super(invoicePublicId, until, new Date());
+    this.message =
+      "The payment gateway is busy. We will collect this invoice automatically in a few seconds. " +
+      "You do not need to do anything.";
+    this.name = "GatewayBusyError";
+  }
+}
+
+/**
  * Take the invoice's collection claim, or report that someone else holds it.
  *
  * The conditional UPDATE is the whole mechanism: Postgres serialises the two writers on
@@ -5970,6 +5999,8 @@ async function collectClaimedInvoice(input: {
       // Clock and operator collections alike: no buyer present.
       initiator: { by: "merchant", recurring: invoice.subscriptionId != null },
       ...(invoiceDueDay ? { invoiceDueDate: invoiceDueDay } : {}),
+      // The clock collects again later, so a busy gateway account defers it, not overruns it.
+      deferWhenBusy: !input.manualAttempt && currentEventContext()?.actor === "billing_clock",
     });
 
   type Attempt = ChargeAttempt;
@@ -6487,6 +6518,26 @@ async function collectClaimedInvoice(input: {
       // Waiting out a gateway pre-debit notice: nothing reached the gateway, so nothing
       // is booked. The primary defers the whole invoice; a backup yields to the next
       // candidate, or hands the governing decline back when it was the last one.
+      if (i === 0 && a.gatewayBusy) {
+        // The account's shared limit is full: try again shortly. The collect pump's own lease
+        // moves too, so the pump (not the due pass) takes it back.
+        const until = a.deferredUntil;
+        await withTenant(organizationId, (tx) =>
+          tx
+            .update(invoices)
+            .set({
+              nextAttemptAt: until,
+              collectDueAt: sql`case when ${invoices.collectDueAt} is not null then ${until.toISOString()}::timestamptz end`,
+            })
+            .where(eq(invoices.id, invoice.id)),
+        );
+        log.info("collection deferred: the gateway account is at its limit", {
+          event: "collection_deferred_gateway_busy",
+          invoice: invoice.publicId,
+          until: until.toISOString(),
+        });
+        throw new GatewayBusyError(invoice.publicId, until);
+      }
       if (i === 0) {
         await withTenant(organizationId, (tx) =>
           tx
@@ -7063,6 +7114,7 @@ async function recordFailedPayment(input: {
             rail: paymentMethods.mandateRail,
             type: paymentMethods.type,
             issuerCountry: paymentMethods.issuerCountry,
+            issuedInIndia: paymentMethods.issuedInIndia,
             issuerZones: countries.timezones,
           })
           .from(paymentMethods)
@@ -7108,6 +7160,7 @@ async function recordFailedPayment(input: {
       // non-mandate instrument — those are uncapped.
       mandateRail: failedRail,
       issuerCountry: failedRailRow?.issuerCountry ?? null,
+      issuedInIndia: failedRailRow?.issuedInIndia ?? null,
       adaptiveTiming: dunningCfg.adaptiveTiming,
       timezone: bizDunning?.timezone ?? null,
       issuerZones: failedIssuerZones,

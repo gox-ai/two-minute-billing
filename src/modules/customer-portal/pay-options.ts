@@ -78,6 +78,11 @@ export interface NewPayOption {
     checked: boolean;
     text: string;
     text_version: string;
+    /**
+     * Card brands this gateway cannot save for automatic payments (Razorpay: `amex`). A
+     * buyer with one pays without saving, so `always` is offered as a box on such a row.
+     */
+    cannot_save_brands?: string[];
   } | null;
 }
 
@@ -248,8 +253,14 @@ export async function payOptionsFor(input: {
       return null;
     }
     if (!savesOn.includes(method)) return null;
+    const cannot =
+      method === "card" && acc
+        ? [...(resolveAdapter(acc).capabilities.cardBrandsWithoutAutopay ?? [])]
+        : [];
     return {
-      mode: input.saveNewMethod,
+      // A card that cannot be saved must still be able to pay: the buyer can clear the box.
+      mode: cannot.length > 0 ? "offer" : input.saveNewMethod,
+      ...(cannot.length > 0 ? { cannot_save_brands: cannot } : {}),
       checked: input.saveNewMethod === "always" || !hasWorking,
       text: onFileConsentText(input.businessName),
       text_version: ON_FILE_CONSENT_TEXT_VERSION,

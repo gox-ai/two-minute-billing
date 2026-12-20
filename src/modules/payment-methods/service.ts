@@ -1,7 +1,7 @@
 import { stampNow } from "@/platform/clock";
 import { credentialsChanged } from "./credentials";
 import { decidePaymentSourceExpiry } from "./sweep";
-import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { withTenant, type Tx } from "@/platform/db";
 import { writeAuditLog } from "@/modules/audit/service";
 import { publicId } from "@/platform/ids";
@@ -1078,6 +1078,9 @@ export async function persistVaultedPaymentMethod(input: {
         .update(paymentMethods)
         .set({
           providerPaymentMethodId: vaulted.providerPaymentMethodId,
+          // A token belongs to one gateway customer: the new token with the old customer
+          // (an imported card re-added under a fresh one) is refused on every charge.
+          providerCustomerId,
           metadata: {
             ...((sameCard.metadata as object | null) ?? {}),
             superseded_tokens: superseded,
@@ -1096,7 +1099,11 @@ export async function persistVaultedPaymentMethod(input: {
     const existingOrSameCard =
       existing ??
       (sameCard
-        ? { ...sameCard, providerPaymentMethodId: vaulted.providerPaymentMethodId }
+        ? {
+            ...sameCard,
+            providerPaymentMethodId: vaulted.providerPaymentMethodId,
+            providerCustomerId,
+          }
         : undefined);
     if (existingOrSameCard) {
       const existing = existingOrSameCard;
@@ -1123,6 +1130,7 @@ export async function persistVaultedPaymentMethod(input: {
           // fact an earlier read established — same `?? existing` rule as the fields
           // above, and the reason these are nullable-means-unknown throughout.
           issuerCountry: vaulted.display.issuerCountry ?? existing.issuerCountry,
+          issuedInIndia: vaulted.display.issuedInIndia ?? existing.issuedInIndia,
           supportsInternational:
             vaulted.display.supportsInternational ?? existing.supportsInternational,
           instrumentSubType: vaulted.display.instrumentSubType ?? existing.instrumentSubType,
@@ -1188,6 +1196,7 @@ export async function persistVaultedPaymentMethod(input: {
         // India": `debitNeedsBuyerAuthentication` only lets a KNOWN foreign issuer
         // suppress a claim, so an unmapped rail keeps its previous behaviour.
         issuerCountry: vaulted.display.issuerCountry ?? null,
+        issuedInIndia: vaulted.display.issuedInIndia ?? null,
         supportsInternational: vaulted.display.supportsInternational ?? null,
         instrumentSubType: vaulted.display.instrumentSubType ?? null,
         supportsRecurring: vaulted.display.supportsRecurring ?? null,
@@ -1358,7 +1367,32 @@ export async function persistVaultedPaymentMethod(input: {
       ...(vaulted.setupAuthCharge.firstCharge ? { firstCharge: true } : {}),
     });
   }
+  await restoreAutopay(input.organizationId, input.customer.id);
   return pm;
+}
+
+/**
+ * A saved method can pay automatically, so subscriptions that renewed by invoice only because
+ * the card could not (`autopay_unavailable_brand`) collect automatically again.
+ */
+async function restoreAutopay(organizationId: string, customerId: string): Promise<void> {
+  const restored = await withTenant(organizationId, (tx) =>
+    tx
+      .update(subscriptions)
+      .set({ autoCollection: null, autopayUnavailableBrand: null, updatedAt: new Date() })
+      .where(
+        and(
+          eq(subscriptions.customerId, customerId),
+          isNotNull(subscriptions.autopayUnavailableBrand),
+        ),
+      )
+      .returning({ publicId: subscriptions.publicId }),
+  );
+  if (restored.length > 0)
+    log.log("automatic collection restored by a new payment method", {
+      event: "autopay_restored",
+      subscriptions: restored.map((r) => r.publicId),
+    });
 }
 
 /** Config errors the API maps to 400 (no gateway account / bad reference). */

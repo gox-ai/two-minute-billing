@@ -8,8 +8,8 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { apiPost, apiWrite, apiPatch } from "@/lib/api";
-import { requirePermission } from "@/lib/session";
+import { apiGet, apiPost, apiWrite, apiPatch } from "@/lib/api";
+import { allows, requirePermission } from "@/lib/session";
 import { actionOk, actionError, parseForm, type ActionResult } from "@/lib/action-result";
 import { assertUtc, optUtcDateTime, utcDateTime } from "@/lib/zod-utc";
 import { fmtDate, fmtDateTime } from "@/lib/format-date";
@@ -18,6 +18,7 @@ import { checkMetadata } from "@/lib/metadata-form";
 import type {
   CancelEstimate,
   ChangeEstimate,
+  StaffRetentionOffers,
   SubscriptionChangeLine,
 } from "@/lib/api/subscriptions";
 
@@ -1258,4 +1259,45 @@ export async function createRestartLinkFromSelectionAction(
     ...(coupons.length > 0 ? { coupons } : {}),
     ...(replace_coupons ? { replace_coupon_list: true } : {}),
   });
+}
+
+/** Offers the customer would see for this reason. A failure returns none; it never blocks a cancel. */
+export async function loadRetentionOffersAction(
+  biz: string,
+  sub: string,
+  reason: string,
+): Promise<StaffRetentionOffers | null> {
+  const user = await requirePermission("subscriptions:lifecycle", "ops");
+  // Taking an offer changes the subscription (pause, plan, discount): offer none to a member
+  // who could not take one.
+  if (!allows(user, "subscriptions:manage", "ops")) return null;
+  if (!biz || !sub) return null;
+  const q = reason ? `?reason_code=${encodeURIComponent(reason)}` : "";
+  try {
+    return await apiGet<StaffRetentionOffers>(
+      `/v1/businesses/${biz}/subscriptions/${sub}/retention_offers${q}`,
+    );
+  } catch {
+    return null;
+  }
+}
+
+export async function takeRetentionOfferAction(
+  biz: string,
+  sub: string,
+  offer: "pause" | "downgrade" | "discount" | "contact",
+  months: number | undefined,
+  reason: string,
+): Promise<{ ok: true; starts?: string } | { ok: false; error: string }> {
+  // The route's own key: an offer can change the plan or add a discount.
+  await requirePermission("subscriptions:manage", "ops");
+  const res = await apiPost(`/v1/businesses/${biz}/subscriptions/${sub}/retention_offer`, {
+    offer,
+    ...(months ? { months } : {}),
+    ...(reason ? { reason_code: reason } : {}),
+  });
+  if (!res.ok) return { ok: false, error: res.error ?? "We could not apply the offer." };
+  revalidatePath(subUrl(biz, sub));
+  const data = res.data as { starts?: string } | undefined;
+  return { ok: true, starts: data?.starts };
 }

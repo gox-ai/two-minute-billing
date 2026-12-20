@@ -16,7 +16,11 @@ import { createOrganization, createBusiness } from "@/modules/tenancy/service";
 import { createCustomer } from "@/modules/customers/service";
 import { vaultPaymentMethod } from "@/modules/payment-methods/service";
 import { createProduct, createPrice } from "@/modules/catalog/service";
-import { createSubscription, recomputeSubscriptionMrr } from "@/modules/subscriptions/service";
+import {
+  createSubscription,
+  recomputeSubscriptionMrr,
+  recurringAmountsForSubs,
+} from "@/modules/subscriptions/service";
 import { billSubscriptionPeriod, createInvoiceFromLines } from "@/modules/invoicing/service";
 import { estimateRenewal } from "@/modules/subscriptions/estimate";
 import {
@@ -28,6 +32,8 @@ import {
   CouponError,
   assertCouponCodeMatchesAnItem,
   updateCoupon,
+  couponItemIndexes,
+  couponConstraintRows,
 } from "@/modules/coupons/service";
 import { changeSubscription } from "@/modules/subscriptions/proration";
 import { createFlatTaxRate } from "@/modules/tax/service";
@@ -973,6 +979,38 @@ const checks: Array<[string, boolean]> = [];
   } catch (e) {
     chargeRefused = e instanceof CouponError && /plans and addons only/.test(e.message);
   }
+  // A list page reads item constraints once: same indexes and amounts as a per-coupon read.
+  const pageAmounts = await withTenant(orgId, (tx) =>
+    recurringAmountsForSubs(tx, [ysFresh, monthlySub]),
+  );
+  const [yc50] = await withTenant(orgId, (tx) =>
+    tx.select({ id: coupons.id }).from(coupons).where(eq(coupons.code, "YEARLY50")),
+  );
+  const scopeItems = [
+    { productKind: "plan", productPublicId: annual.publicId, pricePublicId: yearPrice.publicId },
+    { productKind: "plan", productPublicId: "x", pricePublicId: price.publicId },
+  ];
+  const [perCoupon, perPage] = await withTenant(orgId, async (tx) => [
+    await couponItemIndexes(tx, biz.id, [yc50!.id], scopeItems),
+    await couponItemIndexes(tx, biz.id, [yc50!.id], scopeItems, {
+      constraints: await couponConstraintRows(tx, [yc50!.id]),
+      prices: [
+        { id: yearPrice.publicId, interval: "year", count: 1 },
+        { id: price.publicId, interval: "month", count: 1 },
+      ],
+    }),
+  ]);
+  checks.push(
+    [
+      "list page: one constraint read gives the same item indexes ([0])",
+      JSON.stringify([...perCoupon]) === JSON.stringify([...perPage]) &&
+        JSON.stringify(perPage.get(yc50!.id)) === "[0]",
+    ],
+    [
+      "list page: yearly recurring amount nets the period coupon (60000)",
+      pageAmounts.get(ysFresh.id) === 60000n && pageAmounts.get(monthlySub.id) === 10000n,
+    ],
+  );
   console.log(
     `billing period: monthlyRefused=${monthlyRefused} yearlyTotal=${yInv.totalMinor} ` +
       `peekMonthly=${peekMonthly.totalMinor} peekYearly=${peekYearly.totalMinor} chargeRefused=${chargeRefused}`,

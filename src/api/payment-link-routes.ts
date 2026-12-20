@@ -257,9 +257,16 @@ export async function registerPaymentLinkRoutes(app: FastifyInstance) {
           interval: l.price.interval,
           interval_count: l.price.intervalCount,
           model: l.price.model,
+          tiers:
+            l.price.tiers?.map((t) => ({
+              up_to_minor: t.upToMinor,
+              unit_amount_minor: t.unitAmountMinor ?? 0,
+              flat_amount_minor: t.flatAmountMinor ?? 0,
+            })) ?? null,
         },
         assistant_allowance_usd_cents: l.assistantAllowanceUsdCents,
         assistant_credits: l.assistantCredits,
+        limit_minor: l.limitMinor,
       })),
       // Shown with no checkout: the business's own sign-up is the way in.
       display_plans: page.displayPlans.map((p) => ({

@@ -129,6 +129,78 @@ carries the same argument from the browser side.
   attached to a DIFFERENT provider customer.
 
 ## Changelog
+- **2026-12-19** — Restart is offered when auto collection is off: the `manual_collection`
+  reason is gone, because the restart checkout now charges first whatever the setting. The
+  subscription keeps `auto_collection: off` for renewals. Gate: `verify:portal-restart`.
+- **2026-12-17 (0599)** — Follow-up questions in the cancel flow. Each reason in the flow
+  payload carries its `questions`; the page shows them once the customer selects the reason, and
+  a required one blocks the next step. `POST …/cancel` takes `answers` (a map of question key to
+  answer). We check them against the reason's current questions before the cancel: unknown keys
+  dropped, text trimmed to 1000 characters, `yes_no` is `yes` or `no`, a missing required answer
+  is a 400 and nothing cancels. The `cancelled` retention event keeps `answers` (key, label,
+  kind, answer; label as asked). `GET /v1/businesses/:biz/subscriptions/:sub/cancellation_feedback`
+  returns the newest cancel's reason, comment, competitor and answers. An accepted offer carries
+  no answers.
+- **2026-12-16 (fix/portal-links-any-sub-id)** — Task links (`cancel_flow`, `change_plan`,
+  `cancel_subscription`, `pay_invoice`) take any public id, URL-encoded. Imported records keep
+  their source ids, which need not start with `sub_` or `inv_`, and their cancel-flow sessions
+  were refused with `cancel_in_portal` off.
+- **2026-12-15 (fix/security-auth-mediums-2026-12)** — Pentest S-M5, M-M5. A sign-in code
+  request checks the business, answers, then looks up the customer and makes the code after the
+  reply, so the time does not show whether the email is a customer. Up to 3 codes stay live per
+  email (a new request voids only older ones); a wrong guess costs a try on each, and using one
+  ends the rest. Limits count per IP: requests 5 an hour per (email, IP) and 20 per email;
+  verify 15 per (email, business, IP).
+- **2026-12-12** — Portal action `winback` (no object) forwards to `/portal/winback`, the
+  customer's win-back offer alone; it is always on (the offer decides). `GET /portal/v1/winback`,
+  `POST /portal/v1/winback/claim` (`src/api/winback-routes.ts`). `mintRestartSession` takes
+  `coupons` and returns the session `publicId`. Exported for win-back: `currentRecurringMinor`,
+  `couponSummary`, `totalPaidMinor`.
+- **2026-12-12** — Cancel flow offer step: `cancel_flow` returns figures for the card —
+  discount `percent_off`/`amount_off_minor`/`payments`/`free`/`price_minor`/`discounted_minor`/
+  `saving_minor`/`starts_at`, downgrade `current_minor`, and `months_subscribed`, `interval`,
+  `interval_count`, `today`, `timezone`, `note` (session `retention.note`, ≤120). The page leads
+  with one offer ranked by reason category, names at most one other, and tints the card with
+  the business colour. Preview sessions (0577 `portal_sessions.preview`): minted by
+  `POST …/retention_rules/preview_session`, framed by the dashboard origin only; reads pass,
+  `retention_offer` and `cancel` answer `{preview: true}` without acting, every other write is
+  403 `portal_preview`, and nothing is recorded.
+- **2026-12-11** — `storefront_config.cancel_in_portal` (default true). False keeps cancelling
+  in the business's own app: the portal shows no Cancel, the `cancel_subscription` action
+  opens the portal home, and only a session made with `action: "cancel_flow"` may read the
+  cancel flow, take an offer or cancel, and only for the subscription it names
+  (`mayCancelHere`, `cancelFlowSub`). Staff cancels and the rules preview are not gated.
+- **2026-12-10** — `GET /portal/v1/payment_methods/gateways`: each account carries
+  `cards_without_autopay` (brands it takes once only, card rail only) and the envelope the
+  business setting `cards_without_autopay`. Add a payment method shows a note on that card row.
+- **2026-12-10** — Pay now: a card row on a gateway with `cardBrandsWithoutAutopay` carries
+  `save.cannot_save_brands` and is always a box (an `always` business included), so an Amex buyer
+  can pay without saving; `save_method: false` is honored. Subscriptions carry
+  `autopay_unavailable_brand`, and the plan card says the customer pays each invoice.
+- **2026-12-10** — Portal action `cancel_flow` (object: subscription) forwards to `/portal/cancel?sub=`,
+  a page with only the cancel flow (`CancelFlowDialog asPage`), embeddable with
+  `TMB.cancelFlow`. The flow returns reason categories, `competitors` and `copy`; `retention_offer`
+  and `cancel` take `competitor`; the cancel flow records `offers_viewed` with the rule's arm.
+- **2026-12-10** — Cancel flow P2: `lost_benefits` on the flow (`cancel_show_lost_benefits`),
+  listed on the confirm step; the session's `retention` override (0571) is read on `cancel_flow`
+  and `retention_offer`; `portal_sessions` accepts and echoes `retention {skip_offers?, coupon?}`.
+- **2026-12-10** — Cancel flow follows retention rules (`src/modules/retention`): `GET
+  …/cancel_flow?reason_code=` returns the offers for that reason, plus `reason_first` (ask the
+  reason first) and `rule`; `retention_offer` re-matches for its `reason_code`, so an offer is
+  taken only for the reason that got it. The first load records `flow_started`; the cancel stores
+  the buyer's words (`reason`) as the retention event's comment, and the dialog asks "Tell us
+  more (optional)". Taking an offer emits `subscription_retention_offer_accepted`. Coupon boxes
+  refuse every rule's coupon, not only `retention_coupon`.
+- **2026-12-09** — Pay now, RazorPay in INR: UPI app buttons on phones and a UPI QR on computers
+  (the checkout settings `upi_app_buttons` / `upi_qr_on_computers`); the gateway list carries
+  `upi_apps`, collect takes `upi_qr`, and a switch between QR and window closes the old charge.
+- **2026-12-08** — `GET /portal/v1/subscriptions` reads items, discounts, scheduled changes and skip views once per page, not per subscription; `discount` is the first of `discounts` (oldest), the next charge date and paused-by-offer come from the row already read. Same response. Gate: `verify:customer-portal` (list equals per-subscription reads).
+- **2026-12-07** — `restartLines("current")` passes a custom line price at its own cadence, so the
+  restart's per-term total no longer scales a custom monthly add-on on a yearly plan twice.
+  `verify:reactivation-precharge`.
+- **2026-12-07** — Dashboard portal page: ended subscriptions fold behind "Show N ended
+  subscriptions" (with nothing live, the most recent one stays open, the restartable one first), and
+  an ended card drops its item row when the only line is the plan its title already names.
 - **2026-12-03** — Billing-details forms drop the name/address headings and put an empty
   Address line 2 behind "+ Add apartment, suite or unit"; the shipping form gets the same link.
 - **2026-12-03** — A refused card setup in the portal (`refuseVaultToBuyer`): a missing phone is

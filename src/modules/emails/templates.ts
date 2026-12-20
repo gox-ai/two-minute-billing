@@ -63,6 +63,27 @@ export interface RenderVars {
   invoicePayable?: boolean;
   // subscription
   planName?: string;
+  /** winback_offer: the offer in a few words ("50% off", "1 month free"). */
+  offerSummary?: string;
+  /** winback_offer: the price with the offer, when it can be stated. */
+  offerPrice?: string;
+  /** winback_offer: the last day the offer can be taken (business timezone). */
+  offerEnds?: string;
+  /** winback_offer: the day the subscription ended (business timezone); empty while in term. */
+  endedDate?: string;
+  /** winback_offer: the day a cancelled plan still in term ends (business timezone). */
+  endsDate?: string;
+  /** winback_offer: "Thanks for 8 months with us." from 3 months on, else empty. */
+  thanksLine?: string;
+  /** winback_offer: the link that opens the offer (a portal link made for it). */
+  offerUrl?: string;
+  /** winback_offer: the button, e.g. "Restart Pro for $24.50". Engine-built. */
+  offerButton?: string;
+  /**
+   * Shell-only, like `logoUrl`: the "no more offers" link of a promotional email. Never
+   * `{{var}}` material, so a template edit cannot remove it.
+   */
+  unsubscribeUrl?: string;
   subscriptionId?: string;
   // dates (pre-formatted, business timezone)
   renewalDate?: string;
@@ -448,6 +469,12 @@ export const DEFAULT_TEMPLATES: Record<EmailType, TemplateDef> = {
     heading: "Your copy of the bank debit authorization",
     body: "Hi {{customerName}},\n\nYou authorized {{businessName}} to debit your bank account{{#if cardLast4}} ending {{cardLast4}}{{/if}}. This is your copy of the authorization. You accepted version {{authorizationVersion}} on {{acceptedAt}}.\n\n{{authorizationText}}\n\nTo cancel this authorization, tell {{businessName}}, or remove the bank account in your billing portal. Do this at least 3 business days before the next debit. Keep this email for your records.",
   },
+  winback_offer: {
+    subject: "{{#if endedDate}}Come back to{{else}}Keep{{/if}} {{planName}}: {{offerSummary}}",
+    heading:
+      "{{#if endedDate}}An offer to come back to{{else}}An offer to keep{{/if}} {{planName}}",
+    body: "Hi {{customerName}},\n\n{{#if thanksLine}}{{thanksLine}} {{/if}}{{#if endedDate}}Your {{planName}} subscription ended on {{endedDate}}. If you want to come back, here is an offer: {{offerSummary}}.{{else}}You cancelled your {{planName}} subscription.{{#if endsDate}} It stays active until {{endsDate}}.{{/if}} If you want to keep it, here is an offer: {{offerSummary}}.{{/if}}\n\nThe offer is open until {{offerEnds}}. To take it, select the button. You can cancel any time.\n\nIf you do not want the offer, you do not have to do anything.",
+  },
   checkout_reminder: {
     subject: "Your {{businessName}} order is waiting",
     heading: "Complete your order",
@@ -820,6 +847,16 @@ export const TEMPLATE_VARS: Record<EmailType, TemplateVar[]> = {
     { key: "resumeDate", always: true },
     { key: "daysUntil", always: true },
   ],
+  winback_offer: [
+    ...COMMON_TEMPLATE_VARS,
+    { key: "planName", always: true },
+    { key: "offerSummary", always: true },
+    { key: "offerPrice", always: false },
+    { key: "offerEnds", always: true },
+    { key: "endedDate", always: false },
+    { key: "endsDate", always: false },
+    { key: "thanksLine", always: false },
+  ],
   checkout_reminder: [
     ...COMMON_TEMPLATE_VARS,
     { key: "orderSummary", always: true },
@@ -960,6 +997,13 @@ export const SAMPLE_RENDER_VARS: Omit<RenderVars, "businessName"> = {
   resetDate: "1 September 2026",
   hardLimit: "yes",
   declineReason: "insufficient funds",
+  offerSummary: "50% off",
+  offerPrice: "$24.50 a month instead of $49.00, for 2 payments",
+  offerEnds: "25 November 2026",
+  endedDate: "11 November 2026",
+  thanksLine: "Thanks for 8 months with us.",
+  offerUrl: "https://billing.example.com/portal/sample",
+  offerButton: "Restart Pro for $24.50",
 };
 
 /**
@@ -1037,7 +1081,10 @@ export const VAR_LABELS: Partial<Record<keyof RenderVars, string>> = {
  * stylesheets, and this has to survive Gmail, Outlook and a phone.
  */
 function brandedShell(opts: {
-  vars: Pick<RenderVars, "businessName" | "logoUrl" | "iconUrl" | "brandColor" | "buttonTextColor">;
+  vars: Pick<
+    RenderVars,
+    "businessName" | "logoUrl" | "iconUrl" | "brandColor" | "buttonTextColor" | "unsubscribeUrl"
+  >;
   heading: string;
   bodyHtml: string;
   /** The template's footer text, already rendered. */
@@ -1096,7 +1143,11 @@ function brandedShell(opts: {
     // are the justification for it. A merchant may reorder all four.
     ...order.map((k) => sections[k]),
     footnote ? `<p style="font-size:12px;color:#999">${escapeHtml(footnote)}</p>` : "",
-    `<hr style="border:none;border-top:1px solid #eee;margin:24px 0"><p style="font-size:12px;color:#999">${escapeHtml(vars.businessName)}</p>`,
+    `<hr style="border:none;border-top:1px solid #eee;margin:24px 0"><p style="font-size:12px;color:#999">${escapeHtml(vars.businessName)}${
+      vars.unsubscribeUrl
+        ? ` · <a href="${escapeHtml(vars.unsubscribeUrl)}" style="color:#999">Unsubscribe from offers</a>`
+        : ""
+    }</p>`,
     "</div>",
   ].join("");
 }
@@ -1146,8 +1197,12 @@ export function renderEmail(
     facts: (facts ?? []).map((f) => `${f.label}: ${f.value}`).join("\n\n"),
     footer: footerHtml ? emailHtmlToText(footerHtml) : "",
   };
-  const text = order
-    .map((k) => textBlocks[k])
+  const text = [
+    ...order.map((k) => textBlocks[k]),
+    vars.unsubscribeUrl
+      ? `To get no more offers from ${vars.businessName}: ${vars.unsubscribeUrl}`
+      : "",
+  ]
     .filter(Boolean)
     .join("\n\n");
   return { subject, html, text };
@@ -1397,6 +1452,16 @@ export function blocksFor(
     return {
       ...(rows.length ? { facts: rows } : {}),
       ...(v.checkoutUrl ? { action: { label: "Return to your order", url: v.checkoutUrl } } : {}),
+    };
+  }
+  // The offer opens on its own page; the button names the result and the price.
+  if (emailType === "winback_offer") {
+    add("Offer", v.offerSummary);
+    add("Price", v.offerPrice);
+    add("Offer ends", v.offerEnds);
+    return {
+      ...(rows.length ? { facts: rows } : {}),
+      ...(v.offerUrl ? { action: { label: v.offerButton ?? "View offer", url: v.offerUrl } } : {}),
     };
   }
   // A restart is paid on its own checkout, never in the portal.

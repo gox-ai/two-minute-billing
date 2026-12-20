@@ -15,7 +15,7 @@ import {
   products,
 } from "@db/schema";
 import { getPriceByPublicId } from "@/modules/catalog/service";
-import { isMeteredPrice } from "@/modules/catalog/pricing";
+import { TIER_MODELS, isMeteredPrice, type PriceTier } from "@/modules/catalog/pricing";
 import { formatMoney } from "@/platform/currency";
 import { zonedDayString } from "@/platform/timezones";
 import { centsToCredits } from "@/modules/assistant/allowance";
@@ -417,11 +417,15 @@ export interface PricingPageView {
       intervalCount: number;
       /** `flat`, `per_unit`, or a metered model: what `amount` is the price OF. */
       model: string;
+      /** A tiered, volume or stairstep price's tiers (quantity bounds); null for other models. */
+      tiers: PriceTier[] | null;
     };
     /** The price's `metadata.assistant_allowance_usd_cents`: assistant use the plan includes a month. */
     assistantAllowanceUsdCents: number | null;
     /** The same allowance in credits, as members see it. */
     assistantCredits: number | null;
+    /** The price's `metadata.volume_limit_minor`: the most billing it covers a month, or null. */
+    limitMinor: number | null;
   }>;
   /**
    * Plans shown with no checkout (`isDisplayOnly`): one per active price. The page links them to
@@ -513,6 +517,12 @@ async function pricingPageOffers(
 }
 
 /** A price's included assistant use, in cents and in credits (null when the price has none). */
+/** A price's `metadata.volume_limit_minor` as a number, or null. */
+function limitOf(metadata: unknown): number | null {
+  const limit = (metadata as { volume_limit_minor?: unknown } | null)?.volume_limit_minor;
+  return limit != null && Number.isFinite(Number(limit)) ? Number(limit) : null;
+}
+
 function allowanceOf(metadata: unknown) {
   const cents = metaCount(metadata, "assistant_allowance_usd_cents");
   return {
@@ -577,8 +587,15 @@ export async function getPricingPage(businessPublicId: string): Promise<PricingP
         interval: lead.price.type === "recurring" ? lead.price.interval : null,
         intervalCount: lead.price.intervalCount,
         model: lead.price.usageAggregation ? "usage" : lead.price.model,
+        tiers:
+          !lead.price.usageAggregation &&
+          TIER_MODELS.has(lead.price.model) &&
+          Array.isArray(lead.price.tiers)
+            ? (lead.price.tiers as PriceTier[])
+            : null,
       },
       ...allowanceOf(lead.price.metadata),
+      limitMinor: limitOf(lead.price.metadata),
     });
   }
   const shown = await systemDb

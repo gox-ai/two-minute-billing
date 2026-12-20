@@ -56,6 +56,7 @@ import {
   attachLapses,
   loadLapses,
   loadLedgerRows,
+  ledgerCurrencyAt,
   loadReratedMrr,
   type LedgerRow,
 } from "../snapshots";
@@ -821,6 +822,13 @@ async function loadStockReaders(
     ledger ??= withTenant(organizationId, (tx) => loadLedgerRows(tx, businessId));
     return ledgerBookedAt(await ledger, at);
   };
+  // The currency each row last moved MRR in by an instant (`currencyOn`), else its own.
+  let currencyIndex: Promise<(id: string, at: Date) => string | undefined> | null = null;
+  const currencyLookup = () =>
+    (currencyIndex ??= (async () => {
+      ledger ??= withTenant(organizationId, (tx) => loadLedgerRows(tx, businessId));
+      return ledgerCurrencyAt(await ledger);
+    })());
 
   const reconstruct = (
     subs: StockSubscription[],
@@ -829,26 +837,28 @@ async function loadStockReaders(
     booked: Set<string>,
     at: Date,
     measure: NonNullable<ReportDef["measure"]>,
+    currencyOf: (id: string, at: Date) => string | undefined,
   ): number => {
     let total = 0;
     for (const r of subs) {
       const s = r as unknown as StockRow;
       const value = Number(earned.get(r.id) ?? 0n);
+      const currency = currencyOf(r.id, at) ?? r.currency;
       if (measure === "cmrr") {
         if (!committedAt(s, at)) continue;
         const committed = Number(
           committedMrrOf(r.id, earned, booked, rates.get(r.id) ?? r.mrr ?? 0n, startOf(s) <= at),
         );
-        total += ctx.convert(committed, r.currency, at) ?? 0;
+        total += ctx.convert(committed, currency, at) ?? 0;
         continue;
       }
       if (measure === "mrr") {
-        if (value !== 0) total += ctx.convert(value, r.currency, at) ?? 0;
+        if (value !== 0) total += ctx.convert(value, currency, at) ?? 0;
         continue;
       }
       // Earning per the ledger is active then, whatever the row's (possibly reset) start says.
       const active = value > 0 || (MRR_STATUSES.has(r.status) && liveAt(s, at));
-      if (!active || ctx.convert(0, r.currency) == null) continue;
+      if (!active || ctx.convert(0, currency) == null) continue;
       if (measure === "active_subscriptions") total += 1;
       else if (value > 0 && (measure !== "renewing_subscriptions" || !nonRenewingAt(s, at)))
         total += 1;
@@ -867,10 +877,11 @@ async function loadStockReaders(
   const payingCustomers = async (at: Date): Promise<number> => {
     const heads = new Set<string>();
     const earned = await earnedAtInstant(at);
+    const currencyOf = await currencyLookup();
     for (const r of await loadBook()) {
       // Same earnings the stocks above read: a customer who churned was paying back then.
       const mrr = Number(earned.get(r.id) ?? 0n);
-      if (mrr <= 0 || ctx.convert(0, r.currency) == null) continue;
+      if (mrr <= 0 || ctx.convert(0, currencyOf(r.id, at) ?? r.currency) == null) continue;
       heads.add(r.customerId);
     }
     return heads.size;
@@ -898,6 +909,7 @@ async function loadStockReaders(
         await bookedAtInstant(at),
         at,
         measure,
+        await currencyLookup(),
       );
     },
   };
@@ -1040,13 +1052,16 @@ async function loadCountryStockReaders(
     subs: CountrySub[];
     countries: Map<string, string | null>;
     ledger: LedgerRow[];
+    currencyOf: (id: string, at: Date) => string | undefined;
   }> | null = null;
   const loadBook = () =>
     (book ??= (async () => ({
       countries: await loadCustomerCountries(organizationId, businessId),
       subs: (await loadStockSubscriptions(organizationId, businessId)) as unknown as CountrySub[],
-      ledger: await withTenant(organizationId, (tx) => loadLedgerRows(tx, businessId)),
-    }))());
+    }))().then(async (b) => {
+      const ledger = await withTenant(organizationId, (tx) => loadLedgerRows(tx, businessId));
+      return { ...b, ledger, currencyOf: ledgerCurrencyAt(ledger) };
+    }));
 
   /** Per-country totals at `at`, already converted and currency-scoped. */
   const breakdown = async (
@@ -1068,7 +1083,7 @@ async function loadCountryStockReaders(
       }
     }
     countryStockPath.reconstructed++;
-    const { subs, countries, ledger } = await loadBook();
+    const { subs, countries, ledger, currencyOf } = await loadBook();
     // Same earnings the total reads (`earnedAt`), so the country rows sum to it.
     const earned = earnedAt(
       subs as unknown as (StockRow & { id: string })[],
@@ -1079,14 +1094,15 @@ async function loadCountryStockReaders(
     for (const r of subs) {
       const mrr = Number(earned.get(r.id) ?? 0n);
       const country = countries.get(r.customerId) ?? null;
+      const currency = currencyOf(r.id, at) ?? r.currency;
       if (measure === "mrr") {
         if (mrr === 0) continue;
-        const v = ctx.convert(mrr, r.currency, at);
+        const v = ctx.convert(mrr, currency, at);
         if (v == null) continue;
         add(country, v);
       } else {
         if (!(mrr > 0 || (MRR_STATUSES.has(r.status) && liveAt(r, at)))) continue;
-        if (ctx.convert(0, r.currency) == null) continue;
+        if (ctx.convert(0, currency) == null) continue;
         if (measure === "paying_subscriptions" && mrr <= 0) continue;
         if (measure === "renewing_subscriptions" && (mrr <= 0 || nonRenewingAt(r, at))) continue;
         add(country, 1);
@@ -2243,6 +2259,41 @@ async function resolveCancellationSaves(
   };
 }
 
+/**
+ * Saved MRR (gross or after discounts) and cancel flows opened, per bucket: the same saves
+ * the Retention report counts, each in the bucket of its offer.
+ */
+async function resolveRetentionFigure(
+  organizationId: string,
+  businessId: string,
+  measure: "retention_saved_mrr" | "retention_net_saved_mrr" | "retention_flows_opened",
+  ctx: Awaited<ReturnType<typeof loadContext>>,
+  buckets: Bucket[],
+  base: Omit<ReportResult, "headline" | "points">,
+): Promise<ReportResult> {
+  const s = await cancellationSaves(
+    organizationId,
+    businessId,
+    buckets[0]!.start,
+    buckets[buckets.length - 1]!.end,
+  );
+  const valueOf = (r: (typeof s.saves)[number]): number => {
+    if (measure === "retention_flows_opened") return 1;
+    if (!r.currency || r.mrrMinor == null) return 0;
+    const net = measure === "retention_net_saved_mrr" ? (r.discountMrrMinor ?? 0) : 0;
+    return ctx.convert(r.mrrMinor - net, r.currency, r.createdAt) ?? 0;
+  };
+  const rows = measure === "retention_flows_opened" ? s.started : s.saves;
+  const points = buckets.map((b) => ({
+    t: b.t,
+    label: b.label,
+    v: rows
+      .filter((r) => r.createdAt >= b.start && r.createdAt < b.end)
+      .reduce((a, r) => a + valueOf(r), 0),
+  }));
+  return { ...base, headline: points.reduce((a, p) => a + (p.v ?? 0), 0), points };
+}
+
 const CHECKOUT_LAYOUT_LABEL: Record<string, string> = { steps: "Steps", one_page: "One page" };
 const CHECKOUT_DEVICE_LABEL: Record<string, string> = {
   mobile: "Mobile",
@@ -2460,6 +2511,7 @@ async function resolveChurnAgeReport(
     "1–2 years",
     "Over 2 years",
   ];
+  // A life counts in the currency it was billed in, not one the row moved to later.
   // Bands compare the lifetime INTERVAL to their edges ("30–90 days" is under 91 whole days),
   // computed once per row in the inner select (`offset 0` stops the planner inlining it, which
   // would re-evaluate it in every arm of the `case`).
@@ -2473,7 +2525,11 @@ async function resolveChurnAgeReport(
                    when life < interval '731 days' then 4
                    else 5 end)::int as slot,
              count(*)::int as n
-        from (select currency,
+        from (select coalesce(
+                       (select upper(m.currency) from mrr_movements m
+                         where m.subscription_id = subscriptions.id and m.occurred_at <= canceled_at
+                         order by m.occurred_at desc limit 1),
+                       currency) as currency,
                      date_trunc('milliseconds', canceled_at)
                        - date_trunc('milliseconds', coalesce(started_at, start_date, created_at)) as life
                 from subscriptions
@@ -3815,6 +3871,12 @@ async function resolveFigure(
       return resolveCheckoutReport(organizationId, businessId, buckets, base);
     if (def.bucketing === "cancellation_saves")
       return resolveCancellationSaves(organizationId, businessId, buckets, base);
+    if (
+      def.bucketing === "retention_saved_mrr" ||
+      def.bucketing === "retention_net_saved_mrr" ||
+      def.bucketing === "retention_flows_opened"
+    )
+      return resolveRetentionFigure(organizationId, businessId, def.bucketing, ctx, buckets, base);
     if (def.bucketing === "checkout_conversion" || def.bucketing === "checkout_payment_failures")
       return resolveCheckoutSegments(organizationId, businessId, def.bucketing, buckets, base);
     return resolveCheckoutRecovery(organizationId, businessId, def, ctx, buckets, base);

@@ -36,6 +36,7 @@ export function dunningDefaults(
     periodDays: cfg?.dunning_period_days ?? null,
     finalInvoice: cfg?.final_action?.invoice ?? "not_paid",
     finalSubscription: cfg?.final_action?.subscription ?? "cancel",
+    onLatePayment: cfg?.final_action?.on_late_payment === "restore" ? "restore" : "keep",
     methodDays: {
       card: cfg?.retries_by_method?.card?.map((r) => r.after_days) ?? [],
       bank_debit: cfg?.retries_by_method?.bank_debit?.map((r) => r.after_days) ?? [],

@@ -49,6 +49,9 @@ occurred_at/settled_at).
 - Serializer lacks a linked `payment` id today (shows invoice + gateway charge id) — a known gap.
 
 ## Changelog
+- **2026-12-03 (perf/scale-phase-b)** — `subscription[is]` resolves to transaction ids through the
+  subscription's own rows (new `transactions_subscription_idx`, 0583) and its invoices, then filters by
+  id; the joined public-id match walked the whole money log (31 s on a 300k-subscription business).
 - **2026-11-22** — List rows return `initiated_by` (one batched audit query per page).
 
 - **2026-11-03** — `span_id` (0496): the collection inside `trace_id` that wrote the row, stamped in

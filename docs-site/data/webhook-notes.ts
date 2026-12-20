@@ -124,6 +124,12 @@ export const EVENT_SUMMARIES: Record<string, string> = {
     "The instrument's authorised per-debit ceiling is below the next amount due on a subscription it is attached to. The ceiling is fixed when the instrument is authorised and cannot be raised in place — only a fresh authorisation from the customer replaces it, so this is a prompt to ask for one.",
   payment_source_invalidated:
     "The instrument was refused in a way that will not resolve on its own and has been marked unusable. Distinct from expiry: nothing ran out, it was declined.",
+  subscription_retention_offer_accepted:
+    "The customer took an offer in the portal cancel flow instead of cancelling. `content.retention` holds the `offer` (`pause`, `downgrade`, `discount` or `contact`), the `reason_code`, the `rule` id that matched (null for the default offers), `by` (`customer` or `staff`: who took the offer), and `mrr_minor` with its `currency`. `content.subscription` holds the `id`, `status` and `resource_version`.",
+  subscription_winback_offer_shown:
+    "A win-back offer was shown to a customer who cancelled, or whose subscription ended. `content.winback` holds the `offer` id, the `state` (`in_term`: the plan still runs, `ended`: it ended) and `expires_at`, the last moment the customer can claim it. Sent once per offer shown.",
+  subscription_winback_offer_claimed:
+    "The customer claimed a win-back offer. In term, the cancel was undone and the coupon applied; ended, the restart checkout with the coupon was paid. `content.winback` holds the `offer` id, the `state`, the `coupon`, and `mrr_minor` with its `currency`.",
   subscription_trial_ending:
     "Sent on each of the business's lead days before a trial ends, with `lead_days` on the event.",
   subscription_renewal_reminder:

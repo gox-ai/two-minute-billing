@@ -5,21 +5,9 @@
     "hash": "bf1d64ee994e"
   },
   "developers": {
-    "context": "On the developer docs home: an overview of the REST API, TypeScript client and signed webhooks, with links to the quickstart, recipes and essentials.",
-    "asks": [
-      "API documentation",
-      "where do I start as a developer",
-      "REST API for billing",
-      "TypeScript SDK",
-      "integrate billing into my app",
-      "signed webhooks",
-      "API quickstart",
-      "developer guide",
-      "how do I start integrating billing",
-      "can my code do everything the dashboard does",
-      "developer docs"
-    ],
-    "hash": "ad05378a29a5"
+    "context": "Landing page for the developer docs: an index of links to quickstart, concepts, recipes, API essentials, webhooks and the API reference.",
+    "asks": [],
+    "hash": "f9768601de14"
   },
   "developers/api-essentials": {
     "context": "On the API essentials index: list of basics every API call needs.",
@@ -2853,22 +2841,18 @@
     "hash": "55a924d8155b"
   },
   "developers/getting-started/quickstart#get-a-test-api-key": {
-    "context": "In the developer quickstart, create credentials for test requests and find the API address for a hosted or self-managed setup.",
+    "context": "Shows how to sign up, create a test API key in Settings and find the API base URL, for hosted or self-hosted use, so you can run the quickstart.",
     "asks": [
-      "How do I get credentials for trying the API?",
-      "Where do I copy the secret key for testing?",
-      "What address should my API requests use?",
-      "Can I try the service without entering a credit card?",
-      "Why does my test credential get a not found error for a live account?",
-      "How do I set the environment variables for the examples?",
-      "where is the Developer settings page",
-      "can I use the API without a credit card",
-      "API says not found with a test key",
-      "test API key",
-      "API base URL",
-      "TMBILLING_API_KEY"
+      "how do I get an API key",
+      "create sandbox key",
+      "what is the API base URL",
+      "where do I find the secret key",
+      "sk_test key prefix",
+      "lost my secret key after creating it",
+      "set environment variables for the API",
+      "start developing without paying"
     ],
-    "hash": "063a6c38eb46"
+    "hash": "dce5e7dd86a0"
   },
   "developers/getting-started/quickstart#get-a-test-api-key~2": {
     "context": "On the quickstart: the SDK client setup code that uses the API key and base URL.",
@@ -3390,41 +3374,32 @@
     "hash": "34854ce1f6b0"
   },
   "developers/getting-started/test-and-live#go-live": {
-    "context": "On the test and live mode page: the four-step checklist to go live, from plan and live gateway to live API key.",
+    "context": "Gives the four steps to move an integration from test to live: check your plan, connect a live gateway, transfer the catalog and create a live key.",
     "asks": [
-      "steps to go live",
-      "checklist before production",
-      "what do I need to start billing real customers",
-      "create live key",
-      "connect live gateway",
-      "copy catalog then switch key",
-      "where can I read the go-live steps",
-      "how do I go live",
-      "can I use my test key in production",
-      "my integration still hits test mode",
-      "go live",
-      "launch checklist"
+      "how to switch from test to production",
+      "checklist before launching",
+      "copy products to live mode",
+      "create live API key",
+      "move catalog from sandbox",
+      "connect production payment gateway",
+      "sk_live key",
+      "go to production steps"
     ],
-    "hash": "fbd477586322"
+    "hash": "daba56eb5159"
   },
   "developers/getting-started/test-and-live#know-your-plan-limits": {
-    "context": "On the test and live mode page: how plans and the live-mode lock apply on the hosted service but never on self-hosted installs.",
+    "context": "Explains plan effects on the API: free plan limits, the live_access_required error, and account_restricted read-only responses, none of which apply when self-hosted.",
     "asks": [
-      "is there a free plan",
       "live_access_required error",
+      "account_restricted 403",
+      "API writes failing with permission error",
+      "why is my account read-only",
       "live mode is off for this organization",
-      "account_restricted",
-      "do I need a credit card to start",
-      "what happens if I bill more than my plan covers",
-      "self hosted limits",
-      "where can I read about plan limits",
-      "how do I stay on the free plan",
-      "can I use every feature on the free plan",
-      "live mode locked for my organization",
-      "plan limits",
-      "free tier"
+      "do plan limits apply when self-hosting",
+      "unpaid plan blocks API changes",
+      "do reads still work when restricted"
     ],
-    "hash": "e66d8a86dda8"
+    "hash": "02fc84003d98"
   },
   "developers/getting-started/test-and-live#move-your-catalog-to-live-mode": {
     "context": "In the test-and-live guide, this section explains how to copy business configuration into a live business and review or control the changes.",
@@ -4704,19 +4679,47 @@
     ],
     "hash": "1cd89a2c2b61"
   },
-  "developers/recipes/embed-checkout-and-portal#events": {
-    "context": "The events an embedded checkout or portal sends to your page: loaded, step, success, subscription and payment method changes, invoice paid, close.",
+  "developers/recipes/embed-checkout-and-portal#embed-a-win-back-offer": {
+    "context": "Shows how to check whether a former customer has a win-back discount and show it in your app, then open the claim flow and read the outcome.",
     "asks": [
-      "know when the embedded checkout succeeds",
-      "refresh my app after the customer upgrades",
-      "checkout success event",
-      "listen for portal plan change",
-      "detect when the buyer closes the checkout",
-      "embedded checkout callback",
-      "How does my page know the subscription started?",
-      "Which events does the embedded portal send?"
+      "show a discount to returning customers",
+      "bring back cancelled subscribers",
+      "check if a customer has an offer",
+      "claim offer button",
+      "winback_offer endpoint",
+      "what happens when a customer claims the offer",
+      "how long does the offer stay open",
+      "embed re-subscribe discount"
     ],
-    "hash": "2ad03e7020d9"
+    "hash": "7fdb25303656"
+  },
+  "developers/recipes/embed-checkout-and-portal#embed-the-cancel-flow": {
+    "context": "Shows how to open the portal cancel flow alone inside your app, as a pop-over or inline, and handle its outcome of offer accepted, cancelled or kept.",
+    "asks": [
+      "add a cancel button in my app",
+      "retention offer when customer cancels",
+      "embed cancellation flow",
+      "portal session with embed_origin",
+      "skip retention offers",
+      "know when a customer cancelled",
+      "TMB.cancelFlow open",
+      "show goodbye screen after cancel"
+    ],
+    "hash": "abec096c4573"
+  },
+  "developers/recipes/embed-checkout-and-portal#events": {
+    "context": "Reference table of browser events emitted by the embedded checkout, portal and cancel flow, with their payloads, and a warning not to grant access from them.",
+    "asks": [
+      "listen for checkout success in my page",
+      "what events does the embed send",
+      "payment method added event",
+      "subscription changed callback",
+      "cookies_blocked error",
+      "detect when the popup closes",
+      "should I trust browser events to unlock access",
+      "iframe frame_blocked"
+    ],
+    "hash": "7ca1ba5703d3"
   },
   "developers/recipes/embed-checkout-and-portal#pop-over-size": {
     "context": "In the embed recipe: set the largest width and height of the checkout and portal pop-over in Settings, by API or per page, and how phones are handled.",
@@ -5303,21 +5306,18 @@
     "hash": "bc627447bc29"
   },
   "developers/recipes/india-gst-invoices#add-the-hsn-or-sac-code": {
-    "context": "On the India GST recipe: set the HSN or SAC code on a product so it prints on invoice lines.",
+    "context": "Set the HSN or SAC code on a product so it prints on invoice lines; it falls back from price to product to business default.",
     "asks": [
-      "add HSN code to product",
-      "SAC code for software services",
+      "where to put the HSN code",
+      "SAC code on invoice",
       "tax_code field",
-      "default tax code for business",
-      "where does invoice get HSN from",
-      "998314",
-      "Where can I read how to set the HSN or SAC code?",
-      "Can I set the tax code once for the whole product?",
-      "my invoice lines have no HSN code",
-      "hsn sac",
-      "tax code"
+      "India GST product setup",
+      "default tax code for the business",
+      "create a product with a tax code via API",
+      "which tax code is used on an invoice line",
+      "INR price with exclusive tax"
     ],
-    "hash": "9116a087114f"
+    "hash": "740cf940a083"
   },
   "developers/recipes/india-gst-invoices#before-you-begin": {
     "context": "On the India GST recipe: prerequisites and the SDK client setup used in the examples.",
@@ -5335,19 +5335,18 @@
     "hash": "18ea201afa93"
   },
   "developers/recipes/india-gst-invoices#bill-the-customer": {
-    "context": "On the India GST recipe: save a test card, subscribe the customer and list the invoice raised.",
+    "context": "Demonstrates saving a test card, subscribing a customer and listing their invoices so you see the first GST invoice raised and paid.",
     "asks": [
-      "subscribe a customer in test mode",
-      "test card token",
-      "get the first invoice",
-      "create subscription API",
+      "create a subscription via API",
+      "add a test card to a customer",
       "list invoices for a customer",
-      "Where can I see how to subscribe a customer and get the first invoice?",
-      "Can I use a test card for the GST example?",
-      "I subscribed but cannot find the invoice",
-      "test subscription"
+      "check the first invoice got paid",
+      "4242 test card",
+      "charge a customer in sandbox",
+      "fetch invoices by customer id",
+      "end-to-end billing example"
     ],
-    "hash": "b7d79b935f3e"
+    "hash": "542cbd65c464"
   },
   "developers/recipes/india-gst-invoices#check-it-worked": {
     "context": "On the India GST recipe: which invoice fields prove the right GST was applied, and how to download the tax invoice PDF.",
@@ -5427,20 +5426,18 @@
     "hash": "d7d08b178972"
   },
   "developers/recipes/india-gst-invoices#preview-the-tax": {
-    "context": "On the India GST recipe: estimate a first invoice to see which taxes apply without creating anything.",
+    "context": "Shows how to estimate a first invoice for two customers to see CGST and SGST for the same state and IGST for another state, without creating anything.",
     "asks": [
       "preview tax before subscribing",
-      "estimate invoice without creating",
-      "see CGST and SGST for a customer",
-      "dry run subscription",
-      "check IGST appears for other state",
-      "Where can I read how to preview GST before creating a subscription?",
-      "Can I see CGST and SGST without creating anything?",
-      "I want to check which tax a customer will be charged",
-      "subscription estimate",
-      "tax preview"
+      "estimate invoice without creating it",
+      "CGST SGST vs IGST",
+      "interstate GST calculation",
+      "subscription_estimate endpoint",
+      "how to test GST split",
+      "what tax does a customer in another state pay",
+      "dry run a subscription price"
     ],
-    "hash": "6a22053ea5ff"
+    "hash": "434552bce371"
   },
   "developers/recipes/india-gst-invoices#put-your-gstin-on-the-business": {
     "context": "On the India GST recipe: set the seller address and GSTIN so invoices print and freeze them.",
@@ -7753,21 +7750,18 @@
     "hash": "df33460efca2"
   },
   "developers/webhooks/events": {
-    "context": "Gives the total count of webhook event types, how to subscribe an endpoint, and the delivery and retry rules.",
+    "context": "Overview of the full event catalogue, how many event types exist, how subscribing an endpoint works and the delivery retry schedule.",
     "asks": [
       "how many webhook events are there",
-      "how do I get notified when something happens",
-      "how long does it retry a failed webhook",
-      "what counts as a successful webhook delivery",
-      "can I receive only some events",
-      "list of all notifications sent to my server",
+      "webhook retry schedule",
+      "what counts as successful delivery",
+      "subscribe to only some events",
+      "list of all event types",
       "what if my endpoint is down",
-      "where is the list of webhook events",
-      "my endpoint gets events I do not need",
-      "event types",
-      "webhook events"
+      "does an endpoint with no filter get everything",
+      "how long does it keep retrying"
     ],
-    "hash": "575f99d1b00a"
+    "hash": "3a9b764ecc1d"
   },
   "developers/webhooks/events#attacheditem": {
     "context": "On the webhook event reference page: events for add-ons or charges attached to a product so they carry onto its subscriptions.",
@@ -8287,20 +8281,18 @@
     "hash": "7c6f34d16149"
   },
   "developers/webhooks/events#subscription~2": {
-    "context": "On the webhook event reference page: subscription event types, including plan changes waiting for payment, trial ending, renewals, cancellations and reminders.",
+    "context": "Lists the subscription event types such as created, renewed, paused, canceled and trial ending, with notes on those that carry extra data.",
     "asks": [
-      "email customer before trial ends",
-      "remind customer before renewal",
-      "notice before a subscription is cancelled",
-      "webhook when a plan change is paid",
-      "event when a pending change expires",
-      "subscription changed webhook",
-      "where are the subscription event types listed",
-      "customer plan change is not applied yet",
-      "subscription event types",
-      "trial ending event"
+      "event when a subscription renews",
+      "webhook for cancelled subscription",
+      "trial ending notification",
+      "subscription paused event name",
+      "customer accepted retention offer event",
+      "reactivated subscription webhook",
+      "scheduled cancellation event",
+      "lead_days trial reminder"
     ],
-    "hash": "808a50140e3b"
+    "hash": "a406452ee513"
   },
   "developers/webhooks/events#subscriptionentitlement": {
     "context": "On the webhook event reference page: the event sent when a per-subscription override of a feature's value is set or changed.",
@@ -9038,20 +9030,18 @@
     "hash": "61f8b03da4a5"
   },
   "getting-started/go-live#check-your-plan": {
-    "context": "On the go-live page: checking your Cloud plan, the free plan and how to upgrade when you bill more.",
+    "context": "Explains the free plan, its monthly billing limit, how to upgrade in Settings, and what happens if you bill above your plan limit.",
     "asks": [
-      "is there a free plan",
-      "do I need a credit card to start",
-      "when do I have to pay",
       "how do I upgrade my plan",
-      "self-hosted pricing limits",
-      "free monthly billing limit",
-      "where do I check my plan",
-      "can I use it free",
-      "free plan",
-      "plan limit"
+      "is the free plan really free",
+      "what happens if I go over the limit",
+      "account became read-only",
+      "how do I cancel my paid plan",
+      "who can change the subscription plan",
+      "does self-hosted have plan limits",
+      "does free plan expire"
     ],
-    "hash": "976f2ccb0842"
+    "hash": "cd4b1be90e11"
   },
   "getting-started/go-live#check-your-tax-set-up": {
     "context": "On the go-live page: checking tax registrations, rates and countries before going live.",
@@ -9151,20 +9141,18 @@
     "hash": "9dcae9c280f8"
   },
   "getting-started/what-it-does": {
-    "context": "Overview of what Two Minute Billing does for a subscription business and where your payment gateway fits, covering pricing, subscriptions, invoices, tax and failed payments.",
+    "context": "Overview of what the product does for a subscription business and how it differs from a payment gateway, which moves the money.",
     "asks": [
-      "what is this product",
-      "subscription billing software",
-      "what does it do",
-      "do I need it as a SaaS founder",
-      "features overview",
-      "billing automation",
-      "where can I read about what this product does",
-      "does it replace my payment gateway",
-      "can it move money for me",
-      "billing software"
+      "what is this software for",
+      "does it process payments itself",
+      "automatic recurring billing tool",
+      "how is it different from my payment processor",
+      "what does it handle for subscriptions",
+      "software to chase failed payments",
+      "who decides when to charge customers",
+      "billing system for a SaaS company"
     ],
-    "hash": "d08e8be1fc7b"
+    "hash": "ea04eb90c583"
   },
   "getting-started/what-it-does#how-your-account-is-organised": {
     "context": "On the product overview: how an account is organized into organization, business and customer.",
@@ -9217,20 +9205,18 @@
     "hash": "61adb80d4049"
   },
   "getting-started/what-it-does#what-you-still-need": {
-    "context": "On the product overview: what you still need, such as your own payment gateway account and a way to run it, hosted or self-hosted.",
+    "context": "Lists what you must bring to start: your own payment gateway account and a choice between the free hosted service or running the open source engine yourself.",
     "asks": [
-      "do I need a payment processor",
-      "does it process payments itself",
-      "hosted or self-hosted",
+      "do I need a Stripe or Razorpay account",
       "is there a free plan",
-      "how many gateways can I connect",
-      "payouts go to my bank",
-      "where do I read what I need before starting",
-      "can I run it on my own servers",
-      "gateway account required",
-      "self-hosted option"
+      "can I host it myself",
+      "open source billing software",
+      "do I need a credit card to sign up",
+      "what do I need before I start",
+      "cloud or self-hosted",
+      "how much does it cost to start"
     ],
-    "hash": "08229f0368e5"
+    "hash": "edb48555af0a"
   },
   "guides": {
     "context": "On the guides index: the dashboard guides for running billing day to day, written for founders, finance and operations without code.",
@@ -9316,21 +9302,18 @@
     "hash": "f22c383818e6"
   },
   "guides/ask-billy#included-use-and-your-own-key": {
-    "context": "On the Ask Billy page: monthly assistant credits per plan, how credits are used and how to use your own AI key.",
+    "context": "States that Billy is included in every plan, makes changes only after you confirm, can use your own AI provider key, and can be turned off by an owner.",
     "asks": [
-      "how many questions are included",
-      "assistant credits per month",
-      "ran out of credits",
-      "bring your own AI key",
-      "when do credits reset",
-      "where can I see my credits used this month",
-      "can I use my own AI key",
-      "assistant stops answering",
-      "billy credits",
-      "monthly credits",
-      "own api key"
+      "is the AI assistant free",
+      "use my own OpenAI key",
+      "can the assistant change data without asking",
+      "turn off the assistant",
+      "is my API key stored safely",
+      "does the AI cost extra",
+      "use Anthropic or Google key",
+      "who can disable the chatbot"
     ],
-    "hash": "8b60fa852ecf"
+    "hash": "fac94df22a34"
   },
   "guides/ask-billy#let-billy-make-changes": {
     "context": "On the Ask Billy page: turning on assistant actions and money actions in Settings, which are off at first.",
@@ -9368,20 +9351,18 @@
     "hash": "7d34d26bb421"
   },
   "guides/ask-billy#open-billy": {
-    "context": "On the Ask Billy page, open the assistant from the dashboard or a record page and learn who can see your chats.",
+    "context": "Shows the ways to open the Billy assistant, including the button, keyboard shortcut, record pages and the search box, and who can see your chats.",
     "asks": [
-      "Where do I find the dashboard assistant?",
-      "How can I ask a question about this customer or invoice?",
-      "Is there a keyboard shortcut to open the helper?",
-      "Can other team members read my conversations?",
-      "How do I ask about the payment I’m looking at?",
-      "Where can I type a question for the assistant?",
-      "billy shortcut",
-      "open assistant",
-      "assistant button missing from my screen",
-      "ask about this invoice"
+      "how do I open the assistant",
+      "keyboard shortcut for chat help",
+      "ask a question about an invoice",
+      "who can see my chats with the assistant",
+      "share a conversation with my team",
+      "AI helper in the dashboard",
+      "Ctrl+J shortcut",
+      "ask about this customer"
     ],
-    "hash": "c8eaba707d81"
+    "hash": "399f8efc32e7"
   },
   "guides/ask-billy#self-hosted-installations": {
     "context": "On the Ask Billy page: enabling the assistant on a self-hosted install with model environment variables and local models.",
@@ -12177,19 +12158,18 @@
     "hash": "693956969ea4"
   },
   "guides/customers-and-subscriptions#add-a-customer": {
-    "context": "On the customers and subscriptions page: creating a customer and which fields matter, such as currency, billing address, tax number and extra contacts.",
+    "context": "Shows how to create a customer record and which fields to fill in, such as currency, address, tax number and extra contacts, before invoicing.",
     "asks": [
-      "create customer in dashboard",
-      "what info do I need for a customer",
-      "why is currency locked",
-      "tax number for reverse charge",
+      "how do I add a new client",
+      "create customer",
+      "what details do I need for a customer",
+      "why is tax wrong for a customer",
       "send billing emails to accounts payable",
-      "billing address and tax",
-      "add another contact to receive invoices",
-      "where do I create a customer",
-      "customer fields"
+      "can a customer have two currencies",
+      "where to enter VAT number",
+      "set up a payer"
     ],
-    "hash": "6f55c6e845a6"
+    "hash": "c46f12c1725e"
   },
   "guides/customers-and-subscriptions#change-what-they-pay": {
     "context": "On the customers and subscriptions page: changing items on a subscription and seeing the exact cost, tax included, before confirming.",
@@ -12448,21 +12428,18 @@
     "hash": "7e09ae86174a"
   },
   "guides/emails-and-branding#select-what-goes-out~2": {
-    "context": "On the emails and branding page, turn on the welcome-back message sent when a cancelled plan becomes active again.",
+    "context": "Describes the optional customer emails for reactivation and win-back offers, when each is sent, what it contains and which are off until you turn them on.",
     "asks": [
-      "How can I email someone when their paid plan starts again?",
-      "What message tells a returning customer their plan is back?",
-      "Does the welcome-back email show the next billing date?",
-      "Why isn’t a customer getting a message after coming back?",
-      "Is the email for a restarted plan enabled by default?",
-      "Can I notify customers when I turn their plan back on?",
-      "where do I turn on the reactivated email",
-      "why is the welcome-back email not sent",
-      "reactivation email",
-      "subscription reactivated",
-      "restart email"
+      "email when a customer comes back",
+      "win-back email for cancelled customers",
+      "how many days after cancelling is the offer sent",
+      "turn on reactivation email",
+      "why did customers not get the welcome back email",
+      "customers unsubscribe from offer emails",
+      "reminder email after cancel",
+      "which emails are off by default"
     ],
-    "hash": "b88085803e03"
+    "hash": "a7cfed852ca0"
   },
   "guides/emails-and-branding#set-up-sending": {
     "context": "On the emails and branding page: setting the sender and testing each email before launch.",
@@ -13016,19 +12993,18 @@
     "hash": "2c6fa0944b7c"
   },
   "guides/invoices-and-credit-notes#read-the-statuses": {
-    "context": "On the invoices page: what each invoice status means, from pending to posted, payment due, not paid and paid.",
+    "context": "Defines each invoice status, from pending to paid or voided, so you can tell what is open, owed, failed or settled.",
     "asks": [
-      "what is pending invoice",
-      "invoice says payment due",
-      "difference between posted and paid",
-      "meaning of not paid status",
-      "why is my invoice still open",
-      "where do I read invoice statuses",
-      "can I tell if an invoice was paid",
-      "invoice stuck in pending",
-      "invoice states"
+      "what does posted mean on an invoice",
+      "invoice status meanings",
+      "difference between payment due and not paid",
+      "what is a voided invoice",
+      "why is my invoice pending",
+      "invoice is overdue",
+      "when is an invoice final",
+      "bill collection failed status"
     ],
-    "hash": "10db4be3ab88"
+    "hash": "c10e723aaf86"
   },
   "guides/invoices-and-credit-notes#receipts": {
     "context": "On the invoices page: numbered receipts for successful payments, how they differ from tax invoices and where to find them.",
@@ -13490,18 +13466,18 @@
     "hash": "79a7278709de"
   },
   "guides/read-your-numbers": {
-    "context": "The top of the Read your numbers guide: how revenue, MRR, ARR and churn are reported and where the organization and business screens show them.",
+    "context": "Explains how revenue, MRR, ARR, churn and lifetime value are calculated and where to open the metrics and the records behind each figure.",
     "asks": [
-      "where do I see my revenue",
-      "how are my numbers calculated",
-      "where is the metrics page",
+      "how is MRR calculated",
+      "where do I see monthly recurring revenue",
+      "churn rate definition",
+      "annual recurring revenue",
+      "customer lifetime value",
       "why are churn rates not averaged across businesses",
-      "how do I read the dashboard",
-      "where do I see my MRR",
-      "what does the business home show",
-      "reporting overview"
+      "revenue report by currency",
+      "drill down into a number on the dashboard"
     ],
-    "hash": "3dd0db68c3f2"
+    "hash": "af055d6aaf41"
   },
   "guides/read-your-numbers#credits": {
     "context": "Describes the Credits report: deferred credit revenue by month, burn rate and runway bands, credit packs, refused usage, and credit with no money value shown in its own units.",
@@ -16272,20 +16248,18 @@
     "hash": "85fee8a477e6"
   },
   "guides/vat-for-saas-in-europe#how-to-set-up-eu-vat-in-two-minute-billing": {
-    "context": "On the EU VAT page: setting up tax regions, rates, reverse charge and VAT number checks in the product.",
+    "context": "Walks through setting up EU VAT in the product with tax regions, reverse charge on business customers, VIES number checks and how invoices keep their rates.",
     "asks": [
-      "add VAT rate for Germany in the product",
-      "set reverse charge on a customer",
-      "does the platform look up VAT rates",
-      "VIES outage blocks invoice?",
-      "configure tax regions per country",
-      "where do I add a VAT rate",
-      "how do I set reverse charge on a customer",
-      "how does the VAT number check work",
-      "EU VAT setup",
-      "tax region"
+      "set up VAT on invoices",
+      "add a tax rate for a country",
+      "how do I apply reverse charge",
+      "does it check VAT numbers",
+      "what is VIES",
+      "invoice shows 0% VAT with a note",
+      "will changing tax rates alter old invoices",
+      "does it look up VAT rates automatically"
     ],
-    "hash": "771c00c95609"
+    "hash": "31edee42a1b2"
   },
   "guides/vat-for-saas-in-europe#how-to-set-up-eu-vat-in-two-minute-billing~2": {
     "context": "On the EU VAT page: what stays with you or your accountant, such as location evidence, registration and filing returns.",
@@ -16384,20 +16358,18 @@
     "hash": "aff5674e2175"
   },
   "guides/vat-for-saas-in-europe#which-countrys-vat-rate-applies": {
-    "context": "On the EU VAT page: which country's VAT rate applies to a consumer, with an example of one plan sold in four countries.",
+    "context": "Explains which EU country's VAT rate applies to consumers versus businesses, with a worked example for a German seller of a monthly plan.",
     "asks": [
-      "which VAT rate for a German customer",
-      "charge my country's rate or the customer's rate",
-      "place of supply for consumers",
-      "VAT rate on a 29 euro plan in different countries",
-      "minimum VAT rate EU",
-      "where do I find the rate for a country",
-      "how do I choose the rate",
-      "customer charged my country's VAT instead of theirs",
-      "VAT rates",
-      "place of supply"
+      "what VAT rate do I charge a customer in France",
+      "do I charge VAT to EU businesses",
+      "reverse charge explained",
+      "place of supply for digital services",
+      "selling software to consumers across Europe",
+      "minimum VAT rate in the EU",
+      "which country do I owe VAT to",
+      "cross-border sales threshold 10,000"
     ],
-    "hash": "26862e9ffc80"
+    "hash": "f5d49071eb20"
   },
   "guides/vat-for-saas-in-europe#you-must-be-able-to-show-where-the-customer-is": {
     "context": "On the EU VAT page: the evidence you need to prove where a consumer lives for VAT.",
@@ -16808,21 +16780,20 @@
     "hash": "1c5a3ead4dea"
   },
   "screen:/businesses/{business}": {
-    "context": "Review a business’s performance and revenue over selected dates, and switch between its main reporting views.",
+    "context": "Pick a date range for this business's dashboard, switch between its report views, and follow the setup steps or install the app.",
     "asks": [
-      "How do I see this business’s numbers for a custom date range?",
-      "Where can I check monthly recurring income?",
-      "Show me how much revenue is at risk.",
-      "Take me to the collections overview.",
-      "Can I compare performance with the previous month?",
-      "Where do I look at credits, usage, and one-time sales?",
-      "The dashboard is showing the wrong dates—how do I change the range?",
-      "What reporting views are available for this business?",
-      "The numbers on my dashboard look wrong for this month",
-      "revenue dashboard",
-      "mrr overview"
+      "how do I see numbers for a custom date range",
+      "where do I switch the dashboard to last quarter",
+      "take me to the overview of my business",
+      "can I compare all my businesses together",
+      "where is the recurring revenue view",
+      "show me the collections view",
+      "how do I install this as an app",
+      "hide the setup checklist",
+      "year to date",
+      "revenue dashboard"
     ],
-    "hash": "8572600b6607"
+    "hash": "e69f660a0b2c"
   },
   "screen:/businesses/{business}/activity": {
     "context": "A record's full activity log on its own page: every change to a customer, subscription, invoice, credit note, coupon or catalog item, newest first, with who made it and a link to the details. More entries load as you scroll.",
@@ -18272,30 +18243,32 @@
     "hash": "f0d5acc59284"
   },
   "screen:/businesses/{business}/customers/{cus}/edit~4": {
-    "context": "Update the customer’s postal location by choosing a place, setting the city and country, or adding another address line.",
+    "context": "Change an existing customer's billing address: country, city from the postal code, and an apartment or third address line.",
     "asks": [
-      "Where can I fix a customer’s mailing location?",
-      "Take me to the city and country details for this customer.",
-      "How do I add another line to their postal address?",
-      "Can I choose the right place for this postal code?",
-      "The customer’s location details are incomplete—where do I update them?",
-      "I need to correct where this customer is based.",
-      "Change the address location details"
+      "customer moved, change their billing address",
+      "fix the address printed on their invoices",
+      "update the country a customer is billed in",
+      "add a suite number to an existing customer's address",
+      "billing address is wrong",
+      "the city did not fill in from the billing postal code",
+      "address lookup failed, how do I try again",
+      "zip code shows more than one town, which do I pick"
     ],
-    "hash": "2921f79174a2"
+    "hash": "b20f12ccce11"
   },
   "screen:/businesses/{business}/customers/{cus}/edit~5": {
-    "context": "Update the customer’s postal location by choosing a place, setting the city and country, or adding another address line.",
+    "context": "Change an existing customer's default shipping address, kept apart from billing: country, city from the postal code, extra lines.",
     "asks": [
-      "Where can I fix a customer’s mailing location?",
-      "Take me to the city and country details for this customer.",
-      "How do I add another line to their postal address?",
-      "Can I choose the right place for this postal code?",
-      "The customer’s location details are incomplete—where do I update them?",
-      "I need to correct where this customer is based.",
-      "Change the address location details"
+      "change where we ship to this customer",
+      "customer has a new delivery address",
+      "update the default shipping address",
+      "shipping address is different from billing, how do I edit it",
+      "add an apartment number to the shipping address",
+      "the city did not fill in from the shipping postal code",
+      "address lookup failed, how do I try again",
+      "zip code shows more than one town, which do I pick"
     ],
-    "hash": "95af537e48a0"
+    "hash": "3d8699924c74"
   },
   "screen:/businesses/{business}/customers/{cus}/edit~6": {
     "context": "Set a customer’s tax status, price tax handling, and regional tax registration details for billing documents.",
@@ -18431,23 +18404,23 @@
     "hash": "ff3766126e0b"
   },
   "screen:/businesses/{business}/customers/{cus}~2": {
-    "context": "Customer profile lower section: billing date, tax and address, extra contacts, custom fields, invoice note, JSON metadata, payment retry status and request a card with link validity.",
+    "context": "On the customer profile, change the billing date, edit billing address, contacts, custom fields, invoice note and metadata, and see payment retry status or request a card.",
     "asks": [
       "change the billing date for a customer",
       "edit billing address",
-      "country and postal code of a customer",
+      "add a second contact to a customer",
       "request a card from a customer by email",
       "how long does the card link work",
-      "why did the payment retry stop",
+      "why did automatic payment retry stop",
       "payment held for our team",
-      "add custom fields to a customer",
       "store extra data on a customer",
+      "add a note that prints on invoices",
       "remove a contact"
     ],
-    "hash": "91a14de8e79e"
+    "hash": "4f0fcb8f4a71"
   },
   "screen:/businesses/{business}/customers/{cus}~3": {
-    "context": "Customer payment methods and billing dates: card or mandate details, make a method primary or backup, remove it, activity records, account details, clear personal data and create a subscription.",
+    "context": "See each saved card or mandate with its status, expiry and limits, make one primary or backup, remove it, read the activity records, and clear personal data.",
     "asks": [
       "see the card on file for a customer",
       "which card is the primary",
@@ -18460,7 +18433,7 @@
       "delete a customer's personal data",
       "privacy erasure request"
     ],
-    "hash": "bf7f6db6b10e"
+    "hash": "d1e7b6559aba"
   },
   "screen:/businesses/{business}/customers/{cus}~4": {
     "context": "Collect money from a customer: charge now or send a payment link with a chosen validity, add a quick charge, record an offline payment, manage credits or excess payments.",
@@ -18491,17 +18464,18 @@
     "hash": "899960cf86e5"
   },
   "screen:/businesses/{business}/customers/{cus}~6": {
-    "context": "Update a customer’s billing location, restore or archive the customer record, and review API requests related to the record.",
+    "context": "Edit the customer's billing address, archive or restore the customer, and review API requests made for this customer.",
     "asks": [
-      "Where can I change where this customer receives billing mail?",
-      "Take me to the customer’s address details.",
-      "How do I bring an archived customer record back?",
-      "Can I archive this customer who no longer needs service?",
-      "I need to check the system requests made for this customer.",
-      "Where can I review the customer’s API activity?",
-      "Restore or archive a customer record"
+      "how do I archive a customer",
+      "bring back an archived customer",
+      "where do I change the billing address",
+      "customer left, hide them from my list",
+      "can I see API calls for this customer",
+      "edit customer details",
+      "undo archiving a customer",
+      "where is the customer's request history"
     ],
-    "hash": "94dc21ca812b"
+    "hash": "9e95dfc381dc"
   },
   "screen:/businesses/{business}/customers/{cus}~7": {
     "context": "Customer subscriptions, payment methods, balances and credits, and sending an email or creating a portal link with a chosen link validity.",
@@ -18536,7 +18510,7 @@
     "hash": "ac084f9e5207"
   },
   "screen:/businesses/{business}/customers/{cus}~9": {
-    "context": "Manage a customer's shipping addresses: label, city, postal place, country, extra address line, default, archive and restore.",
+    "context": "Manage a customer's shipping addresses: label them, set the default, archive old ones and restore them.",
     "asks": [
       "add a shipping address",
       "change the default shipping address",
@@ -18544,10 +18518,11 @@
       "restore an archived address",
       "where do I put a delivery address",
       "customer has two addresses",
-      "edit shipping city and country",
-      "which address is used for shipping"
+      "which address is used for shipping",
+      "name an address like Office or Warehouse",
+      "edit shipping city and country"
     ],
-    "hash": "09f143dabc18"
+    "hash": "20883e0ae179"
   },
   "screen:/businesses/{business}/customers/new": {
     "context": "Start creating a customer and enter billing, shipping, tax, dunning, and invoice-note details.",
@@ -18595,30 +18570,32 @@
     "hash": "4e35720ff85e"
   },
   "screen:/businesses/{business}/customers/new~4": {
-    "context": "Enter a new customer’s postal location by choosing a place, setting the city and country, or adding another address line.",
+    "context": "Enter the billing address for a new customer: country, city picked from the postal code, and extra lines for a suite or a third line.",
     "asks": [
-      "Where do I enter a new customer’s mailing location?",
-      "Take me to the city and country details for a new customer.",
-      "How do I add another line to their postal address?",
-      "Can I choose the right place for this postal code?",
-      "I’m setting up a customer and need to enter where they’re based.",
-      "The customer’s location details are incomplete—where can I fill them in?",
-      "Add location information for a new customer"
+      "where do I put the billing address when I add a customer",
+      "new customer invoice address",
+      "how do I add a suite number for a new customer",
+      "the address on the first invoice needs three lines",
+      "which country does a new customer bill from",
+      "the city did not fill in from the billing postal code",
+      "address lookup failed, how do I try again",
+      "zip code shows more than one town, which do I pick"
     ],
-    "hash": "4ab294e0a46b"
+    "hash": "3b6001003f57"
   },
   "screen:/businesses/{business}/customers/new~5": {
-    "context": "Enter a new customer’s postal location by choosing a place, setting the city and country, or adding another address line.",
+    "context": "Give a new customer a default shipping address, separate from billing: country, city from the postal code, and extra address lines.",
     "asks": [
-      "Where do I enter a new customer’s mailing location?",
-      "Take me to the city and country details for a new customer.",
-      "How do I add another line to their postal address?",
-      "Can I choose the right place for this postal code?",
-      "I’m setting up a customer and need to enter where they’re based.",
-      "The customer’s location details are incomplete—where can I fill them in?",
-      "Add location information for a new customer"
+      "where do I add a delivery address for a new customer",
+      "new customer ships somewhere else than they bill",
+      "set the default shipping address when creating a customer",
+      "add an apartment number to the shipping address",
+      "how do I enter a shipping country",
+      "the city did not fill in from the shipping postal code",
+      "address lookup failed, how do I try again",
+      "zip code shows more than one town, which do I pick"
     ],
-    "hash": "5d280875ab64"
+    "hash": "fcde0e31aa30"
   },
   "screen:/businesses/{business}/customers/new~6": {
     "context": "Set tax handling and invoice or receipt email-copy addresses while creating a customer.",
@@ -18815,6 +18792,22 @@
       "replay webhook"
     ],
     "hash": "788a8ab2b80d"
+  },
+  "screen:/businesses/{business}/get-started": {
+    "context": "Try the product with sample data, see the first customer, subscription and invoice, set up billing with a coding agent, or import your data.",
+    "asks": [
+      "how do I try it with fake data",
+      "what should I do first to start billing",
+      "load sample data",
+      "set up billing in my app with an AI agent",
+      "how do I import my existing customers",
+      "where do I move my data from another system",
+      "see the emails the sample sent",
+      "change how I bill",
+      "getting started checklist",
+      "onboarding"
+    ],
+    "hash": "66381f0a36b2"
   },
   "screen:/businesses/{business}/imports": {
     "context": "The Import and export data screen (Settings › Import and export data): three tabs, Import files, Past imports and Export data; on Export data, select record types and filter them by status and date, with counts and a preview.",
@@ -19405,21 +19398,20 @@
     "hash": "f344ca10ea9c"
   },
   "screen:/businesses/{business}/reports/cancellations": {
-    "context": "Review subscription cancellations over a chosen time period, filter by plan or billing schedule, and see lost recurring revenue and cancellation causes.",
+    "context": "See cancellations over a period, filtered by plan and interval, with MRR lost, trials that never converted, payment-failure share and the reasons customers gave.",
     "asks": [
-      "Where can I check how many subscribers stopped paying recently?",
-      "Show me lost recurring revenue from people who left.",
-      "How do I narrow cancellation results to one plan or payment schedule?",
-      "Why are customers leaving because their payments failed?",
-      "Can I see how many trial users never started paying?",
-      "What share of people who left had a payment issue?",
-      "Where can I read the reasons customers gave for leaving?",
-      "How do I define my own reasons for customers leaving?",
-      "Customers keep cancelling and I do not know why",
+      "how many subscribers cancelled recently",
+      "show me lost recurring revenue",
+      "narrow cancellations to one plan",
+      "how many leaving customers had a payment failure",
+      "how many trials never started paying",
+      "where do I read why customers leave",
+      "define my own cancellation reasons",
+      "customers keep cancelling and I do not know why",
       "churn reasons",
       "lost mrr"
     ],
-    "hash": "5af516f548e3"
+    "hash": "86c745dbe287"
   },
   "screen:/businesses/{business}/reports/checkout": {
     "context": "Measure your checkout pages: visits, completed purchases, abandoned carts, reminder recovery, payment failure reasons and browsers, filtered by product, country or device.",
@@ -19583,18 +19575,19 @@
     "hash": "8b66ac5c6384"
   },
   "screen:/businesses/{business}/reports/portal": {
-    "context": "Review customer portal traffic, outcomes, and cancellation saves over a selected period, with filters for plans and customer segments.",
+    "context": "Review customer portal visits and outcomes over a period: payments, cards added, invoice downloads, cancellations and saves, filtered by plan, country and device.",
     "asks": [
-      "Where can I see how many people visit the billing page?",
-      "How many portal visitors actually paid or made a change?",
-      "Show me customers who came back after a failed-payment email.",
-      "Can I compare portal activity with the previous month?",
-      "Which countries or devices are customers using to manage billing?",
-      "How many people started to leave, and how many accepted a save offer?",
-      "Are customers adding new cards through the portal?",
-      "Why is there no portal activity showing for this date range?"
+      "how many customers visit the billing portal",
+      "how many paid inside the portal",
+      "did failed-payment emails bring people back",
+      "compare portal activity to last month",
+      "which countries and devices use the portal",
+      "are customers adding cards themselves",
+      "how many people accepted a save offer",
+      "why is there no portal data for this range",
+      "self-service usage"
     ],
-    "hash": "0557182b979b"
+    "hash": "841499a90d9b"
   },
   "screen:/businesses/{business}/reports/recovery": {
     "context": "Review failed charges, retry results, recovered amounts, and invoices in collections for a selected recovery period.",
@@ -19612,6 +19605,22 @@
       "recovery rate"
     ],
     "hash": "8f3146845eb2"
+  },
+  "screen:/businesses/{business}/reports/retention": {
+    "context": "Measure how well retention offers work: flows opened, customers saved, saved MRR, cancellations, weekly trend and the comments customers wrote when leaving.",
+    "asks": [
+      "how many customers did our save offers keep",
+      "how much MRR did retention save",
+      "which retention rule works best",
+      "read what customers wrote when cancelling",
+      "group cancellation comments",
+      "search cancellation comments",
+      "compare retention with last period",
+      "take me to retention rules",
+      "save rate",
+      "winback offers results"
+    ],
+    "hash": "25147f876be2"
   },
   "screen:/businesses/{business}/reports/sales": {
     "context": "Report on one-time sales: orders, revenue, average order, buyers, repeat buyers, refunds and discounts, for any period and compared with the one before.",
@@ -19696,20 +19705,20 @@
     "hash": "dde2eabab4f8"
   },
   "screen:/businesses/{business}/settings": {
-    "context": "Find business billing, customer-facing, revenue recovery, data, security, and account settings.",
+    "context": "Browse every business setting by group: billing, customer-facing pages, credits, revenue recovery, data tools and account access, and jump to the one you need.",
     "asks": [
-      "Where do I manage the settings for customer billing?",
-      "Take me to the controls for tax and accepted currencies.",
-      "Where can I change what customers see when they pay or manage a subscription?",
-      "How do I find email reminders and invoice settings?",
-      "Where are the tools for failed payments and recovering revenue?",
-      "Where do I import customers and subscriptions from CSV files?",
-      "I need to review who changed our billing setup; where is that record?",
-      "Where do I manage API access and event notifications?",
-      "How can I find team access or account security options?",
-      "Where do I export all my data to CSV?"
+      "Where do I change my business profile and logo colors?",
+      "Take me to tax settings",
+      "Where do I set up a payment gateway?",
+      "How do I change what customers see at checkout?",
+      "Where is the dunning setup for failed payments?",
+      "Where do I create API keys?",
+      "I need to invite a teammate",
+      "Where can I see who changed settings?",
+      "Where do I import or export my data?",
+      "settings"
     ],
-    "hash": "8a54993a5f39"
+    "hash": "f8ba5cdd39c8"
   },
   "screen:/businesses/{business}/settings/billing-frequencies": {
     "context": "Choose which recurring billing intervals are allowed and save the available frequency options.",
@@ -20324,61 +20333,51 @@
     "hash": "d945dc826054"
   },
   "screen:/businesses/{business}/settings/business-profile~2": {
-    "context": "Update business contact, tax, invoice issuer, time zone, week start, and fiscal year details.",
+    "context": "Set the business name, contact and support email, phone, website, tax number, invoice issuer, time zone, week start and fiscal year start.",
     "asks": [
-      "Where do I change the name printed for our business?",
-      "How can I update the address customers use to contact billing support?",
-      "Set the phone number and website shown for our business",
-      "Where do I enter our tax registration ID?",
-      "What should appear as the invoice issuer?",
-      "How do I set the local time used for billing dates?",
-      "Can our reporting week start on Monday?",
-      "Where do I set the first month of our financial year?",
-      "Take me to our business contact and tax details",
-      "Customers email the wrong support address",
-      "support email",
-      "tax registration number",
-      "HSN code"
+      "change the business name on invoices",
+      "where do I enter our tax registration number",
+      "customers email the wrong support address",
+      "set the phone number and website",
+      "who is the invoice issued by",
+      "set the time zone for billing dates",
+      "can the reporting week start on Monday",
+      "when does our financial year start",
+      "HSN code",
+      "gst number"
     ],
-    "hash": "48ebece7f70a"
+    "hash": "e77c8a2158de"
   },
   "screen:/businesses/{business}/settings/business-profile~3": {
-    "context": "Set the business profile address and choose whether to check EU VAT numbers against VIES.",
+    "context": "Set the business address and choose whether to check EU VAT numbers against VIES, then save the business profile.",
     "asks": [
-      "Where do I update the business mailing address?",
-      "Take me to the place to add another address line.",
-      "How do I set the city and country for the business?",
-      "The address lookup failed—where can I try again?",
-      "Can I check EU VAT numbers against VIES?",
-      "How do I save changes to the business address?",
-      "I need to add a longer street address.",
-      "Where do I choose a place for this postal code?"
+      "update the business address",
+      "how do I add an apartment or suite line",
+      "set city and country for the business",
+      "address lookup failed, try again",
+      "can I check EU VAT numbers",
+      "how do I save the business profile",
+      "company address on invoices",
+      "vat number validation",
+      "postal code to city"
     ],
-    "hash": "196eaecd8dde"
+    "hash": "04d2cfc1b643"
   },
   "screen:/businesses/{business}/settings/checkout": {
-    "context": "On the Checkout settings screen: choose one page or steps, show the payment form at once, set bot checks, pop-over sizes, allowed websites, consent, coupon codes and redirects.",
+    "context": "Set checkout layout, consent, coupon codes, one-time purchases, card brands and redirects, allowed websites, pop-over sizes and the code to embed checkout.",
     "asks": [
-      "How do I make checkout a single page instead of several steps?",
-      "Where can I change how the payment page is arranged?",
-      "Customers are having trouble finishing checkout; can I change the flow?",
-      "Can I make checkout check for bots after a failed payment?",
-      "How many failed attempts should happen before the bot check appears?",
-      "Where do I turn off the automated traffic check?",
-      "Where do I add my website so the checkout can open inside it?",
-      "Where do I find the code to embed the checkout?",
-      "show the card form from the start",
-      "how big is the checkout pop-over",
-      "change portal pop-over size",
+      "make checkout a single page",
+      "where do I add my website to embed checkout",
+      "where do I find the embed code",
+      "change the checkout pop-over size",
+      "change the portal pop-over size",
       "can customers enter coupon codes at checkout",
       "where is the consent setting",
       "where do I set the redirect after payment",
-      "can I let customers buy one-time items at checkout",
-      "line items on checkout",
-      "add website to embed checkout",
-      "one-page checkout"
+      "can customers buy one-time items at checkout",
+      "accept American Express"
     ],
-    "hash": "61e7754e3854"
+    "hash": "80b9a440d88d"
   },
   "screen:/businesses/{business}/settings/checkout-fields": {
     "context": "On the Checkout and portal fields screen: set, for each customer detail, whether checkout and the portal ask for it, hide it, or show it read-only, then save.",
@@ -20404,30 +20403,49 @@
     "hash": "b8eb948fb91d"
   },
   "screen:/businesses/{business}/settings/checkout~2": {
-    "context": "Set checkout consent requirements, customer-entered discount codes, marketing opt-in, and whether payment details are retained.",
+    "context": "Choose how the checkout page is laid out, whether the payment form and UPI options show up front, and when to run a bot check after failed payments.",
     "asks": [
-      "How do I ask buyers to agree to ongoing charges?",
-      "Where can I add my terms and privacy links to checkout?",
-      "Can shoppers enter a discount at checkout?",
-      "How do I let customers choose whether to receive marketing?",
-      "Can I keep a buyer’s card details for their next purchase?",
-      "How do I stop saving payment details for everyone?",
-      "Customers say they weren’t told about recurring billing; where can I require agreement?",
-      "Where do I control whether the buyer or my business saves the payment method?"
+      "Can I show the whole checkout on a single page?",
+      "How do I split checkout into steps?",
+      "Where do I show the card form right away?",
+      "Can phone buyers pay with their UPI app?",
+      "Show a QR code for UPI on desktop",
+      "Someone is trying many cards on my checkout; how do I stop it?",
+      "bot check after failed payment",
+      "checkout layout",
+      "Take me to the checkout page design settings"
     ],
-    "hash": "64ae477697c7"
+    "hash": "a03920f587e7"
   },
   "screen:/businesses/{business}/settings/checkout~3": {
-    "context": "Control whether checkout displays free line items or collects purchase order numbers, fill the street for buyers outside India on an Indian Stripe account, set where customers go afterward, and edit the allowed websites for embedding.",
+    "context": "Set what buyers must agree to at checkout, whether they can enter coupon codes, whether we save their payment method, and how American Express cards are handled.",
     "asks": [
-      "How can I collect a purchase order reference during payment?",
-      "Where do I send customers after they finish checkout?",
-      "Can I choose where someone goes if they back out of checkout?",
-      "How do I hide free items from the checkout summary?",
-      "Customers need a PO reference for accounting; where can I ask for it?",
-      "Stripe India refuses foreign cards without an address; can buyers skip the street?",
-      "Can I stop asking international buyers for their street address?",
-      "Where do I allow my website to embed the checkout?"
+      "How do I make customers accept recurring charges?",
+      "Where do I add my terms and privacy policy links?",
+      "Can I add a marketing opt-in checkbox?",
+      "Can shoppers type in a discount code at checkout?",
+      "Do we keep the customer's card for later?",
+      "Stop saving cards for one-time purchases",
+      "American Express fees; can I decline those cards?",
+      "Customers say they did not know it renews; where do I require consent?",
+      "coupon field on checkout",
+      "terms checkbox"
+    ],
+    "hash": "49bcb8a50ff6"
+  },
+  "screen:/businesses/{business}/settings/checkout~4": {
+    "context": "Tune checkout extras: hide free line items, ask for a PO number, set return and cancel pages, and list websites allowed to embed checkout, then save.",
+    "asks": [
+      "How do I hide free items on the checkout summary?",
+      "Ask buyers for a purchase order number",
+      "Where do customers land after they pay?",
+      "Set the page buyers see if they cancel checkout",
+      "Which websites can embed my checkout?",
+      "Buyers outside India are asked for a street; can I skip it?",
+      "Embed checkout in my own site",
+      "return URL",
+      "PO number",
+      "zero-price lines"
     ],
     "hash": "e93aecb47bb9"
   },
@@ -21056,19 +21074,18 @@
     "hash": "ca740828df68"
   },
   "screen:/businesses/{business}/settings/emails/suppressions": {
-    "context": "Check whether any email addresses are blocked from receiving notifications and remove a listed address.",
+    "context": "See email addresses we skip because of bounces or complaints, or because the person opted out of offers, and take an address off the list.",
     "asks": [
-      "Why isn’t a customer receiving billing emails?",
-      "Where can I see addresses blocked from getting messages?",
-      "Are any customer email addresses currently being skipped?",
-      "How do I remove an address from the do-not-send list?",
-      "Take me to the email delivery suppression list.",
-      "One customer never gets any of our emails",
-      "bounced emails",
+      "Why is one customer not getting our emails?",
+      "Where is the list of bounced addresses?",
+      "Remove an email from the do-not-send list",
+      "Who unsubscribed from offers?",
+      "blocked emails",
       "suppression list",
-      "blocked email address"
+      "Are any addresses being skipped by Amazon SES?",
+      "Customer fixed their mailbox; how do I send to them again?"
     ],
-    "hash": "c08c9cd70522"
+    "hash": "8caabd362407"
   },
   "screen:/businesses/{business}/settings/emails/templates/{type}": {
     "context": "On the email template editor: edit, reset to default and preview a notification, switching between desktop, mobile and plain text and previewing as a customer.",
@@ -21122,27 +21139,20 @@
     "hash": "1c1eea5b733d"
   },
   "screen:/businesses/{business}/settings/emails~2": {
-    "context": "Adjust billing email timing and templates, customer email delivery, links, receipt attachments, and receipt numbering, and open and click tracking.",
+    "context": "Control billing emails: reminder and notice timing, template wording, sending on or off, link addresses, open tracking, receipt PDF attachment and receipt numbering.",
     "asks": [
-      "How do I change when renewal or payment reminders go out?",
-      "Where can I edit the wording of a customer billing email?",
-      "How do I stop or enable billing emails to customers?",
-      "Can I change the links customers see in billing messages?",
-      "Where do I set the hosted billing page address used in emails?",
-      "How can I attach a PDF receipt to the payment confirmation?",
-      "Where can I change receipt numbering?",
-      "How do I adjust the timing for pre-payment notices or checkout reminders?",
-      "Find settings for sending payment requests and credit notes",
-      "Reminder emails go out too early",
-      "reminder timing",
-      "receipt attachment",
-      "email links",
-      "How do I turn on email open and click tracking?",
-      "Do you record who opens our emails?",
-      "Where do I stop tracking email clicks?",
-      "Edit the email a customer gets when they ask for a new link"
+      "Reminders go out too early; how do I change the timing?",
+      "Where do I edit the wording of a billing email?",
+      "Turn off all billing emails to customers",
+      "Can I use my own domain in email links?",
+      "Stop tracking who opens our emails",
+      "Attach the receipt PDF to payment emails",
+      "Change how receipts are numbered",
+      "Edit the email sent when a customer asks for a new sign-in link",
+      "Customers get a renewal notice; can I change when?",
+      "win-back email template"
     ],
-    "hash": "818d0bad8f42"
+    "hash": "42e4a226b093"
   },
   "screen:/businesses/{business}/settings/gateways": {
     "context": "On the Payment gateways screen: list gateway accounts by live, test or active status with webhook secret state, add a gateway, and set where new payment methods go.",
@@ -21323,17 +21333,20 @@
     "hash": "d11823a2daad"
   },
   "screen:/businesses/{business}/settings/portal": {
-    "context": "Configure the customer billing portal link, its fallback message, and which billing actions customers can access.",
+    "context": "Set up the customer portal: the support link and message shown when a portal link fails, products customers can switch between, and which billing actions they can do.",
     "asks": [
-      "Where do I change the link customers use to manage billing?",
-      "What can customers do themselves in their account page?",
-      "Can customers switch plans or end a subscription on their own?",
-      "How do I let someone pay using a different card?",
-      "Customers say their portal link does not work; where can I set the message they see?",
-      "What happens when a customer deletes their only saved card?",
-      "Where do I control what happens with an out-of-date portal link?"
+      "Where do I change what customers can do in their account page?",
+      "A customer's portal link says expired; where is that message?",
+      "Can customers switch plans on their own?",
+      "Let customers cancel without contacting me",
+      "How do I let a customer pay with a new card?",
+      "Add a contact link for portal problems",
+      "Which products can customers move to?",
+      "What happens when a customer deletes their only card?",
+      "customer portal",
+      "self-service"
     ],
-    "hash": "7a1e197f2ede"
+    "hash": "33c620dd048a"
   },
   "screen:/businesses/{business}/settings/portal~2": {
     "context": "Set customer self-service options for plan and seat changes, add-ons, invoices, payment methods, and usage details.",
@@ -21351,66 +21364,80 @@
     "hash": "62c937ed540d"
   },
   "screen:/businesses/{business}/settings/portal~3": {
-    "context": "Configure customer self-service for cancellations, pauses, skipped renewals, reactivation, and payment-method removal.",
+    "context": "Set how customers cancel, pause, skip, undo and restart subscriptions, and which retention offers and cancel-flow wording they see first.",
     "asks": [
-      "How do I let customers cancel without contacting support?",
-      "Can I make a cancellation start immediately or at the end of the paid term?",
-      "How can I ask why someone is leaving?",
-      "Can I offer a pause, discount, or lower-priced option before a customer leaves?",
-      "Where do I set a contact page for customers thinking of canceling?",
-      "Can customers skip a renewal or restart a subscription they ended?",
-      "How long after a subscription ends can a customer start it again?",
-      "Can an unpaid balance prevent a customer from restarting?",
-      "How do I ask why a customer removed their last card?"
+      "Can customers cancel on their own?",
+      "Should cancel stop now or at the end of the term?",
+      "Ask customers why they are leaving",
+      "Offer a discount before someone cancels",
+      "Let customers pause instead of cancel",
+      "Show a cheaper plan when a customer tries to cancel",
+      "Can customers skip one renewal?",
+      "Change the wording of the cancel pages",
+      "Customers want to undo a cancellation",
+      "Only allow cancelling from my app"
     ],
-    "hash": "ce0a9c1cde91"
+    "hash": "1e8b622e62c3"
   },
   "screen:/businesses/{business}/settings/portal~4": {
-    "context": "Set how long portal and checkout links work: email-code sign-in, API portal links, links in emails (Pay now, change payment method, payment request, checkout reminder, restart) and portal sign-in time.",
+    "context": "Decide how customers restart an ended subscription, including price, time window and unpaid invoices, and how new cards are saved or removed in the portal.",
     "asks": [
-      "how long does an email link last",
-      "payment link expired too soon",
-      "extend how many days a link works",
-      "customers can sign in with email code",
-      "how long a customer stays logged in",
-      "portal link lifetime for API",
-      "default validity for emailed links",
-      "change expiry of pay now link",
-      "checkout reminder link expiry",
-      "restart link how long valid"
+      "How long after ending can a customer come back?",
+      "Restart at the old price or the current price?",
+      "Block a restart when an invoice is unpaid",
+      "Do we save the card when a customer pays now?",
+      "Ask why someone deleted their last card",
+      "Customer wants to resubscribe after cancelling",
+      "win a customer back after they leave",
+      "reactivation window",
+      "saving cards in the portal"
+    ],
+    "hash": "8ce8b236b87f"
+  },
+  "screen:/businesses/{business}/settings/portal~5": {
+    "context": "Set how long portal and email links stay valid, whether customers can sign in with an email code, and how long a customer stays signed in.",
+    "asks": [
+      "How long does the link in a payment email last?",
+      "The pay link expired too fast",
+      "Let customers sign in with a code sent by email",
+      "How long does a customer stay logged in?",
+      "Change how long an API portal link works",
+      "Make email links valid for more days",
+      "session timeout",
+      "link expiry"
     ],
     "hash": "158df3b7b990"
   },
-  "screen:/businesses/{business}/settings/portal~5": {
-    "context": "Choose which account actions customers can take in the portal, what billing records appear, and where the back link sends them.",
+  "screen:/businesses/{business}/settings/portal~6": {
+    "context": "Set direct task links for paying, changing card or plan, or cancelling, the portal back link, and what the portal hides, such as cancelled subscriptions and zero invoices.",
     "asks": [
-      "Where can I let customers update their card or other payment details?",
-      "How do I allow customers to switch to a different subscription?",
-      "Can customers cancel their own recurring service here?",
-      "Let customers pay an outstanding bill from their account",
-      "Where do I set the destination when someone clicks back from the portal?",
-      "Customers are seeing canceled plans and old bills; how can I hide those?",
-      "Hide bills that have no amount due",
-      "Where can I choose the page customers go to when they start checkout from the portal?",
-      "Show customers the available account actions in the self-service area"
+      "Where do I get a link straight to pay an invoice?",
+      "Link a customer directly to change their card",
+      "Where does the back button in the portal go?",
+      "Hide cancelled subscriptions from customers",
+      "Customers see old zero-amount invoices; hide them",
+      "Hide voided invoices from the portal",
+      "Link to cancel a subscription from my app",
+      "deep link to portal",
+      "Which checkout page opens from the portal?"
     ],
     "hash": "d22fdf7a3770"
   },
   "screen:/businesses/{business}/settings/reason-codes": {
-    "context": "Create, edit, or remove reasons offered in the cancellation dialog, with an optional code for each reason.",
+    "context": "Manage the reasons offered when a customer cancels, with optional codes and categories, plus extra follow-up questions shown with them.",
     "asks": [
-      "How do I add another reason customers can give when they cancel?",
-      "Where can I change the choices in the cancellation form?",
-      "Can I attach an internal code to a cancellation reason?",
-      "Customers need a reason for ending service that isn't listed.",
-      "How do I remove an outdated cancellation choice?",
-      "Take me to the list of cancellation reasons.",
-      "Our cancel form lacks the reasons customers give",
-      "cancellation reasons",
-      "reason code",
-      "churn reasons"
+      "How do I add a cancellation reason?",
+      "Remove a cancel reason we do not use",
+      "Add a follow-up question to the cancel form",
+      "Can I group cancel reasons into categories?",
+      "Give each reason an internal code",
+      "Make an answer required when canceling",
+      "Why are customers leaving; where do I set the choices?",
+      "churn reasons",
+      "cancel survey",
+      "Ask a yes or no question when someone cancels"
     ],
-    "hash": "62ba2b194189"
+    "hash": "fc9b5ef27c6e"
   },
   "screen:/businesses/{business}/settings/receipts": {
     "context": "Set receipt numbering and configure payment confirmation email notifications.",
@@ -21446,6 +21473,35 @@
       "trial ending email"
     ],
     "hash": "58d0b7785a7c"
+  },
+  "screen:/businesses/{business}/settings/retention": {
+    "context": "Create rules that show cancel-time offers, such as a pause, cheaper plan, coupon or contact link, to matching customers, with optional split tests.",
+    "asks": [
+      "Offer a discount to customers about to cancel",
+      "Show a cheaper plan only to annual customers",
+      "Create a rule based on cancel reason",
+      "Test two different save offers",
+      "Hold back a group that gets no offers",
+      "Target customers by how long they subscribed",
+      "Offer a pause to high-value customers",
+      "Turn off a save offer",
+      "retention offer",
+      "reduce cancellations"
+    ],
+    "hash": "59b8698bbcd4"
+  },
+  "screen:/businesses/{business}/settings/retention~2": {
+    "context": "Pick a subscription and a cancel reason to preview which offers a customer would see in the cancel flow.",
+    "asks": [
+      "How can I check which offer a customer will get?",
+      "Preview the cancel flow for a subscription",
+      "Test my retention rule before turning it on",
+      "What does a customer see when they cancel with a given reason?",
+      "Why is no offer showing for this customer?",
+      "cancel flow preview",
+      "dry run retention"
+    ],
+    "hash": "c78a1ce4e251"
   },
   "screen:/businesses/{business}/settings/tax": {
     "context": "Choose how tax is rounded, whether prices include tax, and which tax IDs apply by country.",
@@ -21489,6 +21545,22 @@
     ],
     "hash": "6084243338a5"
   },
+  "screen:/businesses/{business}/settings/winback": {
+    "context": "Create offers that bring back customers who left, with a coupon, an open period, portal display, follow-up emails and rules for who qualifies.",
+    "asks": [
+      "Send a discount to customers who cancelled",
+      "Set up a come-back offer",
+      "Email former customers after a few days",
+      "How long should a win-back coupon last?",
+      "Show an offer in the portal to people who left",
+      "Target only customers who cancelled for price",
+      "Stop sending a second offer too soon",
+      "Disable a win-back offer",
+      "lapsed customers",
+      "win back churned users"
+    ],
+    "hash": "e883162a83fe"
+  },
   "screen:/businesses/{business}/subscriptions": {
     "context": "Filter subscriptions by status or renewal timing, and review customer, plan, payment method, and recurring revenue details.",
     "asks": [
@@ -21509,20 +21581,20 @@
     "hash": "0f49de14a761"
   },
   "screen:/businesses/{business}/subscriptions/{sub}": {
-    "context": "Subscription page: coupon, entitlements, timeline dates, tax details, billing address, invoice note, JSON metadata and removing a scheduled cancellation.",
+    "context": "Read a subscription's coupon, entitlements, dates, tax, billing address, invoice note and metadata, and remove a coupon or a scheduled cancellation.",
     "asks": [
-      "when does the subscription renew",
-      "when did the trial start",
-      "remove a coupon from a subscription",
-      "undo a scheduled cancellation",
-      "which features does the subscriber have",
-      "add an invoice note to a subscription",
-      "set tax exempt for a subscription",
-      "change billing address of a subscription",
-      "store extra data on a subscription",
-      "skipped renewals"
+      "When does this subscription renew?",
+      "When did the trial start or end?",
+      "Remove a coupon from a subscription",
+      "Undo a scheduled cancellation",
+      "Which features does this customer have access to?",
+      "Add a note that prints on invoices",
+      "Mark a subscription tax exempt",
+      "Change the billing address on a subscription",
+      "How many renewals were skipped?",
+      "Store extra data on a subscription"
     ],
-    "hash": "ffef3dacefd4"
+    "hash": "80ee4c4a3b38"
   },
   "screen:/businesses/{business}/subscriptions/{sub}/add_charge": {
     "context": "Add a one-time charge to a subscription, choose its service dates, and decide whether to invoice now or later.",
@@ -21704,36 +21776,36 @@
     "hash": "d7bd357069be"
   },
   "screen:/businesses/{business}/subscriptions/{sub}~2": {
-    "context": "Cancel or delete a subscription with choices for credits, unbilled charges, refunds, billing until the end and timing, plus payment retry status.",
+    "context": "Cancel or delete a subscription, choose timing and what happens to credits, unbilled charges and unpaid invoices, and read retry and payment warnings.",
     "asks": [
-      "cancel a subscription now",
-      "cancel at the end of the term",
-      "cancel on a certain date",
-      "refund when canceling",
-      "give prorated credit on cancellation",
-      "what happens to unbilled charges",
-      "delete a subscription",
-      "bill nothing after cancel",
-      "collect unpaid invoices on cancel",
-      "payment is stuck on cancel warning"
+      "Cancel a subscription right now",
+      "Cancel at the end of the billing term",
+      "Cancel on a chosen date",
+      "Refund the customer when cancelling",
+      "Give prorated credit on cancel",
+      "What happens to charges not yet billed?",
+      "Write off unpaid invoices when cancelling",
+      "Delete a subscription completely",
+      "Pause instead of cancelling",
+      "Why does cancelling warn about a stuck payment?"
     ],
-    "hash": "f4b9d7b44e50"
+    "hash": "91b94e16f72c"
   },
   "screen:/businesses/{business}/subscriptions/{sub}~3": {
-    "context": "Subscription charges and plan: dates, revenue, plan and charge lines, activity records and editing rates with fixed rate or markup.",
+    "context": "See a subscription's dates, revenue, plan, charges and activity, cancel a pending change, and edit rates as a fixed rate or markup.",
     "asks": [
-      "what plan is this subscription on",
-      "how much revenue from this subscription",
-      "edit a subscription's rates",
-      "add a custom rate",
-      "change markup for a subscriber",
-      "when does the term end",
-      "see activity on a subscription",
-      "charges on a subscription",
-      "when was it cancelled",
-      "next billing amount"
+      "What plan is this customer on?",
+      "How much does this subscription bring in per month?",
+      "Give one customer a custom price",
+      "Add a markup on a subscriber's usage rate",
+      "When does the current term end?",
+      "Show the activity history of a subscription",
+      "Cancel a plan change that is waiting",
+      "What will the next invoice be?",
+      "When was it cancelled?",
+      "MRR for one subscription"
     ],
-    "hash": "8db825540f62"
+    "hash": "2b1464c2969a"
   },
   "screen:/businesses/{business}/subscriptions/{sub}~4": {
     "context": "Set when a subscription ends, how its final term is billed, what happens to plan credits, and its cancellation reason.",
@@ -22091,82 +22163,68 @@
     "hash": "3a1c0fb75db2"
   },
   "screen:/businesses/{business}~2": {
-    "context": "Read this business's headline figures: recurring revenue, customers, trials, churn, orders, usage and credit balances, plus risk items like expiring cards.",
+    "context": "Read headline figures: MRR, ARR, customers, trials, churn, orders, usage revenue and credit balances, plus risks like expiring cards and customers who cannot be charged.",
     "asks": [
-      "How much recurring revenue do I have right now?",
-      "Where can I see how many customers left this month?",
-      "How many trials turned into paying customers?",
-      "Which customers have cards about to expire?",
-      "How much did I sell in one-time orders in the last month?",
-      "Where do I see usage revenue and event counts?",
-      "How much prepaid credit do customers still hold?",
-      "Which customers cannot be charged?",
-      "Is my revenue growing or shrinking?",
+      "how much recurring revenue do I have right now",
+      "how many customers left this month",
+      "how many trials became paying customers",
+      "which customers have cards about to expire",
+      "what is my average order value",
+      "how much prepaid credit do customers still hold",
+      "which customers cannot be charged",
+      "is my revenue growing or shrinking",
       "mrr trend",
-      "trial conversion",
-      "average order value",
       "churn this month"
     ],
-    "hash": "ea4e1d6940d7"
+    "hash": "2a9ee57188d3"
   },
   "screen:/businesses/{business}~3": {
-    "context": "See revenue by type with gross and net revenue, cash, refunds, failed payments, how recurring revenue moved, retention and the value of each customer.",
+    "context": "See gross and net revenue, cash, refunds and failed payments, how MRR moved, retention, and unit economics such as lifetime value, by plan, country and interval.",
     "asks": [
-      "How much did discounts and free credit take off my revenue?",
-      "Where do I see gross revenue before discounts?",
-      "How much money did I actually collect last month?",
-      "Where can I see refunds and failed payments?",
-      "How much revenue did I win back from failed card retries?",
-      "Why did my recurring revenue go up or down?",
-      "What share of revenue do I keep from existing customers?",
-      "How long does a customer stay with me on average?",
-      "How much is a customer worth over time?",
-      "Which plans or countries bring in the most revenue?",
-      "How many people upgraded or downgraded?",
+      "how much money did I really keep after refunds",
+      "where do I see revenue by country",
+      "which plan brings in the most",
+      "why did my MRR go up or down",
+      "what share of revenue do I keep from existing customers",
+      "how long does a customer stay on average",
+      "how much is a customer worth over time",
+      "how much did dunning win back",
       "net revenue retention",
-      "revenue by country",
-      "quick ratio",
-      "unit economics"
+      "quick ratio"
     ],
-    "hash": "bd1786ea1381"
+    "hash": "d057b5ee4473"
   },
   "screen:/businesses/{business}~4": {
-    "context": "Track overdue balances, collection efforts, payment outcomes, refunds, disputes, taxes, and credit liabilities.",
+    "context": "Track overdue invoices by age, dunning outcomes, payment success, failure reasons, refunds, disputes, cancellations and plan changes, and how long customers take to pay.",
     "asks": [
-      "How much money is overdue, and how late is it?",
-      "Where can I see which invoices are being chased for payment?",
-      "Why are customer payments failing?",
-      "How much cash did we recover after failed payments?",
-      "Show me payment success rates by payment provider.",
-      "How long does it usually take customers to pay?",
-      "Where can I check refunds, credits, and written-off balances?",
-      "How many payment disputes were won or lost?",
-      "Customers are not paying their invoices on time",
+      "how much money is overdue and how late",
+      "customers are not paying on time",
+      "why are payments failing",
+      "how much cash did we recover after failed payments",
+      "payment success rate by gateway",
+      "how long do customers take to pay",
+      "how many disputes did we win or lose",
+      "how many customers upgraded or downgraded",
       "accounts receivable",
-      "overdue invoices",
-      "dso",
-      "Can I see tax collected and discounts given?"
+      "overdue invoices"
     ],
-    "hash": "4324c6368af5"
+    "hash": "4f7d43a54e53"
   },
   "screen:/businesses/{business}~5": {
-    "context": "Finish business setup and see usage, prepaid credit and one-time order figures when this business sells those, including top products and repeat buyers.",
+    "context": "See tax charged, credit liability, prepaid credit flow, usage by meter, and one-time order figures such as buyers, repeat buyers and top products.",
     "asks": [
-      "What should I do first to start billing?",
-      "How do I close the setup checklist?",
-      "Can I load sample data to try things out?",
-      "How much prepaid credit have customers bought and used?",
-      "Where do I see usage by meter?",
-      "Which customers stopped using my product?",
-      "How many one-time orders did I get last month?",
-      "How many buyers come back for a second order?",
-      "Which product sells the most?",
+      "how much tax did we charge",
+      "how much prepaid credit have customers bought and used",
+      "how much credit is about to expire",
+      "where do I see usage by meter",
+      "which customers stopped using my product",
+      "how many one-time orders last month",
+      "how many buyers come back for a second order",
+      "which product sells the most",
       "credit packs sold",
-      "usage events",
-      "repeat buyers",
-      "unused credit expiring"
+      "repeat buyers"
     ],
-    "hash": "730534b50133"
+    "hash": "456b2c60f3eb"
   },
   "screen:/developer": {
     "context": "Create an API key and choose its name, environment, expiration, and level of access.",
@@ -22516,19 +22574,19 @@
     "hash": "4e5a7135a1a4"
   },
   "screen:/settings/billing": {
-    "context": "Check whether your own plan and billing are active, in live mode and within the plan allowance, or open the billing portal.",
+    "context": "Check your own plan with us: whether it is active, live mode is on, you are within the plan limit, and open the billing portal to manage it.",
     "asks": [
-      "Why can’t I see our plan details?",
-      "The billing page won’t open—where should I go?",
-      "Is our account allowed to make changes, or is it view-only?",
-      "How can I check whether our subscription is currently running?",
-      "Why are we over our monthly allowance?",
-      "Our own plan page shows an error",
-      "our plan",
-      "read only organization",
-      "usage over plan"
+      "Why can't I see our plan?",
+      "The billing page shows an error",
+      "Is our account view-only?",
+      "Are we over the monthly limit?",
+      "Start our paid plan",
+      "Why is live mode off?",
+      "Open the page to update our card for our own plan",
+      "Where do I see what we pay you?",
+      "plan usage"
     ],
-    "hash": "c269b42417f2"
+    "hash": "37bea37a639f"
   },
   "screen:/settings/legal": {
     "context": "Navigate organization settings or enter and save the organization's legal name and tax registration details.",
@@ -22547,17 +22605,18 @@
     "hash": "8a40912c26b3"
   },
   "screen:/settings/legal~2": {
-    "context": "Set or review the legal entity address, including its city, country, and address lines.",
+    "context": "Enter or review the registered address of your legal entity: country, city or place by postal code, and extra address lines.",
     "asks": [
-      "Where do I update the legal entity's address?",
-      "How do I set the city and country for the legal entity?",
-      "Can I add a third line to the legal address?",
-      "I can't find the right place for this postal code—where can I choose one?",
-      "The location lookup failed; how do I try it again?",
-      "How do I enter a longer legal address?",
-      "Take me to the legal entity's country setting."
+      "Where do I set our company's registered address?",
+      "Change the country of the legal entity",
+      "The postal code lookup did not work; try again",
+      "Add a second or third address line",
+      "Pick the right city for my postal code",
+      "Add suite or unit number to the address",
+      "company address on invoices",
+      "head office address"
     ],
-    "hash": "38a2c232d020"
+    "hash": "e044e3550b91"
   },
   "screen:/settings/model-prices": {
     "context": "Browse and filter synced model cost entries, view their units and effective dates, and inspect cost history or usage.",

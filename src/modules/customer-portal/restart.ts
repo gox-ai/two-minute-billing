@@ -11,13 +11,12 @@ import { and, eq, inArray } from "drizzle-orm";
 import { withTenant } from "@/platform/db";
 import { invoices, prices, products, subscriptionItems, subscriptions } from "@db/schema";
 import { notDeleted } from "@/modules/subscriptions/deleted-sql";
-import { getCustomerById } from "@/modules/customers/service";
-import { isAutoCollectOn } from "@/modules/invoicing/service";
 import { OPEN_INVOICE_STATUSES } from "@/modules/invoicing/status";
 import { createCheckoutSession, type CheckoutItemInput } from "@/modules/checkout/service";
 import type { StorefrontConfig } from "@/modules/checkout/storefront-config";
 import { estimateReactivate } from "@/modules/subscriptions/estimate";
 import { currentItems } from "@/modules/subscriptions/reactivate";
+import { deAlignSnapshotFromCycle, type PriceSnapshot } from "@/modules/catalog/pricing";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -26,8 +25,7 @@ export type RestartBlock =
   | "not_ended"
   | "window_closed"
   | "open_invoices"
-  | "plan_unavailable"
-  | "manual_collection";
+  | "plan_unavailable";
 
 /** Buyer-facing text per block (ASD-STE100). */
 export const RESTART_MESSAGES: Record<RestartBlock, string> = {
@@ -37,8 +35,6 @@ export const RESTART_MESSAGES: Record<RestartBlock, string> = {
     "You can no longer reactivate this subscription here. Contact us to reactivate it.",
   open_invoices: "Pay the open invoices of this subscription. Then you can reactivate it.",
   plan_unavailable: "This plan is no longer available. Contact us to reactivate your subscription.",
-  manual_collection:
-    "We collect payment for this subscription by invoice. Contact us to reactivate it.",
 };
 
 export interface RestartEligibility {
@@ -79,11 +75,6 @@ export async function restartEligibility(input: {
         ? new Date(sub.canceledAt.getTime() + config.restartWindowDays * DAY_MS)
         : new Date(0);
   if (closesAt && closesAt < now) return blocked("window_closed", closesAt);
-
-  // Pay-first needs a charge; a subscription collected by invoice would restart unpaid.
-  const customer = await getCustomerById(organizationId, sub.customerId);
-  if (!isAutoCollectOn(sub.autoCollection ?? null, customer?.autoCollection ?? null))
-    return blocked("manual_collection", closesAt);
 
   const lines = await withTenant(organizationId, (tx) =>
     tx
@@ -197,7 +188,9 @@ export async function mintRestartSession(input: {
   cancelUrl?: string;
   /** An emailed restart link's lifetime (`portal_email_link_days`). Default: the checkout TTL. */
   ttlMs?: number;
-}): Promise<{ url: string; expiresAt: Date }> {
+  /** Coupons the restart applies (a claimed win-back offer). */
+  coupons?: string[];
+}): Promise<{ url: string; expiresAt: Date; publicId: string }> {
   let items: CheckoutItemInput[] | undefined;
   if (input.price === "current") {
     const rows = await withTenant(input.organizationId, (tx) =>
@@ -217,12 +210,13 @@ export async function mintRestartSession(input: {
     reactivate: true,
     ...(input.ttlMs ? { ttlMs: input.ttlMs } : {}),
     ...(items ? { items } : {}),
+    ...(input.coupons?.length ? { coupons: input.coupons } : {}),
     ...(input.returnUrl ? { redirectUrl: input.returnUrl } : {}),
     ...(input.cancelUrl ? { cancelUrl: input.cancelUrl } : {}),
   });
   if (!ref.url)
     throw new RestartError("We could not open the reactivation page. Try again later.", 500);
-  return { url: ref.url, expiresAt: ref.expiresAt };
+  return { url: ref.url, expiresAt: ref.expiresAt, publicId: ref.publicId };
 }
 
 /**
@@ -250,10 +244,8 @@ export async function restartLines(
       .where(eq(subscriptionItems.subscriptionId, subscriptionId)),
   );
   return rows.map((r) => {
-    const snap = (r.snapshot ?? null) as {
-      amountOverridden?: boolean;
-      amountMinor?: number | null;
-    } | null;
+    // Own-cadence amount: the estimate aligns the custom price to the cycle again.
+    const snap = r.snapshot ? deAlignSnapshotFromCycle(r.snapshot as PriceSnapshot) : null;
     return {
       price: r.price,
       quantity: r.quantity,

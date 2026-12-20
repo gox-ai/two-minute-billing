@@ -121,6 +121,14 @@ const EXEMPT_ACTIONS = new Map<string, string>([
     "authorizes on the dead link's own token; rate-limited, uniform 202, mails only the address on file",
   ],
   [
+    "(storefront)/unsubscribe/[token]/actions.ts::unsubscribeAction",
+    "authorizes on the emailed unsubscribe token; it only stops offer emails to that address",
+  ],
+  [
+    "auth-actions.ts::stepUpPropsAction",
+    "getStepUpProps calls requireUser() first; it returns only which proof the dialog asks for",
+  ],
+  [
     "(auth)/notifications/confirm/actions.ts::confirmDestinationAction",
     "authorizes on the emailed single-use destination token; the reader is often not a member",
   ],
@@ -140,6 +148,10 @@ const EXEMPT_PAGES = new Map<string, string>([
   ["(auth)/notifications/confirm/page.tsx", "reached with the emailed destination token"],
   ["(storefront)/buy/unavailable/page.tsx", "public: where a dead payment link lands"],
   ["(storefront)/pricing/[biz]/page.tsx", "public: a business's pricing page (E2)"],
+  [
+    "(storefront)/unsubscribe/[token]/page.tsx",
+    "reached with the emailed unsubscribe link; opening it changes nothing, the action does",
+  ],
   ["(storefront)/checkout/approved/page.tsx", "static: tells the buyer to return to the checkout"],
   ["(storefront)/portal/approved/page.tsx", "static: tells the buyer to return to the portal"],
   [
@@ -188,7 +200,8 @@ for (const file of walk(APP_DIR)) {
   const src = readFileSync(file, "utf8");
   const name = rel(file);
 
-  if (file.endsWith("page.tsx")) {
+  // A route page only: `cancel-flow-page.tsx` is a component the route's page.tsx renders.
+  if (file.endsWith("/page.tsx")) {
     if (EXEMPT_PAGES.has(name)) stalePageExemptions.delete(name);
     else if (GUARD.test(src)) guardedPages++;
     else pageOffenders.push(name);

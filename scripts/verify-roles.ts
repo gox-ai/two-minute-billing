@@ -56,7 +56,8 @@ async function memberSession(orgId: string, email: string, role: string) {
     expiresAt: new Date(Date.now() + 3600_000),
   });
   const s = await acceptInvite(tok, PW);
-  return { token: s.token, publicId: invited.userPublicId, userId: invited.userId };
+  // Accepting ends the invite id (M-M2): the member is known by their user id.
+  return { token: s.token, publicId: s.user.userPublicId, userId: invited.userId };
 }
 type Method = "GET" | "POST" | "PATCH" | "DELETE";
 const call = (cookie: string, method: Method, url: string, payload?: unknown) =>

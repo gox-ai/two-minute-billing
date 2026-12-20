@@ -13,7 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { signInAgainAction, stepUpAction } from "@/app/auth-actions";
+import { signInAgainAction, stepUpAction, stepUpPropsAction } from "@/app/auth-actions";
 import { LIMITS } from "@/lib/limits";
 
 /**
@@ -31,21 +31,40 @@ const AskContext = React.createContext<((retry: Retry) => void) | null>(null);
  * stepped up or signed in within the window; this asks once, then retries the refused action.
  */
 export function StepUpProvider({
-  proof,
-  windowMinutes,
+  proof: knownProof,
+  windowMinutes: knownWindow,
+  description = "This change affects how you sign in.",
   children,
 }: {
-  proof: StepUpProof;
-  windowMinutes: number;
+  /** Omitted (the dashboard shell): loaded from the API the first time a change needs it. */
+  proof?: StepUpProof;
+  windowMinutes?: number;
+  /** One sentence: what the change protects. The window sentence follows it. */
+  description?: string;
   children: React.ReactNode;
 }) {
   const [retry, setRetry] = React.useState<Retry | null>(null);
+  const [loaded, setLoaded] = React.useState<{ proof: StepUpProof; windowMinutes: number } | null>(
+    null,
+  );
   // A new key per prompt, so the field and its error start empty each time.
   const [prompt, setPrompt] = React.useState(0);
-  const ask = React.useCallback((r: Retry) => {
-    setPrompt((n) => n + 1);
-    setRetry(() => r);
-  }, []);
+  const ask = React.useCallback(
+    (r: Retry) => {
+      const open = () => {
+        setPrompt((n) => n + 1);
+        setRetry(() => r);
+      };
+      if (knownProof || loaded) return open();
+      void stepUpPropsAction()
+        .then(setLoaded)
+        .catch(() => setLoaded({ proof: "password", windowMinutes: 15 }))
+        .finally(open);
+    },
+    [knownProof, loaded],
+  );
+  const proof = knownProof ?? loaded?.proof ?? "password";
+  const windowMinutes = knownWindow ?? loaded?.windowMinutes ?? 15;
   return (
     <AskContext.Provider value={ask}>
       {children}
@@ -54,6 +73,7 @@ export function StepUpProvider({
         open={retry !== null}
         proof={proof}
         windowMinutes={windowMinutes}
+        description={description}
         onCancel={() => setRetry(null)}
         onConfirmed={async () => {
           const r = retry;
@@ -97,12 +117,14 @@ function StepUpDialog({
   open,
   proof,
   windowMinutes,
+  description,
   onCancel,
   onConfirmed,
 }: {
   open: boolean;
   proof: StepUpProof;
   windowMinutes: number;
+  description: string;
   onCancel: () => void;
   onConfirmed: () => Promise<void>;
 }) {
@@ -133,8 +155,7 @@ function StepUpDialog({
             Confirm your identity
           </DialogTitle>
           <DialogDescription>
-            This change affects how you sign in. After you confirm, you can make changes for{" "}
-            {windowMinutes} minutes.
+            {description} After you confirm, you can make changes for {windowMinutes} minutes.
           </DialogDescription>
         </DialogHeader>
         {proof === "google" ? (

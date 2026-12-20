@@ -93,7 +93,7 @@ const testBare = await createBusiness({
   livemode: "test",
 });
 const { secret: testKey } = await createApiKey(orgId, "test");
-const { secret: liveKey } = await createApiKey(orgId, "live");
+const { apiKey: liveKeyRow, secret: liveKey } = await createApiKey(orgId, "live");
 
 checks.push(["createBusiness defaults to live", liveBiz.livemode === "live"]);
 checks.push(["createBusiness livemode:test honored", testBiz.livemode === "test"]);
@@ -199,6 +199,53 @@ const allMakesAllKey = await app.inject({
 checks.push([
   "not even an all key can mint an all-mode key (400, not 500)",
   allMakesAllKey.statusCode === 400,
+]);
+
+// A key manages only keys of its own mode: a leaked test key must never reach a live one.
+const keyCall = (key: string, method: "GET" | "POST" | "PATCH", url: string, payload = {}) =>
+  app.inject({
+    method,
+    url,
+    headers: { ...H(key), ...(method === "GET" ? {} : { "idempotency-key": crypto.randomUUID() }) },
+    ...(method === "GET" ? {} : { payload }),
+  });
+checks.push([
+  "test key cannot mint a live key (403)",
+  (await keyCall(testKey, "POST", "/v1/api_keys", { livemode: "live" })).statusCode === 403,
+]);
+checks.push([
+  "live key cannot mint a test key (403)",
+  (await keyCall(liveKey, "POST", "/v1/api_keys", { livemode: "test" })).statusCode === 403,
+]);
+checks.push([
+  "test key minting with no livemode still gets a test key",
+  j(await keyCall(testKey, "POST", "/v1/api_keys", {})).livemode === "test",
+]);
+const testKeyList = j(await keyCall(testKey, "GET", "/v1/api_keys")).data as Array<{
+  id: string;
+  livemode: string;
+}>;
+checks.push([
+  "test key lists only test keys",
+  testKeyList.length > 0 && testKeyList.every((k) => k.livemode === "test"),
+]);
+const liveKeyId = liveKeyRow.publicId;
+for (const [label, method, url] of [
+  ["rotate", "POST", `/v1/api_keys/${liveKeyId}/rotate`],
+  ["revoke", "POST", `/v1/api_keys/${liveKeyId}/revoke`],
+  ["edit", "PATCH", `/v1/api_keys/${liveKeyId}`],
+] as const)
+  checks.push([
+    `test key cannot ${label} a live key (404)`,
+    (await keyCall(testKey, method, url, label === "edit" ? { name: "x" } : {})).statusCode === 404,
+  ]);
+checks.push([
+  "…and the live key still works",
+  (await keyCall(liveKey, "GET", `/v1/businesses/${liveBiz.publicId}`)).statusCode === 200,
+]);
+checks.push([
+  "the dashboard (all-mode) credential still mints a live key",
+  (await keyCall(allKey, "POST", "/v1/api_keys", { livemode: "live" })).statusCode === 201,
 ]);
 
 // ——— 4) livemode is immutable ————————————————————————————————————————————————

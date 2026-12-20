@@ -23,7 +23,7 @@ cardholder to authenticate. Your customers now only hear from us about the secon
 - **Every amount is treated the same way.**
   An auto-debit is not assumed to be unattended just because it is small, and not assumed
   to need authentication just because it is large.
-- **A charge above the approved limit can now be authorised in one step.**
+- **A charge above the approved limit can now be authorized in one step.**
   When a renewal exceeds the per-charge limit on an Indian card mandate, the bank offers the
   cardholder a link to approve that single payment. They now get it, instead of being asked
   to set up their auto-debit again from scratch.

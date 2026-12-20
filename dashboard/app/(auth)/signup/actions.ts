@@ -32,8 +32,13 @@ const profile = {
   gateway: z.enum(["stripe", "razorpay", "paypal", "other", "none"], {
     message: "Select your payment gateway",
   }),
+  gateway_name: z.string().trim().max(100).optional(),
   turnstile_token: z.string().max(4096).optional(),
 };
+/** "Another gateway" needs its name. */
+const namesOtherGateway = (d: { gateway: string; gateway_name?: string }) =>
+  d.gateway !== "other" || !!d.gateway_name;
+const otherGatewayError = { message: "Enter the name of your gateway", path: ["gateway_name"] };
 const passwordSchema = z.object({
   ...profile,
   email: z
@@ -96,7 +101,7 @@ export async function signupInviteAction(
   const token = jar.get(SIGNUP_INVITE_COOKIE)?.value;
   if (!token)
     return actionError("This link is not valid or is expired. Open the link in the email again.");
-  const parsed = parseForm(inviteSchema, formData);
+  const parsed = parseForm(inviteSchema.refine(namesOtherGateway, otherGatewayError), formData);
   if (parsed.error) return parsed.error;
   const ip = (await headers()).get("cf-ipcountry")?.toUpperCase();
   const ipCountry = ip && /^[A-Z]{2}$/.test(ip) && ip !== "XX" ? { ip_country: ip } : {};
@@ -126,7 +131,9 @@ export async function signupAction(
 ): Promise<ActionResult> {
   const jar = await cookies();
   const ticket = jar.get(GOOGLE_SIGNUP_COOKIE)?.value;
-  const parsed = ticket ? parseForm(googleSchema, formData) : parseForm(passwordSchema, formData);
+  const parsed = ticket
+    ? parseForm(googleSchema.refine(namesOtherGateway, otherGatewayError), formData)
+    : parseForm(passwordSchema.refine(namesOtherGateway, otherGatewayError), formData);
   if (parsed.error) return parsed.error;
 
   // Billing prices by where the request came from, not by the country typed in the form.

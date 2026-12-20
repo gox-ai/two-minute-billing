@@ -12,7 +12,7 @@
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { buildApp } from "@/index";
 import { systemDb, closeDb } from "@/platform/db";
 import { createOrganization, createBusiness, createApiKey } from "@/modules/tenancy/service";
@@ -250,6 +250,40 @@ await runWithEventContext({ source: "scheduled_job", actor: "billing_clock" }, (
 // Collect the whole event log for the org (chronological order).
 const all = (await listEventsFiltered(orgId, { limit: 100 })).data.slice().reverse();
 const seq = all.map((e) => e.type);
+
+// EV-T: the customer timeline (`ownedByCustomer`) is every event on the customer's own records,
+// and it reaches events_biz_resource_idx (0594) instead of scanning a resource-type index.
+{
+  const bizId = subRow.businessId;
+  const owned = (await withTenant(orgId, (tx) =>
+    tx.execute(sql`select ${customer.id}::text as id
+      union all select public_id from subscriptions where customer_id = ${subRow.customerId}
+      union all select public_id from invoices where customer_id = ${subRow.customerId}
+      union all select public_id from transactions where customer_id = ${subRow.customerId}
+      union all select public_id from payments where customer_id = ${subRow.customerId}
+      union all select public_id from payment_methods where customer_id = ${subRow.customerId}`),
+  )) as unknown as Array<{ id: string }>;
+  const ownedIds = new Set(owned.map((r) => r.id));
+  const want = all.filter((e) => ownedIds.has(e.resourceId ?? "")).map((e) => e.publicId);
+  const got = (
+    await listEventsFiltered(orgId, { businessId: bizId, customer: customer.id, limit: 100 })
+  ).data.map((e) => e.publicId);
+  ok(
+    "EV-T: customer timeline = the events on the customer's own records",
+    want.length > 0 && got.length === want.length && want.every((id) => got.includes(id)),
+  );
+  const planText = await withTenant(orgId, async (tx) => {
+    await tx.execute(sql`set local enable_seqscan = off`);
+    const rows = (await tx.execute(
+      sql`explain select 1 from events where business_id = ${bizId} and resource_id = ${sub.id}`,
+    )) as unknown as Array<Record<string, string>>;
+    return rows.map((r) => Object.values(r)[0]).join("\n");
+  });
+  ok(
+    "EV-T: events by (business, resource id) use events_biz_resource_idx",
+    planText.includes("events_biz_resource_idx"),
+  );
+}
 
 // EV-3: every lifecycle event was emitted…
 const expected = [

@@ -3681,6 +3681,22 @@ ok(
         JSON.stringify(body(p2).next_action) === JSON.stringify(body(p1).next_action),
     );
     ok("pay twice: …and the customer holds one charge, not two", first.count === 1);
+    const [authRow] = await withTenant(zOrgId, (tx) =>
+      tx
+        .select({
+          at: checkoutSessions.authRequestedAt,
+          count: checkoutSessions.authRequestCount,
+          mode: checkoutSessions.authMode,
+        })
+        .from(checkoutSessions)
+        .where(eq(checkoutSessions.publicId, twice.id)),
+    );
+    ok(
+      "pay twice: each challenge is counted, with its kind and the first time",
+      authRow?.at instanceof Date &&
+        authRow.count === 2 &&
+        authRow.mode === String(body(p1).next_action?.mode),
+    );
 
     // The buyer paid that one at the gateway; the page posts the first leg again.
     await TmtestProvider.resolveChallenge(first.pi!.intentAtGateway!, true);

@@ -3,7 +3,7 @@
  * source. Pure. In-app text, so ASD-STE100. Amounts carry their currency; dates use the
  * business timezone.
  */
-import { currencyExponent, formatMoney } from "../../platform/currency";
+import { currencyExponent, formatMoney, moneyLocale } from "../../platform/currency";
 import { escapeHtml } from "../emails/sanitize";
 import { greet, renderOperatorEmail } from "../emails/templates";
 import { kindDef, type NotificationKind } from "./catalogue";
@@ -82,7 +82,7 @@ export interface Rendered {
 /** "₹4,999", "$249.50": no ".00" on a whole amount. */
 export function shortMoney(amountMinor: number | bigint, currency: string): string {
   try {
-    return new Intl.NumberFormat("en", {
+    return new Intl.NumberFormat(moneyLocale(currency), {
       style: "currency",
       currency,
       trailingZeroDisplay: "stripIfInteger",
@@ -339,6 +339,18 @@ const TEXT: Record<NotificationKind, KindText> = {
     body: (c) => sentences([c.line, c.f.reason]),
     one: "change by a customer",
     many: "changes by customers",
+  },
+  cancellation_saved: {
+    title: () => "Cancellation stopped by an offer",
+    body: (c) => sentences([c.line, c.f.reason]),
+    one: "cancellation stopped by an offer",
+    many: "cancellations stopped by an offer",
+  },
+  winback_claimed: {
+    title: () => "Win-back offer claimed",
+    body: (c) => sentences([c.line, c.f.reason]),
+    one: "win-back offer claimed",
+    many: "win-back offers claimed",
   },
   large_renewal: {
     title: (c) => titled("Large renewal soon", c.amt),

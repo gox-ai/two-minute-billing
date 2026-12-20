@@ -27,7 +27,8 @@ import {
   type CreditGrant,
 } from "./service";
 import { activatePaidCreditGrants } from "./packs";
-import { formatSteps } from "./units";
+import { faceMinorFor, formatSteps, isUnrated, unitRate } from "./units";
+import { checkGrantLimit, recordLargeGrant } from "./grant-limits";
 
 export interface ManualPaidGrantInput {
   organizationId: string;
@@ -108,6 +109,24 @@ export async function createManualPaidGrant(
     ],
     inTx: async (tx, created) => {
       const line = created.lines[0]!;
+      // Face above the price is given away: it counts against the free-credit limit.
+      // A unit with no rate has no money value to compare.
+      const givenMinor = isUnrated(unit)
+        ? 0n
+        : faceMinorFor(input.amount, unitRate(unit)) - input.priceMinor;
+      const alert =
+        givenMinor > 0n
+          ? await checkGrantLimit(
+              tx,
+              {
+                businessId: input.businessId,
+                currency,
+                amountMinor: givenMinor,
+                kind: "credit_grant",
+              },
+              (m) => new CreditRuleError(m),
+            )
+          : null;
       grant = await insertCreditGrant(tx, {
         organizationId: input.organizationId,
         businessId: input.businessId,
@@ -131,6 +150,17 @@ export async function createManualPaidGrant(
         metadata: input.metadata ?? null,
         createdByUserId: input.createdByUserId ?? null,
       });
+      if (alert)
+        await recordLargeGrant(tx, {
+          organizationId: input.organizationId,
+          businessId: input.businessId,
+          customerId: customer.id,
+          kind: "credit_grant",
+          reference: grant.publicId,
+          amountMinor: givenMinor,
+          currency,
+          alertAboveMinor: alert.alertAboveMinor,
+        });
       // The sale moves into pending credit until the invoice is paid (as a pack does).
       if (line.costBasisMinor > 0n)
         await postEntries(

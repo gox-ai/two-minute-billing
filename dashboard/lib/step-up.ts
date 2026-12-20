@@ -33,3 +33,27 @@ export async function getStepUpStatus(): Promise<{
     windowMinutes: Number(j.window_minutes ?? 15),
   };
 }
+
+/**
+ * What the step-up dialog asks this person for, and for how long a step-up lasts: the
+ * server's method, narrowed by what they have (an app, passkeys only, a password, Google).
+ */
+export async function getStepUpProps(): Promise<{
+  proof: "code" | "recovery" | "password" | "google";
+  windowMinutes: number;
+}> {
+  const [{ requireUser }, { getMfaStatus }] = await Promise.all([
+    import("@/lib/session"),
+    import("@/lib/mfa"),
+  ]);
+  const [me, mfa, stepUp] = await Promise.all([requireUser(), getMfaStatus(), getStepUpStatus()]);
+  const proof =
+    stepUp?.method === "totp" || mfa?.confirmed
+      ? mfa && !mfa.authenticatorApp
+        ? "recovery"
+        : "code"
+      : me.has_password === false
+        ? "google"
+        : "password";
+  return { proof, windowMinutes: stepUp?.windowMinutes ?? 15 };
+}

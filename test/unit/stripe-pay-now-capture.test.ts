@@ -45,6 +45,7 @@ function fakeStripe(ops: Record<string, (...args: unknown[]) => unknown>): {
         create: rec("create"),
         capture: rec("capture"),
         retrieve: rec("retrieve"),
+        cancel: rec("cancel"),
       },
     },
     calls,
@@ -113,7 +114,7 @@ describe("createIntent(payment)", () => {
     });
     const params = calls[0]!.args[0] as Record<string, unknown>;
     expect(params.setup_future_usage).toBe("off_session");
-    expect(params.payment_method_types).toEqual(["us_bank_account"]);
+    expect(params.allowed_payment_method_types).toEqual(["us_bank_account"]);
     expect(params.capture_method).toBe("automatic");
     expect(params.payment_method_options).toBeUndefined();
   });
@@ -132,8 +133,31 @@ describe("createIntent(payment)", () => {
       captureOnConfirm: true,
     });
     const params = calls[0]!.args[0] as Record<string, unknown>;
-    expect(params.payment_method_types).toEqual(["card"]);
+    expect(params.allowed_payment_method_types).toEqual(["card"]);
     expect(params.capture_method).toBe("manual");
+  });
+
+  it("refuses, and cancels, an intent Stripe left with no method (a type the account lacks)", async () => {
+    const { fake, calls } = fakeStripe({
+      create: () => ({
+        id: "pi_1",
+        status: "requires_payment_method",
+        client_secret: "cs",
+        payment_method_types: [],
+      }),
+      cancel: () => ({ id: "pi_1", status: "canceled" }),
+    });
+    await expect(
+      provider(fake).createIntent({
+        purpose: "payment",
+        amountMinor: 5000n,
+        currency: "USD",
+        customer,
+        idempotencyKey: "ik",
+        methodTypes: ["us_bank_account"],
+      }),
+    ).rejects.toThrow(/cannot take us_bank_account on this account/);
+    expect(calls.map((c) => c.op)).toEqual(["create", "cancel"]);
   });
 
   it("keeps manual capture when the engine does not ask (no invoice yet)", async () => {

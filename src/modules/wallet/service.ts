@@ -74,6 +74,8 @@ export async function topUpWallet(input: {
   amountMinor: number;
   currency: string;
   type: "paid" | "granted";
+  /** A balance carried over by a migration, not new free credit: no grant limit. */
+  carriedOver?: boolean;
 }): Promise<typeof walletTopups.$inferSelect> {
   const { organizationId, businessId, customer } = input;
   const amount = BigInt(input.amountMinor);
@@ -94,11 +96,13 @@ export async function topUpWallet(input: {
 
   return withTenant(organizationId, async (tx) => {
     // Free credit: the business's per-grant maximum and alert threshold (0495).
-    const alert = await checkGrantLimit(
-      tx,
-      { businessId, currency, amountMinor: amount, kind: "wallet_topup" },
-      (m) => new WalletError(m),
-    );
+    const alert = input.carriedOver
+      ? null
+      : await checkGrantLimit(
+          tx,
+          { businessId, currency, amountMinor: amount, kind: "wallet_topup" },
+          (m) => new WalletError(m),
+        );
     const topup = await creditTopUp(tx, {
       organizationId,
       businessId,

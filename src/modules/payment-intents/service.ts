@@ -137,6 +137,7 @@ import {
   type BrowserFailureOutcome,
   type BrowserFailureOwner,
 } from "./browser-failure";
+import { withoutRequestId } from "@/platform/gateway-text";
 
 const log = createLogger("payment-intents");
 
@@ -912,6 +913,11 @@ export interface CreatePaymentIntentInput {
    */
   hostedWallet?: "apple_pay";
   /**
+   * A buyer-picks `payment` paid by scanning a UPI QR on the page (`CreateIntentInput.upiQr`).
+   * A gateway that cannot show one answers with its usual action.
+   */
+  upiQr?: boolean;
+  /**
    * Methods not proven live; `live-proof-pending.json` by default. Conformance passes `{}`: it
    * proves a pending method offline.
    */
@@ -1505,6 +1511,7 @@ export async function createPaymentIntent(
           // without one, the gateway's own form offers its rails.
           ...(input.methodTypes?.length && !saveMethod ? { methodTypes: input.methodTypes } : {}),
           ...(input.hostedWallet ? { hostedWallet: input.hostedWallet } : {}),
+          ...(input.upiQr && purpose === "payment" && !saveMethod ? { upiQr: true } : {}),
         }),
     );
   } catch (err) {
@@ -2909,6 +2916,8 @@ async function confirmAuthorizationWithGateway(
   businessId: string,
   pi: PaymentIntent,
   gw: IntentGateway,
+  /** A payment a signed webhook named for this intent (`ConsumeIntentInput.chargeId`). */
+  chargeId?: string,
 ): Promise<AuthorizationProbe> {
   const adapter = gw.adapter;
   if (!adapter?.fetchIntent || adapter.capabilities.intentStatus !== true)
@@ -2931,7 +2940,11 @@ async function confirmAuthorizationWithGateway(
   let fetched: FetchedIntent;
   try {
     fetched = await withTraceContext({ ...attemptSpan(attempt), organizationId, businessId }, () =>
-      adapter.fetchIntent!({ intentId: intentIdAtGateway, purpose: "payment" }),
+      adapter.fetchIntent!({
+        intentId: intentIdAtGateway,
+        purpose: "payment",
+        ...(chargeId ? { chargeId } : {}),
+      }),
     );
   } catch (e) {
     // Rule 3. The buyer gets the refusal sentence, not a stack trace.
@@ -3132,6 +3145,8 @@ export async function authorizeFromGateway(
   organizationId: string,
   businessId: string,
   pi: PaymentIntent,
+  /** A payment a signed webhook named for this intent: read when the gateway's list lags. */
+  opts?: { chargeId?: string },
 ): Promise<PaymentIntent | null> {
   if (pi.status === "authorized") return pi;
   if (
@@ -3144,7 +3159,13 @@ export async function authorizeFromGateway(
     return null;
   const gw = await loadIntentGateway(organizationId, businessId, pi);
   try {
-    const probe = await confirmAuthorizationWithGateway(organizationId, businessId, pi, gw);
+    const probe = await confirmAuthorizationWithGateway(
+      organizationId,
+      businessId,
+      pi,
+      gw,
+      opts?.chargeId,
+    );
     return probe.outcome === "authorized" ? probe.intent : null;
   } catch (e) {
     // Consumed under us: not ours to book, and the caller's refusal is still true.
@@ -3287,6 +3308,8 @@ export async function consumePaymentIntent(
     clientResult?: Record<string, string>;
     /** A `setup`'s ACH authorization, stored with the payment method it saves. */
     achAuthorization?: AchAuthorizationEvidence;
+    /** A payment a signed webhook named for this intent (`ConsumeIntentInput.chargeId`). */
+    chargeId?: string;
   },
 ): Promise<ConsumePaymentIntentResult | null> {
   if (opts?.clientResult) {
@@ -3373,7 +3396,7 @@ export async function consumePaymentIntent(
     // then in words that are true for a person who may have finished paying.
     const probe: AuthorizationProbe =
       purpose === "payment"
-        ? await confirmAuthorizationWithGateway(organizationId, businessId, pi, gw)
+        ? await confirmAuthorizationWithGateway(organizationId, businessId, pi, gw, opts?.chargeId)
         : { outcome: "not_authorized" };
     if (probe.outcome === "captured_at_gateway") {
       // The gateway has the money and we have not booked it. Telling this person we
@@ -3532,6 +3555,7 @@ export async function consumePaymentIntent(
         ...(purpose === "payment"
           ? { amountMinor: ctx.dueMinor, currency: ctx.inv!.currency }
           : {}),
+        ...(opts?.chargeId ? { chargeId: opts.chargeId } : {}),
       }),
     );
   } catch (e) {
@@ -3591,6 +3615,28 @@ export async function consumePaymentIntent(
     ctx,
     result: outcome.charge,
   });
+  if (!pi.saveMethod && outcome.charge.status === "succeeded" && ctx.inv?.subscriptionId) {
+    // A card the gateway cannot save paid once: its subscription pays each invoice from now.
+    try {
+      const { payEachInvoiceAfterOneTimeCard } =
+        await import("@/modules/payment-methods/cards-without-autopay");
+      await payEachInvoiceAfterOneTimeCard({
+        organizationId,
+        businessId,
+        subscriptionId: ctx.inv.subscriptionId,
+        customer: ctx.customer,
+        account: ctx.acc,
+        providerChargeId: outcome.charge.providerChargeId,
+        intentAtGateway: pi.intentAtGateway,
+      });
+    } catch (e) {
+      log.warn("could not check the card of a one-time payment for automatic collection", {
+        event: "autopay_unavailable_check_failed",
+        intent: pi.publicId,
+        error: (e as Error)?.message,
+      });
+    }
+  }
   if (!pi.saveMethod || outcome.charge.status === "failed") return booked;
   return {
     ...booked,
@@ -4388,6 +4434,31 @@ async function heldBeforeVoid(
  * Also the RECOVERY path for an intent the expiry sweep could not release — see the
  * `expired` branch below.
  */
+/**
+ * Close an open intent at the gateway so the buyer can no longer pay it (a UPI QR replaced by
+ * another charge). Nothing is held, so nothing is booked and our row is left to expire. Only
+ * where the adapter implements `closeIntent`; elsewhere a no-op.
+ */
+export async function closeOpenPaymentIntent(
+  organizationId: string,
+  businessId: string,
+  pi: PaymentIntent,
+): Promise<void> {
+  if (pi.status === "consumed") return;
+  const gw = await loadIntentGateway(organizationId, businessId, pi);
+  if (!gw.adapter?.closeIntent) return;
+  // The gateway's id lives on the attempt that created it (as `voidPaymentIntent` reads it).
+  const attempt = await withTenant(organizationId, (tx) => currentAttempt(tx, pi.id));
+  const intentId = attempt?.idAtGateway ?? pi.intentAtGateway;
+  if (!intentId) return;
+  await gw.adapter.closeIntent({ intentId });
+  log.info("closed an open charge that a new one replaced", {
+    event: "replaced_charge_closed",
+    intent: pi.publicId,
+    gatewayIntent: intentId,
+  });
+}
+
 export async function voidPaymentIntent(
   organizationId: string,
   businessId: string,
@@ -5103,7 +5174,10 @@ async function lastErrorsFor(
   for (const r of rows) {
     const open = (OPEN_ATTEMPT_STATUSES as readonly string[]).includes(r.status);
     if (r.status === "failed" || (open && r.errorCode))
-      out.set(r.intentId, { code: r.errorCode ?? null, message: r.errorText ?? null });
+      out.set(r.intentId, {
+        code: r.errorCode ?? null,
+        message: withoutRequestId(r.errorText ?? null),
+      });
   }
   return out;
 }
@@ -5346,7 +5420,7 @@ export function serializePaymentAttempt(a: PaymentAttempt, method?: AttemptPayme
         }
       : {}),
     error_code: a.errorCode,
-    error_text: a.errorText,
+    error_text: withoutRequestId(a.errorText),
     // Correlate this attempt with `gateway_request_logs` (platform-global, no RLS,
     // so no FK). `span_id` is the attempt; `trace_id` the request or job that made it.
     trace_id: a.traceId,

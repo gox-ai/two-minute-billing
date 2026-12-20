@@ -285,6 +285,7 @@ export class TmtestProvider implements PaymentProvider {
   readonly checkPreDebitNotice?: PaymentProvider["checkPreDebitNotice"];
   /** Notice accounts only: the mandate's state (`pre_debit_fault`). */
   fetchMandate?: PaymentProvider["fetchMandate"];
+  paymentCardBrand?: PaymentProvider["paymentCardBrand"];
 
   /** Only on `settlement_report` accounts: reports `returnCharge` returns by poll. */
   readonly pollSettlements?: PaymentProvider["pollSettlements"];
@@ -312,6 +313,10 @@ export class TmtestProvider implements PaymentProvider {
       settlementReport?: "on" | "fault" | null;
       /** A card setup may collect the first invoice (`setupCollectsFirstCharge`). */
       setupFirstCharge?: boolean;
+      /** Card brands taken once only (`cardBrandsWithoutAutopay`). Off by default. */
+      cardsWithoutAutopay?: string[];
+      /** The brand `paymentCardBrand` reports for any payment. Unset: no brand read. */
+      oneTimeCardBrand?: string;
     } = {},
   ) {
     this.magicAmounts = options.magicAmounts ?? true;
@@ -347,6 +352,12 @@ export class TmtestProvider implements PaymentProvider {
     }
     if (options.setupFirstCharge)
       capabilities = { ...capabilities, setupCollectsFirstCharge: ["card"] };
+    if (options.cardsWithoutAutopay?.length)
+      capabilities = { ...capabilities, cardBrandsWithoutAutopay: options.cardsWithoutAutopay };
+    if (options.oneTimeCardBrand) {
+      const brand = options.oneTimeCardBrand;
+      this.paymentCardBrand = async () => ({ brand, intentAtGateway: null });
+    }
     if (options.gatewayNotifiesPayer?.length)
       capabilities = { ...capabilities, gatewayNotifiesPayer: options.gatewayNotifiesPayer };
     this.capabilities = capabilities;

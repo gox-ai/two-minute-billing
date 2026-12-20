@@ -25,7 +25,7 @@ import { addPromotionalCredits } from "@/modules/customers/balances";
 import { vaultPaymentMethod } from "@/modules/payment-methods/service";
 import { createProduct, createPrice } from "@/modules/catalog/service";
 import { createSubscription } from "@/modules/subscriptions/service";
-import { runBillingClockTick } from "@/modules/subscriptions/renewal";
+import { FIRST_PERIOD_HEAL_GRACE_MS, runBillingClockTick } from "@/modules/subscriptions/renewal";
 import { subscriptions, invoices } from "@db/schema";
 
 const org = await createOrganization({ name: "TrialEnd" });
@@ -436,7 +436,8 @@ async function futureSubNoTrial(opts: {
     throw new Error(`${opts.label}: expected future at setup, got ${s.status}`);
   // The start date has arrived. The period bounds move with it so the first period is
   // the one now beginning, exactly as a real future start would look at its boundary.
-  const past = new Date(Date.now() - 60_000);
+  // Older than the heal's grace, which leaves a younger first period to a signup still charging.
+  const past = new Date(Date.now() - FIRST_PERIOD_HEAL_GRACE_MS - 60_000);
   await systemDb
     .update(subscriptions)
     .set({

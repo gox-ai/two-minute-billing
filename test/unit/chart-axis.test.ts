@@ -56,9 +56,10 @@ describe("waterfallFloor", () => {
 
 describe("measureValueTight", () => {
   it("rounds money to three significant figures", () => {
-    expect(measureValueTight(13_109_000, "money", "INR")).toBe("₹131K");
-    expect(measureValueTight(2_733_000, "money", "INR")).toBe("₹27.3K");
+    expect(measureValueTight(13_109_000, "money", "INR")).toBe("₹1.31L");
+    expect(measureValueTight(2_733_000, "money", "INR")).toBe("₹27,300");
     expect(measureValueTight(83_250, "money", "INR")).toBe("₹833");
+    expect(measureValueTight(13_109_000, "money", "USD")).toBe("$131K");
   });
   it("keeps an absent value absent and other units whole", () => {
     expect(measureValueTight(null, "money", "USD")).toBe("—");

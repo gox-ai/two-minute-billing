@@ -130,6 +130,13 @@ export async function createPortalSession(input: {
   forwardUrl?: string | null;
   /** The one website that may frame this session (`embedding`). Must be on the business's list. */
   embedOrigin?: string;
+  /** Cancel-flow override for this session: no offers, or this coupon as the discount offer. */
+  retention?: { skip_offers?: boolean; coupon?: string; note?: string } | null;
+  /**
+   * A dashboard preview of the cancel flow, framed by the dashboard at this origin. Not a
+   * business's website, so it skips the embed list; only a preview session gets it.
+   */
+  previewOrigin?: string;
   /**
    * Run inside an EXISTING transaction instead of opening one.
    *
@@ -165,6 +172,7 @@ export async function createPortalSession(input: {
       embedOrigin = e.origin;
       sizeQuery = await embedSizeQuery(tx, input.businessId, "portal");
     }
+    if (input.previewOrigin !== undefined) embedOrigin = input.previewOrigin;
     await tx.insert(portalSessions).values({
       organizationId: input.organizationId,
       businessId: input.businessId,
@@ -183,6 +191,8 @@ export async function createPortalSession(input: {
       redirectUrl: input.redirectUrl ?? null,
       forwardUrl: input.forwardUrl ?? null,
       embedOrigin,
+      retention: input.retention ?? null,
+      preview: input.previewOrigin !== undefined,
     });
   };
   await (input.tx ? insert(input.tx) : withTenant(input.organizationId, insert));
@@ -612,6 +622,8 @@ export interface PortalContext {
   organizationId: string;
   businessId: string;
   customerId: string;
+  /** A dashboard preview: nothing it does may change anything (0577). */
+  preview: boolean;
 }
 
 /**
@@ -647,6 +659,7 @@ export async function resolvePortalSession(token: string): Promise<PortalContext
     organizationId: s.organizationId,
     businessId: s.businessId,
     customerId: s.customerId,
+    preview: s.preview,
   };
 }
 

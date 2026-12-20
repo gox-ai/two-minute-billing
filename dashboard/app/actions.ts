@@ -1,5 +1,6 @@
 "use server";
 
+import { BILLING_MODEL_OPTIONS, ONBOARDING_TRACK_OPTIONS, readChoice } from "@/lib/setup-answers";
 import { currencyForCountry } from "@/lib/country-currency";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -133,6 +134,9 @@ export async function createBusiness(formData: FormData) {
     // before the picker hydrates carries no value, so fall back to the same preset.
     default_currency:
       currency.length === 3 ? currency : currencyForCountry(user.organization_country),
+    // How the business bills; nothing checked = not answered.
+    billing_models: readChoice(formData, "billing_models", BILLING_MODEL_OPTIONS),
+    onboarding_tracks: readChoice(formData, "onboarding_tracks", ONBOARDING_TRACK_OPTIONS),
   });
   revalidatePath("/");
   const created = res.data as { id?: string; test_business_id?: string | null } | undefined;
@@ -1210,6 +1214,10 @@ export async function createApiKeyAction(
     ...(name ? { name } : {}),
     ...(expiresAt ? { expires_at: expiresAt } : {}),
   });
+  if (!res.ok && res.code === "step_up_required")
+    return actionError(res.error ?? "Confirm your identity. Then try again.", {
+      code: "step_up_required",
+    });
   if (!res.ok) return actionError(res.error ?? "We could not create the API key.");
   revalidatePath("/developer", "layout");
   const secret = (res.data as { secret?: string } | undefined)?.secret;
@@ -1271,6 +1279,10 @@ export async function rotateApiKeyAction(
       errors: { overlap_seconds: "Select a value." },
     });
   const res = await apiPost(`/v1/api_keys/${id}/rotate`, { overlap_seconds: overlap });
+  if (!res.ok && res.code === "step_up_required")
+    return actionError(res.error ?? "Confirm your identity. Then try again.", {
+      code: "step_up_required",
+    });
   if (!res.ok) return actionError(res.error ?? "We could not rotate the API key.");
   revalidatePath("/developer", "layout");
   const secret = (res.data as { secret?: string } | undefined)?.secret;

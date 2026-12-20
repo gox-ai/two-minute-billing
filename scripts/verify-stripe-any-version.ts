@@ -4,9 +4,9 @@
  * Drives every captured flow (`test/unit/fixtures/stripe-webhook-any-version.json`: a
  * charge, two partial refunds, a refund that fails, a dispute won, a decline, a card
  * update and detach, setup intents, a hold released, a late challenge) through the real
- * route at five API versions, and compares what each version booked with the pinned one:
- * the normalized event and outcome of every delivery, refunds, ledger, disputes and the
- * stored card.
+ * route at six API versions (captured by `scripts/capture-stripe-version-fixtures.ts`),
+ * and compares what each version booked with the pinned one: the normalized event and
+ * outcome of every delivery, refunds, ledger, disputes and the stored card.
  *
  * Stripe is a double (`lib/stripe-double.ts`) serving each object as it stood when its
  * event was raised, at our version. Also checked:
@@ -339,7 +339,7 @@ async function main() {
     s.refunds.join(","),
   );
   ok(
-    "the refund that failed 68 minutes later is reversed: row failed, cash nets to the two partials",
+    "the refund that failed minutes later is reversed: row failed, cash nets to the two partials",
     s.refunds.some((r) => r.endsWith(":3000:failed")) && s.cash === "-1500",
     `${s.refunds.join(",")} cash=${s.cash}`,
   );

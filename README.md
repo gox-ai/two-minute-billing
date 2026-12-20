@@ -64,7 +64,7 @@ Each line says how we differ. The full side-by-side pages, with the source of ev
 | Product | How Two Minute Billing differs |
 |---|---|
 | [Chargebee](https://twominutebilling.com/compare/chargebee-alternative) | Both bill through your own gateway. Chargebee's Billing plans charge a percentage of monthly invoicing volume; ours are a flat monthly plan, or free when you self-host. |
-| [Stripe Billing](https://twominutebilling.com/compare/stripe-billing-alternative) | Stripe Billing charges a percentage of billing volume. We bill through the same Stripe account, so your saved cards stay put, for a flat price, and add 10 more gateways, such as Adyen and Razorpay. |
+| [Stripe Billing](https://twominutebilling.com/compare/stripe-billing-alternative) | Stripe Billing charges a percentage of billing volume. We bill through the same Stripe account, so your saved cards stay put, for a flat price, and add 11 more gateways, such as Adyen and Razorpay. |
 | [Paddle](https://twominutebilling.com/compare/paddle-alternative) | Paddle is the merchant of record: it sells for you, files the tax and takes a percentage plus a fee per transaction. With us you are the seller on your own gateway, and you file the tax we work out. |
 | [Recurly](https://twominutebilling.com/compare/recurly-alternative) | Recurly's plans charge a percentage of billing volume. We charge a flat monthly plan, and add India GST and Razorpay mandates. |
 | [Chargify (Maxio)](https://twominutebilling.com/compare/chargify-alternative) | Chargify is now part of Maxio, sold through a demo. You can start with us for free today, or self-host. |

@@ -1,5 +1,6 @@
 import nodemailer from "nodemailer";
 import type { Transporter } from "nodemailer";
+import { guardedSmtpSocket } from "@/platform/outbound";
 import { MailerSendError, type Mailer, type OutboundEmail, type SendResult } from "./types";
 
 /**
@@ -31,6 +32,8 @@ export interface SmtpTransportOptions {
    * relay costs one slow row, fails, and goes to backoff like any other error.
    */
   timeoutMs?: number;
+  /** A tenant chose this relay: dial it only at a public address (CWE-918). */
+  guardEgress?: boolean;
 }
 
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -168,6 +171,7 @@ export class SmtpMailer implements Mailer {
       connectionTimeout: timeout,
       greetingTimeout: timeout,
       socketTimeout: timeout,
+      ...(opts.guardEgress ? { getSocket: guardedSmtpSocket } : {}),
     });
   }
 
@@ -197,7 +201,13 @@ export class SmtpMailer implements Mailer {
       // Our own public id, echoed as a header several ESPs honour for dedupe. A retry
       // after an ambiguous failure (sent, then the ack was lost) carries the same key,
       // giving the far side a chance to collapse the duplicate we cannot detect.
-      headers: msg.idempotencyKey ? { "X-Entity-Ref-ID": msg.idempotencyKey } : undefined,
+      headers:
+        msg.idempotencyKey || msg.headers
+          ? {
+              ...(msg.headers ?? {}),
+              ...(msg.idempotencyKey ? { "X-Entity-Ref-ID": msg.idempotencyKey } : {}),
+            }
+          : undefined,
       // Straight through — nodemailer builds the same MIME the SES transport composes by
       // hand, so an invoice PDF looks identical whichever relay carries it.
       attachments: msg.attachments?.length

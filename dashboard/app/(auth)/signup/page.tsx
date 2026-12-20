@@ -21,6 +21,7 @@ import { GOOGLE_SIGNUP_COOKIE } from "@/lib/auth-cookies";
 import { LANDING_PATH } from "@/lib/redirect-to";
 import { cancelGoogleSignupAction, signupAction, signupRequestAction } from "./actions";
 import { GATEWAYS, VOLUMES, countryOptions } from "./options";
+import { GatewayField } from "./gateway-field";
 
 export const dynamic = "force-dynamic";
 
@@ -210,7 +211,7 @@ export default async function SignupPage({
             <h1>Create your free account</h1>
           </CardTitle>
           <p className="text-sm text-muted-foreground">
-            Free while you make less than $1,000 a month. Every feature. No credit card required.
+            Free while you bill less than $1,000 a month. Every feature. No credit card required.
           </p>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -298,9 +299,7 @@ export default async function SignupPage({
             <Field name="billing_volume" label="How much do you bill each month?">
               <SelectField name="billing_volume" options={VOLUMES} placeholder="Select an amount" />
             </Field>
-            <Field name="gateway" label="Which payment gateway do you use?">
-              <SelectField name="gateway" options={GATEWAYS} placeholder="Select a gateway" />
-            </Field>
+            <GatewayField options={GATEWAYS} />
             <Button type="submit" className="w-full">
               {pendingGoogle ? "Create my account" : "Email me a confirmation link"}
             </Button>

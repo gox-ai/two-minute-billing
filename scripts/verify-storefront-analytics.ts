@@ -144,11 +144,14 @@ ok(
     row.country === "US",
   row,
 );
-await visit("checkout", s1.token, { kind: "view" }, { "cf-ipcountry": "US" });
+await visit("checkout", s1.token, { kind: "view", framed: true }, { "cf-ipcountry": "US" });
 await visit("checkout", s1.token, { kind: "engage", steps: { details: 5000, bogus: 99 } });
 await visit("checkout", s1.token, { kind: "engage", steps: { details: 1000 } });
 row = await rowOf(s1.id);
 ok("view stamps viewed_at", row?.viewedAt instanceof Date);
+ok("a view in a frame says so", row?.framed === true, row?.framed);
+await visit("checkout", s1.token, { kind: "view", framed: false });
+ok("a later view in a tab of its own replaces it", (await rowOf(s1.id))?.framed === false);
 ok(
   "engage adds time per step and drops unknown keys",
   row?.stepMs.details === 6000 && !("bogus" in (row?.stepMs ?? {})) && row?.engagedMs === 6000,
@@ -199,6 +202,37 @@ await visit(
   { kind: "engage", steps: { details: 2000, card: 3000 } },
   { "user-agent": UA_IPHONE },
 );
+
+// ── Field telemetry: names and counts only, unknown names dropped ────────────
+await visit(
+  "checkout",
+  s2.token,
+  {
+    kind: "fields",
+    focus: { email: 2, phone: 1, ship_city: 1, "4242424242424242": 1, ship_email: 1 },
+    errors: { phone: 1 },
+    last: "phone",
+  },
+  { "user-agent": UA_IPHONE },
+);
+await visit(
+  "checkout",
+  s2.token,
+  { kind: "fields", focus: { phone: 1, card: 1 }, errors: { phone: 999 }, last: "secret" },
+  { "user-agent": UA_IPHONE },
+);
+row = await rowOf(s2.id);
+ok(
+  "fields add entries and errors per known field name",
+  row?.fieldFocus.email === 2 &&
+    row.fieldFocus.phone === 2 &&
+    row.fieldFocus.ship_city === 1 &&
+    row.fieldFocus.card === 1 &&
+    Object.keys(row.fieldFocus).length === 4,
+  row?.fieldFocus,
+);
+ok("an error count is capped per report", row?.fieldErrors.phone === 51, row?.fieldErrors);
+ok("an unknown last field keeps the known one", row?.lastField === "phone", row?.lastField);
 
 // ── Opened by a link scanner only: entry, never viewed ───────────────────────
 const s3 = await mint(A);
@@ -264,7 +298,13 @@ await visit("portal", psst, { kind: "view" }, ph);
 await visit("portal", psst, { kind: "engage", steps: { invoices: 4000, plan: 500 } }, ph);
 await visit("portal", psst, { kind: "pdf" }, ph);
 await visit("portal", psst, { kind: "pdf" }, ph);
+await visit("portal", psst, { kind: "fields", focus: { email: 1 }, errors: {}, last: "email" }, ph);
 const prow = await rowOf(portal.publicId);
+ok(
+  "the portal records no field telemetry",
+  Object.keys(prow?.fieldFocus ?? {}).length === 0 && prow?.lastField === null,
+  prow,
+);
 ok(
   "portal row is keyed to the portal session",
   prow?.surface === "portal" && prow.portalSessionId !== null && prow.checkoutSessionId === null,

@@ -98,6 +98,22 @@ None.
   party is in their account.
 
 ## Changelog
+- **2026-12-15 (fix/security-auth-mediums-2026-12)** — Pentest S-M4, M-M7, M-M5, M-M2, A-M1.
+  Forgot-password and sign-up answer first and do the lookup, token, hash and email after the
+  reply (`platform/after-reply.ts`), so the response time no longer shows whether an address has
+  an account. The login limit counts per (address, IP); the lockout for wrong passwords and codes
+  no longer stops a passkey or Google sign-in, and the right password from a trusted browser
+  passes it. Every invite starts pending (migration 0596 backfills invitees nobody can sign into):
+  the invite link, a Google sign-in started from it (`/invite/google` → `invite_token`), or the
+  person's own session accepts it; with sign-up open, a plain Google sign-in by an invitee gets
+  the sign-up form and keeps the same account row. The API mints and spends the One Tap nonce
+  (`one-tap-nonce.ts`, `auth_tokens` purpose `google_one_tap`, migration 0595).
+- **2026-12-14** — Step-up (`src/api/step-up.ts`) also guards API key create/rotate, inviting
+  or promoting to owner/admin, turning off the org 2FA requirement, taking a role off the 2FA
+  list, and approving an OAuth app. A request with no person behind it (an API key) is not
+  asked. The `/auth/*` member routes now enforce the per-role 2FA mandate as `/v1/*` does
+  (`requireMemberPermission` → `refusedByOrgTwoFactor`). `recordFailedLogin` is one atomic
+  increment, so parallel wrong codes all count toward the lockout.
 - **2026-11-23** — More POST-shaped reads: `invoices:estimate` and `subscriptions:count` are
   read-mode, `reactivate_estimate` takes `subscriptions:estimate`, and all three joined
   `READ_SCOPE_POSTS`. The request log counts them as reads.

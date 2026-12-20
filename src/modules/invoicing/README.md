@@ -78,6 +78,20 @@ date; `attemptCount`/`nextAttemptAt`) + invoice line items (`recurring|proration
 - Money = integer minor units; ledger append-only.
 
 ## Changelog
+- **2026-12-17 (fix/inr-indian-grouping-product)** — INR amounts on invoices, credit notes and
+  charge descriptions group the Indian way (₹1,00,000.00), through `groupWhole` / `moneyLocale` in
+  `platform/currency.ts`. Other currencies keep threes; quantities always do.
+- **2026-12-14 (renewal CPU)** — `numberAwaitingInvoices`: the emit lanes no longer each end with an
+  empty "anything left?" claim; one drain runs after them. The claim returns the 7 columns it reads.
+  About 30 fewer statements and 6 fewer transactions per renewal. Gate: `verify:settings-billing-rules`.
+- **2026-12-07 (load-test follow-up)** — `chargeWithMethod({ deferWhenBusy })` returns `deferredUntil` +
+  `gatewayBusy` when the gateway account limit has no slot; `collectInvoice` passes it for clock work
+  (actor `billing_clock`, not Collect now), sets `next_attempt_at` (and a set `collect_due_at`) to
+  the retry time and throws `GatewayBusyError` (a `CollectionDeferredError`). Nothing is booked. The
+  due pass skips invoices leased to the collect pump (`collect_due_at` set).
+- **2026-12-07** — `chargeWithMethod` takes a slot on the gateway account's shared limit
+  (`gateway/account-limit.ts`, off by default) before `beforeGatewayCall`, held through the customer
+  sync and the charge, released in a `finally`.
 - **2026-11-24** — `chargeWithMethod`: learning `mandate_missing` emits `payment_source_updated` (`mandate_missing: true`) once per instrument, so the customer gets the renew-authorization email.
 - **2026-11-22** — `dunning-journey.ts`: `attributeTransactions` (one audit query per page), `attributePayingTransaction`, `attributeIntents` feed `initiated_by` on lists and detail routes. Invoice and order detail return `created_through`.
 - **2026-11-19** — `scheduledDebitsForInvoices` (`pre-debit.ts`): invoices with an unused, live
@@ -1689,3 +1703,17 @@ estimate.ts`'s in-trial and term-reset preview branches gained the SAME cap chec
   `payment_method_unusable`, so `billing_rules_config.mandate_revoked` decides the invoice again.
   The dead-card hold had pre-empted it: a renewal on a revoked mandate entered the generic schedule
   rather than parking. Gates: `verify:settings-billing-rules`, `verify:dunning`.
+- **2026-12-04** — Fewer statements per renewal commit: supply, discount, tax and rounding lines go
+  in one multi-row insert (same `seq` order), or two when credit-usage information lines sit between
+  them (`hasCreditUsage` is asked first). Plan credits reuse the commit's customer lock
+  (`customerLocked`). Same rows, values and order. Gates: `verify:renewal`, `verify:india-invoice`,
+  `verify:coupons-invoice`, `verify:credits-own-unit`.
+- **2026-12-04** — Batch numbering: the emit lanes claim the invoices their run just numbered by
+  key (`id = … for update skip locked`), then drain leftovers with the old oldest-first scan. Same
+  columns, events and one transaction per invoice; the scan no longer walks the entries the batch
+  already emitted. Gates: `verify:settings-billing-rules`, `verify:usage-grace`.
+- **2026-12-07** — `loadInvoiceSnapshot`: the business term (anchor, timezone) is memoized per request on the
+  hosted checkout.
+- **2026-12-08** — `due.ts`: the due-transition and offline-dunning scans read each invoice with its
+  customer's `auto_collection` and its subscription in one left-joined query (`readDueContext`), not
+  three. Same rows, same transaction, no lock change. Gates: `verify:dunning-offline`, `verify:invoices-v2`.

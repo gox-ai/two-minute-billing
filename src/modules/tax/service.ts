@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
-import { withTenant, type Tx } from "@/platform/db";
+import { withTenant, withTenantTx, type Tx } from "@/platform/db";
 import { publicId } from "@/platform/ids";
 import { normalizeStateCode, requireStateCode, subdivisionName } from "@/platform/geo";
 import {
@@ -146,6 +146,8 @@ export interface TaxInput {
   customerExempt?: boolean;
   /** `customers.tax_behavior`. Null/absent = each price decides. */
   customerTaxBehavior?: string | null;
+  /** The caller's open transaction (same organization), so resolving takes no second connection. */
+  tx?: Tx;
 }
 
 /**
@@ -810,7 +812,7 @@ export class RateTableTaxProvider implements TaxProvider {
     const customerBehavior: TaxResolution["customerBehavior"] =
       cb === "inclusive" || cb === "exclusive" ? cb : null;
 
-    return withTenant(input.organizationId, async (tx) => {
+    return withTenantTx(input.organizationId, input.tx, async (tx) => {
       const [biz] = await tx
         .select({ taxSettings: businesses.taxSettings })
         .from(businesses)

@@ -44,6 +44,8 @@ interface RazorpayConfig {
 /** RazorPay 400s on an order `receipt` longer than 40 chars. See `boundedProviderKey`. */
 const log = createLogger("razorpay");
 const RAZORPAY_RECEIPT_MAX = 40;
+/** How long a UPI QR stays payable (it also closes with our intent, whichever is first). */
+const UPI_QR_OPEN_SECONDS = 15 * 60;
 
 /**
  * ── The ownership tag (#31) ──────────────────────────────────────────────────
@@ -513,7 +515,7 @@ export function describeRazorpayMandate(
  * the VPA for UPI, the bank for e-mandate/NACH, the wallet name for wallets. This
  * mirrors `describeStripePaymentMethod`, which puts a bank name in `brand` too.
  */
-function describeRazorpayToken(tok: RazorpayToken): ProviderPaymentMethodRef["display"] {
+export function describeRazorpayToken(tok: RazorpayToken): ProviderPaymentMethodRef["display"] {
   switch (tok.method) {
     case "upi": {
       const vpa =
@@ -539,6 +541,13 @@ function describeRazorpayToken(tok: RazorpayToken): ProviderPaymentMethodRef["di
         // why the AFA gate treats its absence as UNKNOWN rather than "foreign".
         ...(tok.card?.type ? { instrumentFunding: tok.card.type } : {}),
         ...(tok.card?.issuer ? { issuerName: tok.card.issuer } : {}),
+        // RazorPay sets `card.issuer` only for an Indian bank. Read its absence as foreign only
+        // when the token carried the card details at all (`international` is always present).
+        ...(tok.card?.issuer
+          ? { issuedInIndia: true }
+          : typeof tok.card?.international === "boolean"
+            ? { issuedInIndia: false }
+            : {}),
         ...(tok.card?.sub_type ? { instrumentSubType: tok.card.sub_type } : {}),
         ...(typeof tok.card?.international === "boolean"
           ? { supportsInternational: tok.card.international }
@@ -552,6 +561,22 @@ function describeRazorpayToken(tok: RazorpayToken): ProviderPaymentMethodRef["di
       // classify as a wallet and keep RazorPay's own method name visible.
       return { type: "wallet", ...(tok.method ? { brand: tok.method } : {}) };
   }
+}
+
+/** Razorpay's card network name ("American Express") as a lowercase `CardBrand` name. */
+export function razorpayCardBrand(network: string | null | undefined): string | null {
+  const n = (network ?? "").trim().toLowerCase();
+  if (!n) return null;
+  const map: Record<string, string> = {
+    "american express": "amex",
+    amex: "amex",
+    visa: "visa",
+    mastercard: "mastercard",
+    rupay: "rupay",
+    "diners club": "diners",
+    maestro: "maestro",
+  };
+  return map[n] ?? n.replace(/\s+/g, "_");
 }
 
 /**
@@ -629,6 +654,9 @@ export class RazorpayProvider implements PaymentProvider {
     // (card proved in test mode 2026-11-18). Netbanking e-mandates register at ₹0, so they
     // stay in Add payment method.
     paymentSavesMethod: ["card", "upi"],
+    // Razorpay refuses recurring payments on American Express and takes them one-time
+    // (confirmed by Razorpay support, 2026-12).
+    cardBrandsWithoutAutopay: ["amex"],
     // ⚠️ RazorPay has NO true void. An authorized payment is either captured or left
     // to lapse — the merchant API exposes no release/cancel call for it — and faking
     // one with a refund would post real money movement for a payment that never
@@ -1474,6 +1502,8 @@ export class RazorpayProvider implements PaymentProvider {
     customerId: string,
     recurring: boolean,
     method?: string,
+    /** A one-off order's own amount: a custom UPI payment must restate it. */
+    charge?: { amount?: unknown; currency?: unknown },
   ): BuyerAuthorization {
     return {
       mode: "checkout",
@@ -1487,6 +1517,9 @@ export class RazorpayProvider implements PaymentProvider {
         // different one. Absent = the order pinned nothing and Checkout may offer
         // whatever the merchant has enabled.
         ...(method ? { method } : {}),
+        ...(typeof charge?.amount === "number" && typeof charge.currency === "string"
+          ? { amountMinor: charge.amount, currency: charge.currency }
+          : {}),
       },
     };
   }
@@ -1916,6 +1949,22 @@ export class RazorpayProvider implements PaymentProvider {
     return json ? (describeRazorpayMandate(json) ?? null) : null;
   }
 
+  async paymentCardBrand(
+    providerPaymentId: string,
+  ): Promise<{ brand: string | null; intentAtGateway: string | null } | null> {
+    if (!/^pay_[A-Za-z0-9]+$/.test(providerPaymentId)) return null;
+    const { status, json } = await this.api<{
+      method?: string;
+      order_id?: string | null;
+      card?: { network?: string };
+    }>("payment_card_brand", "GET", `/payments/${providerPaymentId}?expand[]=card`);
+    if (status >= 300 || !json) return null;
+    return {
+      brand: json.method === "card" ? razorpayCardBrand(json.card?.network) : null,
+      intentAtGateway: json.order_id ?? null,
+    };
+  }
+
   async vaultPaymentMethod(
     input: VaultPaymentMethodInput,
     /** `consumeIntent`: the registration payment's currency, when it hands in a `token_…`. */
@@ -2229,6 +2278,11 @@ export class RazorpayProvider implements PaymentProvider {
    * Rail selection and its guards are shared with `initiateVaultSetup` via
    * `selectRail` — this path must not be able to reach a rail that path refuses.
    */
+  /** The public key Checkout already receives; the page needs it before a charge exists. */
+  browserPublishableKey(): string | undefined {
+    return this.cfg.keyId || undefined;
+  }
+
   async createIntent(input: CreateIntentInput): Promise<IntentRef> {
     const customerId = input.customer.providerCustomerId;
 
@@ -2345,8 +2399,29 @@ export class RazorpayProvider implements PaymentProvider {
       ...ownershipNotes(input.ownershipRef ?? input.idempotencyKey),
     };
 
+    // A computer: the buyer scans a single-use UPI QR on the page instead of using Checkout.
+    // A refused QR (not enabled, rate limit) falls back to an order: the buyer still pays.
+    if (input.upiQr && input.currency.toUpperCase() === "INR" && rail !== "card") {
+      try {
+        return await this.createUpiQrIntent({
+          amountMinor,
+          customerId,
+          notes,
+          ...(input.description ? { description: input.description } : {}),
+          ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
+        });
+      } catch (e) {
+        log.warn("RazorPay refused a UPI QR — opening Checkout instead", {
+          event: "upi_qr_fallback",
+          error: e instanceof Error ? e.message : String(e),
+        });
+      }
+    }
+
     const { status, json } = await this.api<{
       id: string;
+      amount?: number;
+      currency?: string;
       error?: {
         description?: string;
         /** RazorPay's SPECIFIC refusal — `declineFailure` prefers it over `code`. */
@@ -2436,7 +2511,7 @@ export class RazorpayProvider implements PaymentProvider {
       // A RazorPay order is inert until a buyer authorizes against it in Checkout, so
       // there is no state between "created" and "the buyer must act".
       status: "requires_action",
-      authorization: this.checkoutAuthorization(json.id, customerId, false, checkoutMethod),
+      authorization: this.checkoutAuthorization(json.id, customerId, false, checkoutMethod, json),
       raw: json,
     };
   }
@@ -2457,18 +2532,115 @@ export class RazorpayProvider implements PaymentProvider {
    * has not authorized yet: that is a normal state (Checkout still open, UPI collect
    * still pending), not an error, and the caller parks the intent instead of throwing.
    */
-  private async authorizedPaymentForOrder(orderId: string): Promise<RazorpayPaymentEntity | null> {
+  /**
+   * A payment intent the buyer pays by scanning a UPI QR (`upiQr`, RazorPay QR Codes API):
+   * single use, for exactly this amount, closed after 15 minutes or our intent's expiry,
+   * whichever is first. The QR's id (`qr_…`) is the intent's id at the gateway, the way an
+   * auth link's `inv_…` is on the netbanking rail. RazorPay captures a QR payment at once, so
+   * consume reports the capture rather than making one.
+   */
+  private async createUpiQrIntent(input: {
+    amountMinor: bigint;
+    customerId: string;
+    notes: Record<string, string>;
+    description?: string;
+    expiresAt?: Date;
+  }): Promise<IntentRef> {
+    const now = Math.floor(Date.now() / 1000);
+    const intentEnd = input.expiresAt ? Math.floor(input.expiresAt.getTime() / 1000) : Infinity;
+    const closeBy = Math.min(now + UPI_QR_OPEN_SECONDS, intentEnd);
+    const { status, json } = await this.api<{
+      id?: string;
+      image_url?: string;
+      close_by?: number | null;
+      error?: { description?: string; reason?: string };
+    }>("intent", "POST", "/payments/qr_codes", {
+      type: "upi_qr",
+      name: (input.description ?? "Payment").slice(0, 100),
+      usage: "single_use",
+      fixed_amount: true,
+      payment_amount: Number(input.amountMinor),
+      ...(input.description ? { description: input.description.slice(0, 100) } : {}),
+      customer_id: input.customerId,
+      close_by: closeBy,
+      notes: input.notes,
+    });
+    if (status >= 300 || !json?.id || !json.image_url) {
+      throw new Error(
+        `RazorPay could not create a UPI QR: ${status} ${json?.error?.description ?? JSON.stringify(json)}`,
+      );
+    }
+    return {
+      intentId: json.id,
+      status: "requires_action",
+      authorization: {
+        mode: "upi_qr",
+        upiQr: { imageUrl: json.image_url, closesAt: json.close_by ?? closeBy },
+      },
+      raw: json,
+    };
+  }
+
+  /** Close an open UPI QR so it cannot be paid (the buyer replaced or left it). */
+  async closeIntent(input: { intentId: string }): Promise<void> {
+    if (!input.intentId.startsWith("qr_")) return;
+    const { status, json } = await this.api<{ status?: string; error?: { description?: string } }>(
+      "intent",
+      "POST",
+      `/payments/qr_codes/${input.intentId}/close`,
+    );
+    // Already closed (paid, expired or closed before) is the outcome we wanted.
+    if (status >= 300 && !/closed/i.test(json?.error?.description ?? "")) {
+      throw new Error(
+        `RazorPay could not close UPI QR ${input.intentId}: ${status} ${json?.error?.description ?? JSON.stringify(json)}`,
+      );
+    }
+  }
+
+  /** The payments made against an intent's gateway object: an order, or a UPI QR. */
+  private paymentsPath(intentId: string): string {
+    return intentId.startsWith("qr_")
+      ? `/payments/qr_codes/${intentId}/payments`
+      : `/orders/${intentId}/payments`;
+  }
+
+  /**
+   * A QR's payment that its list does not show yet: RazorPay's `qr_code.credited` webhook
+   * names it before `GET /payments/qr_codes/{id}/payments` lists it (measured on a live
+   * payment: still empty 40 s after the webhook). Read only for a payment a signed webhook
+   * named, and only while the list is empty.
+   */
+  private async qrPaymentNamedByWebhook(
+    intentId: string,
+    chargeId: string | undefined,
+  ): Promise<RazorpayPaymentEntity | null> {
+    if (!chargeId || !intentId.startsWith("qr_") || !chargeId.startsWith("pay_")) return null;
+    const { status, json } = await this.api<RazorpayPaymentEntity>(
+      "intent",
+      "GET",
+      `/payments/${chargeId}`,
+    );
+    return status < 300 && json?.id === chargeId ? json : null;
+  }
+
+  private async authorizedPaymentForOrder(
+    orderId: string,
+    chargeId?: string,
+  ): Promise<RazorpayPaymentEntity | null> {
     const { status, json } = await this.api<{
       items?: RazorpayPaymentEntity[];
       error?: { description?: string };
-    }>("intent", "GET", `/orders/${orderId}/payments`);
+    }>("intent", "GET", this.paymentsPath(orderId));
     if (status >= 300) {
       throw new Error(
         `RazorPay could not list payments for order ${orderId}: ` +
           `${status} ${json?.error?.description ?? JSON.stringify(json)}`,
       );
     }
-    const items = json?.items ?? [];
+    const listed = json?.items ?? [];
+    const named =
+      listed.length === 0 ? await this.qrPaymentNamedByWebhook(orderId, chargeId) : null;
+    const items = named ? [named] : listed;
     return (
       items.find((p) => p.status === "captured") ??
       items.find((p) => p.status === "authorized") ??
@@ -2592,6 +2764,7 @@ export class RazorpayProvider implements PaymentProvider {
   private async savedFromPaymentOrder(
     orderId: string,
   ): Promise<ProviderPaymentMethodRef | undefined> {
+    if (!orderId.startsWith("order_")) return undefined;
     const order = await this.api<{ notes?: Record<string, string> | unknown[] }>(
       "intent",
       "GET",
@@ -2616,7 +2789,7 @@ export class RazorpayProvider implements PaymentProvider {
 
   /** `payment` intents: capture the order's authorized payment (or report the capture). */
   private async capturePaymentIntent(input: ConsumeIntentInput): Promise<ChargeResult> {
-    const payment = await this.authorizedPaymentForOrder(input.intentId);
+    const payment = await this.authorizedPaymentForOrder(input.intentId, input.chargeId);
     if (!payment) {
       // NOT an error: the buyer simply has not finished the challenge. Park it the way
       // `charge()` parks an async rail, so the engine keeps waiting on the webhook
@@ -2729,9 +2902,10 @@ export class RazorpayProvider implements PaymentProvider {
     intentId: string;
     purpose?: IntentPurpose;
     resolveOwnership?: boolean;
+    chargeId?: string;
   }): Promise<FetchedIntent & Partial<RazorpayOwnershipReadback>> {
     const intentId = input.intentId;
-    if (!intentId.startsWith("order_")) {
+    if (!intentId.startsWith("order_") && !intentId.startsWith("qr_")) {
       // Not queryable, so nothing was read — and `unknown` is the answer to BOTH
       // questions, never "nothing is held" and never "not ours".
       return {
@@ -2757,7 +2931,7 @@ export class RazorpayProvider implements PaymentProvider {
         > & { id?: string }
       >;
       error?: { description?: string };
-    }>("fetch_intent", "GET", `/orders/${intentId}/payments`);
+    }>("fetch_intent", "GET", this.paymentsPath(intentId));
     // A non-2xx is not evidence about the buyer's money — a 500 or a revoked key says
     // nothing about whether a hold exists. `unknown`, never a verdict.
     if (status >= 300)
@@ -2767,7 +2941,11 @@ export class RazorpayProvider implements PaymentProvider {
         raw: json,
         ...(input.resolveOwnership ? { ownership: "unknown" as const } : {}),
       };
-    const items = json.items ?? [];
+    const listed = json.items ?? [];
+    // The QR list lags the webhook: the payment the webhook named stands in until it lists.
+    const named =
+      listed.length === 0 ? await this.qrPaymentNamedByWebhook(intentId, input.chargeId) : null;
+    const items: typeof listed = named ? [named] : listed;
     const pick = (...want: string[]) => items.find((p) => want.includes(p.status ?? ""));
     const held = pick("authorized");
     // `refunded` counts only when it was captured first. An uncaptured `refunded` payment
@@ -2796,6 +2974,9 @@ export class RazorpayProvider implements PaymentProvider {
     return {
       intentId,
       status: state,
+      // A UPI QR has no hold: RazorPay captures the payment as the buyer approves it, which
+      // is the buyer's own confirm (`capturedOnConfirm`), never money we lost track of.
+      ...(state === "consumed" && intentId.startsWith("qr_") ? { capturedOnConfirm: true } : {}),
       ...(lastFailed ? { failure: razorpayPaymentFailure(lastFailed) } : {}),
       ...(chosen?.id ? { providerChargeId: chosen.id } : {}),
       ...(chosen?.amount != null ? { amountMinor: BigInt(chosen.amount) } : {}),
@@ -3223,6 +3404,8 @@ export class RazorpayProvider implements PaymentProvider {
       // arriving by a different name.
       "payment.captured": "charge.succeeded",
       "order.paid": "charge.succeeded",
+      // A UPI QR was paid. RazorPay captured it at once; the QR's id is the intent's id.
+      "qr_code.credited": "charge.succeeded",
       /**
        * Rail health, normalized so it is queryable as a TYPE rather than buried in
        * `payload`. `provider_events.type` stores the normalized name, so an unmapped
@@ -3582,6 +3765,8 @@ export class RazorpayProvider implements PaymentProvider {
      * Additive: every existing consumer keys on `providerChargeId`, which is unchanged.
      */
     const chargeIntentId =
+      // A UPI QR intent's id at the gateway is the QR (`createUpiQrIntent`).
+      (type === "charge.succeeded" ? event.payload?.qr_code?.entity?.id : undefined) ??
       payment?.invoice_id ??
       payment?.order_id ??
       // An event we do not act on may name only the order or the auth link.

@@ -8,7 +8,7 @@
  * resolves an unsettled transaction (operator verdict or gateway query).
  */
 import { stampNow } from "@/platform/clock";
-import { and, desc, eq, inArray, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import {
   clampLimit,
   filterConditions,
@@ -23,6 +23,7 @@ import {
   type ListFilter,
   type ListPage,
   cappedTotal,
+  TOTAL_CAP,
 } from "@/platform/list-query";
 import { businessTimezone } from "@/platform/business-tz";
 import { systemDb, withTenant, type Tx } from "@/platform/db";
@@ -590,6 +591,54 @@ const LIST_FILTERS: Record<string, FilterSpec> = {
   payment_intent: { column: paymentIntents.publicId, kind: "text" },
 };
 
+/**
+ * `subscription[is]=sub_…` as the transaction ids it covers, found through the subscription's
+ * own rows and its invoices' (both indexed). As a match on the joined row's public id, the
+ * planner walked the business's money log newest-first to fill one page: 31 s on a
+ * 300,000-subscription business under load (scale test 2026-12-03). Same rows as
+ * `subscriptionOfTransaction`; past `TOTAL_CAP` ids the plain condition is kept.
+ */
+async function subscriptionFilterCondition(
+  tx: Tx,
+  businessId: string,
+  filter: ListFilter,
+  tz: string,
+): Promise<SQL | undefined> {
+  const subs = await tx
+    .select({ id: subscriptions.id })
+    .from(subscriptions)
+    .where(
+      and(
+        eq(subscriptions.businessId, businessId),
+        sql`lower(${subscriptions.publicId}) = lower(${filter.value})`,
+      ),
+    );
+  if (subs.length === 0) return sql`false`;
+  const subIds = subs.map((s) => s.id);
+  const own = await tx
+    .select({ id: transactions.id })
+    .from(transactions)
+    .where(
+      and(eq(transactions.businessId, businessId), inArray(transactions.subscriptionId, subIds)),
+    )
+    .limit(TOTAL_CAP + 1);
+  const viaInvoice = await tx
+    .select({ id: transactions.id })
+    .from(transactions)
+    .innerJoin(invoices, eq(invoices.id, transactions.invoiceId))
+    .where(
+      and(
+        eq(transactions.businessId, businessId),
+        isNull(transactions.subscriptionId),
+        inArray(invoices.subscriptionId, subIds),
+      ),
+    )
+    .limit(TOTAL_CAP + 1);
+  const ids = [...own, ...viaInvoice].map((r) => r.id);
+  if (ids.length > TOTAL_CAP) return filterConditions(LIST_FILTERS, [filter], tz)[0];
+  return ids.length ? inArray(transactions.id, ids) : sql`false`;
+}
+
 export const TRANSACTION_FILTER_OPS = opsFromSpecs(LIST_FILTERS);
 export const TRANSACTION_FILTER_KINDS = kindsFromSpecs(LIST_FILTERS);
 
@@ -662,9 +711,19 @@ export async function listTransactionsPage(
     );
     if (search) conds.push(search);
     // Date filters bucket by the BUSINESS day, not the UTC day (business-tz.ts).
+    const tz = await businessTimezone(tx, businessId);
+    const bySubscription = f.filters?.find((x) => x.field === "subscription" && x.op === "is");
     conds.push(
-      ...filterConditions(LIST_FILTERS, f.filters, await businessTimezone(tx, businessId)),
+      ...filterConditions(
+        LIST_FILTERS,
+        bySubscription ? f.filters!.filter((x) => x !== bySubscription) : f.filters,
+        tz,
+      ),
     );
+    if (bySubscription) {
+      const c = await subscriptionFilterCondition(tx, businessId, bySubscription, tz);
+      if (c) conds.push(c);
+    }
 
     let total: number | null = null;
     if (!f.startingAfter) {

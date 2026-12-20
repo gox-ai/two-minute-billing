@@ -24,6 +24,11 @@ TimeoutStartSec=180
 # A job cut off here is recovered by the stranded-lock sweep after the next start.
 TimeoutStopSec=120
 Restart=on-failure
+# One app killed for memory must not stop them all. systemd's default (stop) ended the whole
+# unit when the kernel OOM-killed one process: `pm2 kill`, then a restart of every app, API
+# and billing clock included (2026-12-08, during a deploy's dashboard build). With `continue`
+# pm2 restarts the app it lost, as for any other crash.
+OOMPolicy=continue
 
 [Install]
 WantedBy=multi-user.target

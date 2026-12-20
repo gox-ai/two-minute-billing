@@ -9,3 +9,6 @@ import * as React from "react";
 export const CheckoutSessionContext = React.createContext("");
 
 export const useCheckoutSession = () => React.useContext(CheckoutSessionContext);
+
+/** The business's square icon (else its logo), for the gateway's own payment window. */
+export const CheckoutLogoContext = React.createContext<string | null>(null);

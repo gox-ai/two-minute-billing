@@ -53,8 +53,18 @@ export function safeRedirectTo(raw: string | null | undefined): string | null {
   // a scheme anywhere means this is not the path it claims to be
   if (raw.includes("://")) return null;
 
-  const path = raw.split(/[?#]/)[0] ?? "";
+  // Judge the path the browser will follow, not the raw string: `/..//evil.example` and
+  // `/%2e%2e//evil.example` resolve to `//evil.example`, a protocol-relative URL.
+  let url: URL;
+  try {
+    url = new URL(raw, "http://x.invalid");
+  } catch {
+    return null;
+  }
+  if (url.origin !== "http://x.invalid") return null;
+  const path = url.pathname;
+  if (path.startsWith("//") || path.includes("\\")) return null;
   if (AUTH_PATHS.some((p) => path === p || path.startsWith(p))) return null;
 
-  return raw;
+  return path + url.search + url.hash;
 }

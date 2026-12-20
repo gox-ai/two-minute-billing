@@ -149,6 +149,28 @@ export const PALETTE_PAGES: PalettePage[] = [
   },
   {
     scope: "biz",
+    path: "/settings/retention",
+    label: "Retention rules",
+    section: SETTINGS,
+    keywords: ["retention", "cancel", "offers", "save offer", "churn", "pause", "discount"],
+  },
+  {
+    scope: "biz",
+    path: "/settings/winback",
+    label: "Win-back offers",
+    section: SETTINGS,
+    keywords: [
+      "win-back",
+      "winback",
+      "come back",
+      "reactivate",
+      "claim offer",
+      "cancelled",
+      "discount",
+    ],
+  },
+  {
+    scope: "biz",
     path: "/settings/documents",
     label: "Documents",
     section: SETTINGS,

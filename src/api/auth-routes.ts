@@ -2,6 +2,7 @@ import { createLogger } from "@/platform/logger";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { LIMITS } from "./limits";
+import { refuseUnlessSteppedUp, STEP_UP_MESSAGES } from "./step-up";
 import {
   login,
   logout,
@@ -125,8 +126,10 @@ import {
   type SignupProfile,
 } from "@/modules/auth/signup";
 import { submitSignupRequest } from "@/modules/auth/signup-requests";
+import { reportSignupLead } from "@/platform/skald-lead";
 import { refusedByRateLimit } from "./helpers";
 import { registerGoogleRoutes } from "./google-oauth";
+import { afterReply } from "@/platform/after-reply";
 
 // Portal authentication: session-cookie based, SEPARATE from API-key auth (which
 // stays for programmatic access). These power the dashboard login.
@@ -235,32 +238,6 @@ function tokenFromReq(req: FastifyRequest): string | null {
   return sessionTokenFromHeaders(req.headers as Record<string, unknown>);
 }
 
-/**
- * 403 `step_up_required` unless this session stepped up (or signed in) within the window.
- *
- * Only on 2FA and passkey management (2026-11-04, audit P2-PASSKEY): a stolen session must not
- * add its own factor, mint recovery codes or switch 2FA off. Returns true when it has answered.
- */
-async function refuseUnlessSteppedUp(
-  req: FastifyRequest,
-  reply: FastifyReply,
-  actor: AuthedUser,
-): Promise<boolean> {
-  const token = tokenFromReq(req);
-  if (token && (await stepUpFresh(token))) return false;
-  reply.code(403).send({
-    error: {
-      type: "step_up_required",
-      code: "step_up_required",
-      message:
-        "We could not change your two-factor settings. For this change, you must confirm your identity again. Then try again.",
-      method: await stepUpMethodFor(actor.userId),
-      window_minutes: config.STEP_UP_WINDOW_MINUTES,
-    },
-  });
-  return true;
-}
-
 /** Where a request came from, for the security trail and its emails. */
 const reqCtx = (req: FastifyRequest) => ({
   ip: req.ip,
@@ -303,6 +280,8 @@ const signupProfile = {
   country: z.string().regex(/^[A-Z]{2}$/),
   billing_volume: z.enum(BILLING_VOLUMES),
   gateway: z.enum(SIGNUP_GATEWAYS),
+  /** The gateway's name when `gateway` is `other`. */
+  gateway_name: z.string().trim().max(100).optional(),
   /** The country of the sign-up request's IP, from the dashboard's CDN header. Sets the billing currency. */
   ip_country: z
     .string()
@@ -430,6 +409,9 @@ const switchOrgBody = z.object({ organization: z.string().min(1).max(100) });
  * refused by the service too, but a 400 naming the field is a better answer than a 400
  * naming the role, and it keeps the accepted set visible at the edge.
  */
+/** Owner and admin hold every permission: granting either asks a signed-in person to step up. */
+const isSeniorRole = (role: string) => role === "owner" || role === "admin";
+
 const memberRoleBody = z.object({
   role: z.union([
     z.enum(["owner", "admin", "manager", "ops", "developer"]),
@@ -534,6 +516,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       country: p.data.country,
       billingVolume: p.data.billing_volume,
       gateway: p.data.gateway,
+      gatewayName: p.data.gateway_name || undefined,
       ipCountry: p.data.ip_country,
     };
     try {
@@ -543,6 +526,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
           profile,
           signInCtx(req),
         );
+        reportSignupLead(req, user);
         setSessionCookie(reply, token);
         return reply.code(201).send({ object: "session", token, user: publicUser(user) });
       }
@@ -682,6 +666,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
           country: p.data.country,
           billingVolume: p.data.billing_volume,
           gateway: p.data.gateway,
+          gatewayName: p.data.gateway_name || undefined,
           ipCountry: p.data.ip_country,
         },
         signInCtx(req),
@@ -717,6 +702,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       return;
     try {
       const { token, user } = await completePasswordSignup(p.data.token, signInCtx(req));
+      reportSignupLead(req, user);
       setSessionCookie(reply, token);
       return reply.code(201).send({ object: "session", token, user: publicUser(user) });
     } catch (e) {
@@ -734,16 +720,21 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       return reply
         .code(400)
         .send({ error: { type: "invalid_request_error", message: "Invalid body" } });
-    // The credential-stuffing route. The per-EMAIL axis is what the per-account
-    // lockout in `auth/service.ts` cannot do, and the per-IP axis is what the lockout
-    // cannot do either — one password against ten thousand accounts leaves one
-    // failure on each. Both, or neither is worth much.
+    // The credential-stuffing route. The per-IP axis is what the per-account lockout in
+    // `auth/service.ts` cannot do: one password against ten thousand accounts leaves one
+    // failure on each. The email axis counts per (address, IP), so a stranger's tries never
+    // use up the owner's own sign-ins (pentest M-M5); guessing from many IPs is bounded by
+    // the lockout.
     if (
       await refusedByRateLimit(req, reply, {
         scope: "login",
         keys: [
           { kind: "ip", value: req.ip, limit: config.RATE_LIMIT_AUTH_PER_IP },
-          { kind: "email", value: p.data.email, limit: config.RATE_LIMIT_AUTH_PER_EMAIL },
+          {
+            kind: "email",
+            value: `${p.data.email.toLowerCase().trim()}|${req.ip}`,
+            limit: config.RATE_LIMIT_AUTH_PER_EMAIL,
+          },
         ],
         windowMs: AUTH_WINDOW_MS,
         // Credential scope: refuse rather than wave through when the counter cannot be
@@ -1224,7 +1215,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
   app.post("/auth/mfa/enroll", async (req, reply) => {
     const actor = await requireUser(req, reply);
     if (!actor) return;
-    if (await refuseUnlessSteppedUp(req, reply, actor)) return;
+    if (await refuseUnlessSteppedUp(req, reply, actor.userId)) return;
     try {
       const r = await startMfaEnrollment({ userId: actor.userId });
       return reply.code(201).send({
@@ -1291,7 +1282,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
   app.post("/auth/mfa/disable", async (req, reply) => {
     const actor = await requireUser(req, reply);
     if (!actor) return;
-    if (await refuseUnlessSteppedUp(req, reply, actor)) return;
+    if (await refuseUnlessSteppedUp(req, reply, actor.userId)) return;
     if (
       await refusedByRateLimit(req, reply, {
         scope: "change_password",
@@ -1337,7 +1328,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
   app.post("/auth/mfa/recovery_codes", async (req, reply) => {
     const actor = await requireUser(req, reply);
     if (!actor) return;
-    if (await refuseUnlessSteppedUp(req, reply, actor)) return;
+    if (await refuseUnlessSteppedUp(req, reply, actor.userId)) return;
     if (
       await refusedByRateLimit(req, reply, {
         scope: "change_password",
@@ -1363,7 +1354,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
   app.post("/auth/mfa/passkeys/options", async (req, reply) => {
     const actor = await requireUser(req, reply);
     if (!actor) return;
-    if (await refuseUnlessSteppedUp(req, reply, actor)) return;
+    if (await refuseUnlessSteppedUp(req, reply, actor.userId)) return;
     const r = await startPasskeyRegistration(actor.userId);
     return { object: "passkey_options", handle: r.handle, options: r.options };
   });
@@ -1375,7 +1366,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
   app.post("/auth/mfa/passkeys", async (req, reply) => {
     const actor = await requireUser(req, reply);
     if (!actor) return;
-    if (await refuseUnlessSteppedUp(req, reply, actor)) return;
+    if (await refuseUnlessSteppedUp(req, reply, actor.userId)) return;
     const p = passkeyAddBody.safeParse(req.body);
     if (!p.success)
       return reply
@@ -1423,7 +1414,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
   app.delete("/auth/mfa/passkeys/:id", async (req, reply) => {
     const actor = await requireUser(req, reply);
     if (!actor) return;
-    if (await refuseUnlessSteppedUp(req, reply, actor)) return;
+    if (await refuseUnlessSteppedUp(req, reply, actor.userId)) return;
     const id = passkeyIdParam.safeParse(req.params);
     const q = confirmTurnOffQuery.safeParse(req.query);
     if (!id.success || !q.success)
@@ -1454,7 +1445,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
   app.delete("/auth/mfa/totp", async (req, reply) => {
     const actor = await requireUser(req, reply);
     if (!actor) return;
-    if (await refuseUnlessSteppedUp(req, reply, actor)) return;
+    if (await refuseUnlessSteppedUp(req, reply, actor.userId)) return;
     const q = confirmTurnOffQuery.safeParse(req.query);
     if (!q.success)
       return reply
@@ -1701,12 +1692,12 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       if (turnstileRefuses(challenge)) {
         log.info("password reset request refused by the bot challenge", { outcome: challenge });
       }
+      // After the reply: the lookup, token and send must not set the response time (S-M4).
       if (limited.allowed && !turnstileRefuses(challenge)) {
-        await requestPasswordReset({
-          email: p.data.email,
-          ip: req.ip,
-          dashboardBaseUrl: config.DASHBOARD_BASE_URL,
-        });
+        const email = p.data.email;
+        afterReply("password_reset", () =>
+          requestPasswordReset({ email, ip: req.ip, dashboardBaseUrl: config.DASHBOARD_BASE_URL }),
+        );
       }
     }
     return reply.code(200).send({ object: "password_reset_request", ok: true });
@@ -1849,6 +1840,11 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       // Strict: an unknown field (`is_admin`, `permissions`) is a 400, not silently dropped.
       const p = parseRequest(inviteBody, req.body);
       if (!p.success) return badRequest(reply, p.error);
+      if (
+        isSeniorRole(p.data.role) &&
+        (await refuseUnlessSteppedUp(req, reply, actor.userId, STEP_UP_MESSAGES.member))
+      )
+        return;
       // Each invite emails an address the caller chose, from our domain.
       if (
         await refusedByRateLimit(
@@ -1923,6 +1919,11 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       // Strict: an unknown field (`is_admin`, `permissions`) is a 400, not silently dropped.
       const p = parseRequest(memberRoleBody, req.body);
       if (!p.success) return badRequest(reply, p.error);
+      if (
+        isSeniorRole(p.data.role) &&
+        (await refuseUnlessSteppedUp(req, reply, actor.userId, STEP_UP_MESSAGES.member))
+      )
+        return;
       try {
         const member = await changeMemberRole({
           organizationId: actor.organizationId,
@@ -2032,6 +2033,11 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         return reply.code(400).send({
           error: { type: "invalid_request_error", message: "enabled must be true or false" },
         });
+      if (
+        !p.data.enabled &&
+        (await refuseUnlessSteppedUp(req, reply, actor.userId, STEP_UP_MESSAGES.security))
+      )
+        return;
       try {
         const r = await setOrganizationRequireMfa({
           organizationId: actor.organizationId,
@@ -2074,6 +2080,14 @@ export async function registerAuthRoutes(app: FastifyInstance) {
             message: p.error.issues[0]?.message ?? "Invalid body",
           },
         });
+      // Taking a role off the 2FA list loosens the policy; adding one does not.
+      const before = (await organizationSessionPolicy(actor.organizationId)).mfaRequiredRoles ?? [];
+      const after = new Set((p.data.mfa_required_roles ?? []).map((r) => r.toLowerCase()));
+      if (
+        before.some((r) => !after.has(r.toLowerCase())) &&
+        (await refuseUnlessSteppedUp(req, reply, actor.userId, STEP_UP_MESSAGES.security))
+      )
+        return;
       try {
         const r = await setOrganizationSessionPolicy({
           organizationId: actor.organizationId,
@@ -2184,7 +2198,20 @@ export async function refusedByOrgTwoFactor(
   reply: FastifyReply,
 ): Promise<boolean> {
   const s = await standingInOrganization(actor.userId, actor.organizationId);
-  if (!s.blocked) return false;
+  if (!s.blocked) {
+    // The role mandate too, as `/v1/*` enforces it: otherwise an un-enrolled admin clears
+    // the policy that binds them through these routes (pentest S-M1).
+    if (!(await mfaEnrollmentRequired(actor.userId, actor.role, actor.organizationId)))
+      return false;
+    reply.code(403).send({
+      error: {
+        type: "mfa_enrollment_required",
+        message:
+          "Your role requires two-factor authentication. Enrol a second factor to continue. Until you do, all other actions are unavailable.",
+      },
+    });
+    return true;
+  }
   reply.code(403).send({
     error: {
       type: "two_factor_required",
@@ -2246,6 +2273,7 @@ export function requireMemberPermission(key: PermissionKey) {
     const user = await requireUser(req, reply);
     if (!user) return;
     req.member = user;
+    if (await refusedByOrgTwoFactor(user, reply)) return;
     if (!permissionsOf(user).has(key)) return missingPermission(reply, def, true);
   };
   const tags = fn as unknown as Record<symbol, string | boolean>;

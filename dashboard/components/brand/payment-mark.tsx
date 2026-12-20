@@ -33,6 +33,12 @@ const MARKS = {
   unionpay: "UnionPay",
   upi: "UPI",
   paypal: "PayPal",
+  // UPI apps, for the checkout's UPI app buttons (each company's own mark, colour).
+  gpay: "Google Pay",
+  phonepe: "PhonePe",
+  paytm: "Paytm",
+  bhim: "BHIM",
+  cred: "CRED",
 } as const;
 
 /**

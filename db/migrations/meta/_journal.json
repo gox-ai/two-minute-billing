@@ -351,6 +351,251 @@
       "when": 1796209200000,
       "tag": "0555_checkout_session_field_config",
       "breakpoints": true
+    },
+    {
+      "idx": 556,
+      "version": "7",
+      "when": 1796212800000,
+      "tag": "0556_storefront_visit_fields",
+      "breakpoints": true
+    },
+    {
+      "idx": 569,
+      "version": "7",
+      "when": 1796221100000,
+      "tag": "0569_checkout_auth_tracking",
+      "breakpoints": true
+    },
+    {
+      "idx": 570,
+      "version": "7",
+      "when": 1796221200000,
+      "tag": "0570_retention_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 571,
+      "version": "7",
+      "when": 1796221300000,
+      "tag": "0571_portal_session_retention",
+      "breakpoints": true
+    },
+    {
+      "idx": 572,
+      "version": "7",
+      "when": 1796221400000,
+      "tag": "0572_retention_experiments",
+      "breakpoints": true
+    },
+    {
+      "idx": 573,
+      "version": "7",
+      "when": 1796221500000,
+      "tag": "0573_retention_report",
+      "breakpoints": true
+    },
+    {
+      "idx": 574,
+      "version": "7",
+      "when": 1796229400000,
+      "tag": "0574_subscription_autopay_unavailable",
+      "breakpoints": true
+    },
+    {
+      "idx": 575,
+      "version": "7",
+      "when": 1796229500000,
+      "tag": "0575_business_billing_models",
+      "breakpoints": true
+    },
+    {
+      "idx": 576,
+      "version": "7",
+      "when": 1796229600000,
+      "tag": "0576_business_setup_hidden",
+      "breakpoints": true
+    },
+    {
+      "idx": 577,
+      "version": "7",
+      "when": 1796229700000,
+      "tag": "0577_portal_session_preview",
+      "breakpoints": true
+    },
+    {
+      "idx": 578,
+      "version": "7",
+      "when": 1796229800000,
+      "tag": "0578_winback_offers",
+      "breakpoints": true
+    },
+    {
+      "idx": 579,
+      "version": "7",
+      "when": 1796229900000,
+      "tag": "0579_winback_email",
+      "breakpoints": true
+    },
+    {
+      "idx": 580,
+      "version": "7",
+      "when": 1796230000000,
+      "tag": "0580_invoices_parked_dunning_idx",
+      "breakpoints": true
+    },
+    {
+      "idx": 581,
+      "version": "7",
+      "when": 1796230100000,
+      "tag": "0581_notification_queue_pending_business_idx",
+      "breakpoints": true
+    },
+    {
+      "idx": 582,
+      "version": "7",
+      "when": 1796230200000,
+      "tag": "0582_customers_search_business_trgm",
+      "breakpoints": true
+    },
+    {
+      "idx": 583,
+      "version": "7",
+      "when": 1796230300000,
+      "tag": "0583_transactions_subscription_idx",
+      "breakpoints": true
+    },
+    {
+      "idx": 584,
+      "version": "7",
+      "when": 1796230400000,
+      "tag": "0584_usage_events_customer_event_id_idx",
+      "breakpoints": true
+    },
+    {
+      "idx": 585,
+      "version": "7",
+      "when": 1796230500000,
+      "tag": "0585_usage_unique_days",
+      "breakpoints": true
+    },
+    {
+      "idx": 586,
+      "version": "7",
+      "when": 1796230600000,
+      "tag": "0586_drop_redundant_write_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 587,
+      "version": "7",
+      "when": 1796230700000,
+      "tag": "0587_webhook_deliveries_pending_biz_idx",
+      "breakpoints": true
+    },
+    {
+      "idx": 588,
+      "version": "7",
+      "when": 1796230800000,
+      "tag": "0588_analytics_business_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 589,
+      "version": "7",
+      "when": 1796230900000,
+      "tag": "0589_gateway_account_limits",
+      "breakpoints": true
+    },
+    {
+      "idx": 590,
+      "version": "7",
+      "when": 1796231000000,
+      "tag": "0590_backlog_job_priority",
+      "breakpoints": true
+    },
+    {
+      "idx": 591,
+      "version": "7",
+      "when": 1796231100000,
+      "tag": "0591_read_path_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 592,
+      "version": "7",
+      "when": 1796231200000,
+      "tag": "0592_invoice_billed_revenue",
+      "breakpoints": true
+    },
+    {
+      "idx": 593,
+      "version": "7",
+      "when": 1796231300000,
+      "tag": "0593_analytics_loose_scan_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 594,
+      "version": "7",
+      "when": 1796231400000,
+      "tag": "0594_lookup_and_window_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 595,
+      "version": "7",
+      "when": 1796231460000,
+      "tag": "0595_google_one_tap_nonce",
+      "breakpoints": true
+    },
+    {
+      "idx": 596,
+      "version": "7",
+      "when": 1796231520000,
+      "tag": "0596_invites_start_pending",
+      "breakpoints": true
+    },
+    {
+      "idx": 597,
+      "version": "7",
+      "when": 1796231580000,
+      "tag": "0597_winback_email_sequence",
+      "breakpoints": true
+    },
+    {
+      "idx": 598,
+      "version": "7",
+      "when": 1796231640000,
+      "tag": "0598_reason_code_staff_only",
+      "breakpoints": true
+    },
+    {
+      "idx": 599,
+      "version": "7",
+      "when": 1796231700000,
+      "tag": "0599_cancel_follow_up_questions",
+      "breakpoints": true
+    },
+    {
+      "idx": 600,
+      "version": "7",
+      "when": 1796231760000,
+      "tag": "0600_subscription_dunning_end_action",
+      "breakpoints": true
+    },
+    {
+      "idx": 601,
+      "version": "7",
+      "when": 1796231820000,
+      "tag": "0601_payment_method_issued_in_india",
+      "breakpoints": true
+    },
+    {
+      "idx": 602,
+      "version": "7",
+      "when": 1796231880000,
+      "tag": "0602_winback_email_days_check_flat",
+      "breakpoints": true
     }
   ],
   "floor": {

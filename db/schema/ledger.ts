@@ -47,6 +47,8 @@ export const ledgerEntries = pgTable(
   (t) => [
     index("ledger_org_idx").on(t.organizationId),
     index("ledger_business_idx").on(t.businessId),
+    // Credit balances over a window or to a date, per account (0594).
+    index("ledger_business_account_created_idx").on(t.businessId, t.account, t.createdAt),
     index("ledger_txn_idx").on(t.transactionId),
     index("ledger_source_idx").on(t.sourceType, t.sourceId),
     // A customer's balance (0348).

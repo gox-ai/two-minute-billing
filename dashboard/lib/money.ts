@@ -17,28 +17,50 @@
  */
 const EXPONENT_0 = [
   // No minor unit at all — the amount IS the integer.
-  'BIF', 'CLP', 'DJF', 'GNF', 'ISK', 'JPY', 'KMF', 'KRW', 'PYG',
-  'RWF', 'UGX', 'UYI', 'VND', 'VUV', 'XAF', 'XOF', 'XPF',
-] as const
+  "BIF",
+  "CLP",
+  "DJF",
+  "GNF",
+  "ISK",
+  "JPY",
+  "KMF",
+  "KRW",
+  "PYG",
+  "RWF",
+  "UGX",
+  "UYI",
+  "VND",
+  "VUV",
+  "XAF",
+  "XOF",
+  "XPF",
+] as const;
 
 const EXPONENT_3 = [
   // Thousandths: 1 KWD = 1000 fils.
-  'BHD', 'IQD', 'JOD', 'KWD', 'LYD', 'OMR', 'TND',
-] as const
+  "BHD",
+  "IQD",
+  "JOD",
+  "KWD",
+  "LYD",
+  "OMR",
+  "TND",
+] as const;
 
 const EXPONENT_4 = [
   // Funds/index units quoted to four places.
-  'CLF', 'UYW',
-] as const
+  "CLF",
+  "UYW",
+] as const;
 
 const EXPONENTS: Record<string, number> = Object.fromEntries([
   ...EXPONENT_0.map((c) => [c, 0] as const),
   ...EXPONENT_3.map((c) => [c, 3] as const),
   ...EXPONENT_4.map((c) => [c, 4] as const),
-])
+]);
 
 /** The exponent used for any currency not in the table (USD, EUR, INR, …). */
-export const DEFAULT_CURRENCY_EXPONENT = 2
+export const DEFAULT_CURRENCY_EXPONENT = 2;
 
 /**
  * How many decimal places a currency has, so 1 major unit = 10^exponent minor
@@ -47,13 +69,13 @@ export const DEFAULT_CURRENCY_EXPONENT = 2
  * site made before this helper existed, so nothing regresses on bad input.
  */
 export function currencyExponent(currency: string | null | undefined): number {
-  if (!currency) return DEFAULT_CURRENCY_EXPONENT
-  return EXPONENTS[currency.trim().toUpperCase()] ?? DEFAULT_CURRENCY_EXPONENT
+  if (!currency) return DEFAULT_CURRENCY_EXPONENT;
+  return EXPONENTS[currency.trim().toUpperCase()] ?? DEFAULT_CURRENCY_EXPONENT;
 }
 
 /** 1 major unit expressed in minor units: 100 for USD, 1 for JPY, 1000 for KWD. */
 export function minorPerMajor(currency: string | null | undefined): number {
-  return 10 ** currencyExponent(currency)
+  return 10 ** currencyExponent(currency);
 }
 
 /**
@@ -62,12 +84,12 @@ export function minorPerMajor(currency: string | null | undefined): number {
  * cannot post 7.000000000000001 to an integer column.
  */
 export function toMinor(major: number, currency: string | null | undefined): number {
-  return Math.round(major * minorPerMajor(currency))
+  return Math.round(major * minorPerMajor(currency));
 }
 
 /** Integer minor units → major units for display/editing. `164200` INR → `1642`. */
 export function toMajor(minor: number, currency: string | null | undefined): number {
-  return minor / minorPerMajor(currency)
+  return minor / minorPerMajor(currency);
 }
 
 /**
@@ -75,9 +97,12 @@ export function toMajor(minor: number, currency: string | null | undefined): num
  * exponent so an editable field never shows `1642` where the operator expects
  * `1642.00`, nor `1642.00` for a zero-decimal currency.
  */
-export function toMajorInput(minor: number | null | undefined, currency: string | null | undefined): string {
-  if (minor == null) return ''
-  return toMajor(minor, currency).toFixed(currencyExponent(currency))
+export function toMajorInput(
+  minor: number | null | undefined,
+  currency: string | null | undefined,
+): string {
+  if (minor == null) return "";
+  return toMajor(minor, currency).toFixed(currencyExponent(currency));
 }
 
 /**
@@ -87,6 +112,14 @@ export function toMajorInput(minor: number | null | undefined, currency: string 
  * round it and the posted value would not match what they typed.
  */
 export function majorStep(currency: string | null | undefined): string {
-  const exponent = currencyExponent(currency)
-  return exponent === 0 ? '1' : `0.${'0'.repeat(exponent - 1)}1`
+  const exponent = currencyExponent(currency);
+  return exponent === 0 ? "1" : `0.${"0".repeat(exponent - 1)}1`;
+}
+
+/**
+ * The locale money is shown in: INR groups the Indian way (₹1,00,000.00), every other
+ * currency in 'en'. Mirrors `moneyLocale` in `src/platform/currency.ts`.
+ */
+export function moneyLocale(currency: string | null | undefined): string {
+  return (currency ?? "").toUpperCase() === "INR" ? "en-IN" : "en";
 }

@@ -22,15 +22,24 @@ import {
 } from "@/platform/fixed";
 import type { UsageWindow } from "@/modules/subscriptions/usage-window";
 import { recurringLevel, timeWeightedLevel, type Level, type LevelEvent } from "./levels";
-import { readMeterUsage, takeUsageCutoff, type MeterUsageRow, type UsageCutoff } from "./read";
+import {
+  readMeterUsage,
+  takeUsageCutoff,
+  type MeterUsageRow,
+  type RollupStateRow,
+  type UsageCutoff,
+} from "./read";
 import { lineCost, priceListResolver, sellingRule } from "./price-list-rating";
 import type { MeterPriceListMap } from "./meters";
 import {
   countsAsUsage,
   countsTowardMeter,
+  DAY_MS,
+  foldsUniqueDays,
   groupValuesOf,
   isRollable,
   rowsOf,
+  uniqueKeyOf,
   uuidFloor,
   valueOf,
   type MeterShape,
@@ -139,6 +148,74 @@ export async function peekMeterCutoff(
     previous: pointerOf(row ?? { usage_through: null, cutoff_generation: null, cutoff_at: null }),
     taken: false,
   };
+}
+
+/** What rating one customer's meter reads before any usage: see `loadMeterRatingInputs`. */
+export interface MeterRatingInputs {
+  meter: MeterRow;
+  paidInCredits: boolean;
+  /** The meter's business's fold state; null when it has none. */
+  rollupState: RollupStateRow | null;
+  /** `peekMeterCutoff` without its `at` (callers that peek set their own). */
+  peek: Omit<MeterCutoff, "at">;
+}
+
+/**
+ * `peekMeterCutoff`, the meter row, its fold state and its credit-cost flag for several meters
+ * of one customer and business, in one statement. The later reads must see the same fold state,
+ * so outside a repeatable-read (or serializable) transaction the map is empty. A meter that is
+ * missing, or of another business, is left out: the caller rates it the long way.
+ */
+export async function loadMeterRatingInputs(
+  tx: Tx,
+  input: { businessId: string; customerId: string; meterIds: string[] },
+): Promise<Map<string, MeterRatingInputs>> {
+  const out = new Map<string, MeterRatingInputs>();
+  if (!input.meterIds.length) return out;
+  const rows = rowsOf<
+    MeterSqlRow & {
+      g: string | null;
+      usage_through: string | null;
+      cutoff_generation: string | null;
+      cutoff_at: string | null;
+      paid: boolean;
+      s_wm: string | null;
+      s_v: string | null;
+      one_snapshot: boolean;
+    }
+  >(
+    await tx.execute(sql`
+      select m.*, c.generation::text as g, c.usage_through, c.cutoff_generation::text,
+        c.cutoff_at,
+        exists (select 1 from meter_credit_costs k
+          where k.meter_id = m.id and k.active and k.product_id is null
+            and k.subscription_id is null) as paid,
+        s.watermark as s_wm, s.rollup_version::text as s_v,
+        current_setting('transaction_isolation') in ('repeatable read', 'serializable')
+          as one_snapshot
+      from meters m
+      left join customer_meter_billing c
+        on c.customer_id = ${input.customerId} and c.meter_id = m.id
+      left join usage_rollup_state s on s.business_id = m.business_id
+      where m.business_id = ${input.businessId} and m.id in (${sql.join(
+        input.meterIds.map((id) => sql`${id}::uuid`),
+        sql`, `,
+      )})`),
+  );
+  if (rows.some((r) => !r.one_snapshot)) return out;
+  for (const r of rows)
+    out.set(r.id, {
+      meter: meterRowOf(r),
+      paidInCredits: r.paid,
+      rollupState: r.s_v != null ? { watermark: r.s_wm!, v: r.s_v } : null,
+      peek: {
+        generation: BigInt(r.g ?? 0),
+        watermark: r.s_wm ? new Date(r.s_wm) : new Date(0),
+        previous: pointerOf(r),
+        taken: false,
+      },
+    });
+  return out;
 }
 
 function pointerOf(r: {
@@ -295,11 +372,14 @@ export async function rateMeterItem(
     where?: { key: string; value: string };
     /** Amounts only: no line cost and no late lines (usage-controls spend measure). */
     measureOnly?: boolean;
+    /** Read by the caller in this snapshot (`loadMeterRatingInputs`). */
+    preloaded?: MeterRatingInputs;
   },
 ): Promise<MeterItemRating> {
   const snap = input.item.priceSnapshot;
   if (!snap.meter) throw new Error(`Price ${snap.publicId} does not bill from a meter.`);
-  const meter = await loadMeter(tx, snap.meter.id);
+  const pre = input.preloaded?.meter.id === snap.meter.id ? input.preloaded : undefined;
+  const meter = pre?.meter ?? (await loadMeter(tx, snap.meter.id));
   const customerId = input.subscription.customerId;
   const currency = snap.currency || input.subscription.currency;
   const resolveRate = input.resolveRate ?? defaultResolver(tx, meter, snap, currency);
@@ -313,6 +393,7 @@ export async function rateMeterItem(
     resolveRate,
     ...(input.resolveRate ? { customResolver: input.resolveRate } : {}),
     ...(input.where ? { where: input.where } : {}),
+    ...(pre ? { preloaded: { meter, rollupState: pre.rollupState } } : {}),
   };
   // Usage already billed through the pointer (a removal's settlement) is not billed again.
   const through = input.cutoff.previous.usageThrough;
@@ -327,6 +408,7 @@ export async function rateMeterItem(
   // A meter with a credit cost: credits pay its usage, and what they do not pay is billed as
   // a charge (`credits/overage.ts`), never from the meter's quantity (0530).
   const paidInCredits =
+    pre?.paidInCredits ??
     rowsOf<{ x: number }>(
       await tx.execute(sql`select 1 as x from meter_credit_costs
       where meter_id = ${meter.id} and active and product_id is null and subscription_id is null
@@ -405,6 +487,8 @@ interface RateCtx {
   customResolver?: ResolveRate;
   /** A property filter (usage-controls spend measure). */
   where?: { key: string; value: string };
+  /** Passed on to `readMeterUsage`. */
+  preloaded?: { meter: MeterShape; rollupState: RollupStateRow | null };
 }
 
 function defaultResolver(
@@ -419,26 +503,34 @@ function defaultResolver(
   );
 }
 
+interface MeterSqlRow {
+  id: string;
+  organization_id: string;
+  business_id: string;
+  key: string;
+  event_name: string;
+  aggregation: string;
+  value_property: string | null;
+  unique_property: string | null;
+  recurring: boolean;
+  time_unit: string | null;
+  filters: Record<string, Array<string | number | boolean>>;
+  group_by: string[];
+  folded_from: string | null;
+  backfilled_at: string | null;
+  price_list: MeterRow["priceList"];
+  cost_currency: string | null;
+}
+
 async function loadMeter(tx: Tx, meterId: string): Promise<MeterRow> {
-  const [m] = rowsOf<{
-    id: string;
-    organization_id: string;
-    business_id: string;
-    key: string;
-    event_name: string;
-    aggregation: string;
-    value_property: string | null;
-    unique_property: string | null;
-    recurring: boolean;
-    time_unit: string | null;
-    filters: Record<string, Array<string | number | boolean>>;
-    group_by: string[];
-    folded_from: string | null;
-    backfilled_at: string | null;
-    price_list: MeterRow["priceList"];
-    cost_currency: string | null;
-  }>(await tx.execute(sql`select * from meters where id = ${meterId}`));
+  const [m] = rowsOf<MeterSqlRow>(
+    await tx.execute(sql`select * from meters where id = ${meterId}`),
+  );
   if (!m) throw new Error(`Meter ${meterId} not found.`);
+  return meterRowOf(m);
+}
+
+function meterRowOf(m: MeterSqlRow): MeterRow {
   return {
     id: m.id,
     organizationId: m.organization_id,
@@ -491,6 +583,7 @@ async function rateCombos(
         splitAt,
         cutoff: { generation: cutoff.generation, at: cutoff.at, watermark: cutoff.watermark },
         ...(ctx.where ? { where: ctx.where } : {}),
+        ...(ctx.preloaded ? { preloaded: ctx.preloaded } : {}),
       })
     ).segments;
     return pieces;
@@ -718,6 +811,7 @@ async function readCombos(
       ? { cutoff: { generation: cutoff.generation, at: cutoff.at, watermark: cutoff.watermark } }
       : {}),
     ...(ctx.where ? { where: ctx.where } : {}),
+    ...(ctx.preloaded ? { preloaded: ctx.preloaded } : {}),
   });
   return { combos: mergeCurrencies(m.aggregation, usage.segments[0]?.rows ?? [], ctx.currency) };
 }
@@ -816,8 +910,11 @@ async function readUnique(
   cutoff: MeterCutoff | null,
 ): Promise<MeterCombo[]> {
   const m = ctx.meter;
+  const folded = uniqueDaysRead(ctx, window, cutoff);
   const rows = rowsOf<{ gv: string[]; uniq: string; asum: string; csum: string }>(
-    await ctx.tx.execute(sql`
+    await ctx.tx.execute(
+      folded ??
+        sql`
       select x.gv, count(distinct x.uq)::text uniq,
         coalesce(sum(x.amount) filter (where x.cur_ok), 0)::text asum,
         coalesce(sum(x.cost) filter (where x.cur_ok), 0)::text csum
@@ -830,7 +927,8 @@ async function readUnique(
           and e.timestamp >= ${ts(window.start)} and e.timestamp < ${ts(window.end)}
           ${cutoff ? sql`and ${inCutoff(cutoff)}` : sql``}
       ) x
-      group by x.gv order by x.gv`),
+      group by x.gv order by x.gv`,
+    ),
   );
   return rows.map((r) => ({
     group: r.gv,
@@ -839,6 +937,53 @@ async function readUnique(
     costSum: fixed12FromNumeric(r.csum),
     level: null,
   }));
+}
+
+/**
+ * `readUnique` from `usage_unique_days` (0585), for a preview cutoff of the batched read: the
+ * whole UTC days inside the window from the fold, the edges and the tail received since the
+ * watermark raw, distinct across both. Null when the meter's days are not complete.
+ */
+function uniqueDaysRead(ctx: RateCtx, window: UsageWindow, cutoff: MeterCutoff | null): SQL | null {
+  const m = ctx.meter;
+  if (!ctx.preloaded?.rollupState || !cutoff || cutoff.taken || ctx.where) return null;
+  if (!foldsUniqueDays(m) || !m.backfilledAt) return null;
+  const wmMs = cutoff.watermark.getTime();
+  // Every folded event must be inside the cutoff, as it is for a preview.
+  if (wmMs > cutoff.at.getTime() - FOLD_GRACE_MS) return null;
+  const startMs = window.start.getTime();
+  const endMs = window.end.getTime();
+  const a = Math.ceil(startMs / DAY_MS) * DAY_MS;
+  const b = Math.floor(endMs / DAY_MS) * DAY_MS;
+  const inside = a < b;
+  const uq = sql`e.properties ->> ${m.uniqueProperty ?? ""}::text`;
+  const arm = (where: SQL) => sql`
+    select ${groupValuesOf("e", textArray(m.groupBy))} gv, ${uniqueKeyOf(uq)} k,
+      e.amount a, e.cost c, (e.currency is null or e.currency = ${ctx.currency}) cur_ok
+    from usage_events e
+    where ${eventScope(ctx)}
+      and e.timestamp >= ${ts(window.start)} and e.timestamp < ${ts(window.end)}
+      and ${inCutoff(cutoff)} and ${where}`;
+  const parts = inside
+    ? [
+        sql`select d.group_values gv, d.key k, d.amount_sum a, d.cost_sum c,
+            (d.currency = '' or d.currency = ${ctx.currency}) cur_ok
+          from usage_unique_days d
+          where d.customer_id = ${ctx.customerId} and d.meter_id = ${m.id}
+            and d.day_start >= ${ts(new Date(a))} and d.day_start < ${ts(new Date(b))}`,
+        // The two edges as two arms: each an index range, also in a generic plan.
+        arm(sql`e.timestamp < ${ts(new Date(a))}`),
+        arm(sql`e.timestamp >= ${ts(new Date(b))}`),
+        arm(sql`e.timestamp >= ${ts(new Date(a))} and e.timestamp < ${ts(new Date(b))}
+          and e.id >= ${uuidFloor(wmMs)}::uuid`),
+      ]
+    : [arm(sql`true`)];
+  return sql`
+    select x.gv, count(distinct x.k)::text uniq,
+      coalesce(sum(x.a) filter (where x.cur_ok), 0)::text asum,
+      coalesce(sum(x.c) filter (where x.cur_ok), 0)::text csum
+    from (${sql.join(parts, sql` union all `)}) x
+    group by x.gv order by x.gv`;
 }
 
 interface RawEvent {

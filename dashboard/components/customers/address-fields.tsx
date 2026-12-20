@@ -190,12 +190,12 @@ export function AddressFields({
 }) {
   const a = value ?? {};
   const rows = layout === "rows";
-  // Stacked: two equal columns once the block is 36rem wide, so they end on the same
+  // Stacked: two equal columns once the block is 32rem wide (two short fields fit; a pop-over checkout is ~34rem), so they end on the same
   // right edge as the full-width lines.
-  const GRID = rows ? "divide-y divide-border" : "grid gap-4 @xl:grid-cols-2";
+  const GRID = rows ? "divide-y divide-border" : "grid gap-4 @lg:grid-cols-2";
   // The address is ONE grid: a line spans both columns; Country and postal code keep their
   // short widths inside a left cell. Row layout has no grid, so these are stack-only.
-  const SPAN = rows ? undefined : "@xl:col-span-2";
+  const SPAN = rows ? undefined : "@lg:col-span-2";
   const n = (k: string) => `${prefix}${k}`;
   const ac = autoCompleteSection;
   const given = (k: AddressFieldKey) => fieldStates?.[k];
@@ -359,6 +359,20 @@ export function AddressFields({
   React.useEffect(() => {
     postalRef.current?.setCustomValidity(postalError ?? "");
   }, [postalError]);
+  /**
+   * Shown once the buyer leaves the field or submits, never while they type: every code is
+   * wrong until it is complete. A shown error clears the moment the code is correct. A
+   * stored code that is wrong shows at once.
+   */
+  const [postalChecked, setPostalChecked] = useDefaultState(Boolean(a.postal_code));
+  React.useEffect(() => {
+    const form = postalRef.current?.form;
+    if (!form) return;
+    const onSubmit = () => setPostalChecked(true);
+    form.addEventListener("submit", onSubmit, true);
+    return () => form.removeEventListener("submit", onSubmit, true);
+  }, [showPostal, setPostalChecked]);
+  const postalShown = postalChecked ? postalError : undefined;
 
   // ── Autofill from the postal code ─────────────────────────────────────────
   // Fills the state, and the city when ONE place matches. On load a stored value stays; a field
@@ -500,7 +514,7 @@ export function AddressFields({
         name={n("postal_code")}
         label={postalLabel(country)}
         required={req("postal_code", requireRest)}
-        error={postalError}
+        error={postalShown}
         help={example ? `For example, ${example}.` : undefined}
         className={rows ? "sm:ms-auto sm:w-40" : undefined}
       >
@@ -512,7 +526,10 @@ export function AddressFields({
             followPostal.current = { region: true, city: true };
             setPostalEdited(true);
             setPostal(e.target.value);
+            // Editing a code that shows no error starts a new one: wait until the buyer leaves.
+            if (!postalShown) setPostalChecked(false);
           }}
+          onBlur={() => setPostalChecked(true)}
           maxLength={20}
           required={req("postal_code", requireRest)}
           autoComplete={`${ac} postal-code`}

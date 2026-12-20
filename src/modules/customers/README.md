@@ -61,6 +61,10 @@ stored columns.
 - Multi-currency collect is limited to the primary due currency (collect body has no currency field — nit).
 
 ## Changelog
+- **2026-12-09** — `customers_biz_active_idx (business_id, active)` (0594, built by `scripts/build-0594-indexes.ts`): the customer list's capped total is an index-only scan (16.7 ms, ~10k blocks → 2.4 ms on 300k customers).
+- **2026-12-03 (perf/scale-phase-b)** — Search reads only its own business: one trigram index on
+  `business_id` plus the six fields joined (0582, `btree_gin`), and the id pass now applies every
+  other filter so its count is the list total (no second count pass unless `?total=exact`).
 - **2026-12-02** — `fillAddressFromPostal(address, override)`: the fields in `override` take the
   lookup's answer even when set (a business that fills city or state from the postal code);
   `fillBodyAddressFromPostal` does the same for a snake_case request address.
@@ -499,3 +503,15 @@ stored columns.
 - **2026-11-05** — Customer filters `credit_balance`, `credit_runway_days` (balance ÷ last-7-day average use; null with no use), `next_credit_expiry_at`, `last_credit_purchase_at`. Segment starters "Low credit balance" (runway < 7) and "Credits expiring soon" (in next 30 days).
 - **2026-11-05** — Customer filters `last_usage_at` and `days_since_last_usage` (from `usage_rollups`); segment starter "Usage stopped" (≥ 30 days). The segments `usage` refusal now points at them.
 - **2026-11-05** — Customer filters `order_count`, `first_order_at`, `last_order_at`, `days_since_last_order` (`isOrder`). Starters "Repeat buyers", "One-time buyers", "No order in 90 days".
+- **2026-12-04** — `bucketBalancesForCurrency` reads the three buckets in one grouped query (was three). Same sums, same floor at 0 and the same negative-bucket log.
+- **2026-12-06** — `createCustomer` takes an importer-only second argument: `tx` (run on the caller's transaction) and `sourceTimestamps` (written on insert). A separate argument, so no request body reaches it.
+- **2026-12-07** — `createCustomersBatch` (importer only): many customers on one transaction, one multi-row insert and one audit insert; same rows, events and audit entries as `createCustomer`.
+- **2026-12-07** — Customer search runs its trigram match in `app_customer_search_ids` (0591, security definer, scoped to `app.org_id`). Under RLS the ILIKE is not leakproof, so it could not be an index condition and every search read the whole business (11 s under load). Up to `TOTAL_CAP` candidates are then filtered under RLS with the same conditions; more than that, or a term holding the separator, keeps the old path. Same rows, order and total.
+- **2026-12-08** — `getCustomerIdsByPublicIds`: internal ids for several public ids in one read, in the
+  order asked. `GET /subscriptions?customer=a,b,…` uses it instead of one transaction per id.
+  Gate: `verify:strict-params`.
+- **2026-12-09** — `cannot_be_charged` and `renewing` test the active status with
+  `apiStatusIsActiveSql` (same truth table as the CASE), so the planner hash-joins customers: the
+  cannot-be-charged set difference reads 74k blocks, not 1.24M, on a 300,000-subscription business.
+  `payment_method_expiring` is `cardExpiringSoon`: the exact end-of-month rule plus implied
+  (year, month) bounds that reach `payment_methods_expiry_idx` (0594). Gate: `verify:customers` D9.

@@ -109,6 +109,7 @@ export function StorefrontHeader({
       >
         {/* A wordmark is wide: the line sits UNDER it, not beside it. */}
         <div
+          data-sf-brand
           className={cn(
             "flex min-w-0 gap-3",
             hasWordmark ? "flex-col items-start gap-2" : "items-center",

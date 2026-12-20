@@ -1,4 +1,5 @@
 import { eq, sql, type SQL } from "drizzle-orm";
+import { snapshotMemo } from "@/platform/snapshot-memo";
 import type { Tx } from "@/platform/db";
 import { divHalfUp, FIXED12_SCALE, fixed12FromNumeric } from "@/platform/fixed";
 import { meters } from "@db/schema";
@@ -83,10 +84,18 @@ export class LevelMeterReadError extends Error {
   }
 }
 
-async function loadMeter(tx: Tx, meterId: string): Promise<MeterShape> {
-  const [m] = await tx.select().from(meters).where(eq(meters.id, meterId)).limit(1);
-  if (!m) throw new Error(`meter ${meterId} not found`);
-  return toMeterShape(m);
+/** The business's fold state as `readMeterUsage` reads it. */
+export interface RollupStateRow {
+  watermark: Date | string;
+  v: string;
+}
+
+function loadMeter(tx: Tx, meterId: string): Promise<MeterShape> {
+  return snapshotMemo(`readMeter:${meterId}`, async () => {
+    const [m] = await tx.select().from(meters).where(eq(meters.id, meterId)).limit(1);
+    if (!m) throw new Error(`meter ${meterId} not found`);
+    return toMeterShape(m);
+  });
 }
 
 const rangeSql = (col: SQL, ranges: Array<[number, number]>): SQL =>
@@ -160,6 +169,43 @@ export function clearRollupReadCache(): void {
 }
 
 /**
+ * The raw events of a read, as a FROM source aliased `e`: the edges by timestamp, and the tail of
+ * the inside buckets (received at or after the watermark) by receive order on
+ * `usage_events_customer_event_id_idx` (0584). Two arms of one UNION ALL, so each is an index
+ * range for this customer and event name; as one OR the tail scanned every event of the window.
+ * The arms never overlap: the edges and the inside ranges are disjoint.
+ */
+function rawEventsSql(q: {
+  m: MeterShape;
+  customerId: string;
+  startMs: number;
+  endMs: number;
+  raw: Array<[number, number]>;
+  inside: Array<[number, number]>;
+  watermarkMs: number | null;
+  filters: SQL;
+  refusedOnly?: boolean;
+}): SQL {
+  const base = sql`e.business_id = ${q.m.businessId} and e.customer_id = ${q.customerId}
+    and e.event_name = ${q.m.eventName}
+    and e."timestamp" >= ${iso(q.startMs)}::timestamptz and e."timestamp" < ${iso(q.endMs)}::timestamptz
+    and ${q.refusedOnly ? sql`e.voided_at is null and e.refused_at is not null` : countsAsUsage("e")}
+    and ${q.filters}`;
+  // One arm per edge range (they are disjoint): each range is then an index range even in a
+  // prepared statement's generic plan, which cannot see that an OR of ranges is narrow.
+  const arms: SQL[] = q.raw.map(
+    ([a, b]) => sql`select e.* from usage_events e
+      where ${base} and e."timestamp" >= ${iso(a)}::timestamptz and e."timestamp" < ${iso(b)}::timestamptz`,
+  );
+  if (q.inside.length && q.watermarkMs !== null)
+    arms.push(sql`select e.* from usage_events e
+      where ${base} and e.id >= ${uuidFloor(q.watermarkMs)}::uuid
+        and ${rangeSql(sql`e."timestamp"`, q.inside)}`);
+  if (!arms.length) arms.push(sql`select e.* from usage_events e where false`);
+  return sql`(${sql.join(arms, sql` union all `)})`;
+}
+
+/**
  * A customer's usage of one meter over `[window.start, window.end)`, exact to the
  * microsecond (design §3.5): whole 15-minute buckets inside the window from rollups plus a
  * raw scan of events received since the watermark; the edge buckets, every `splitAt`
@@ -182,9 +228,11 @@ export async function readMeterUsage(
      * cost fold: they are cost with no usage). Reads raw.
      */
     refusedOnly?: boolean;
+    /** Already read in this snapshot by the caller (the access check): skips two reads. */
+    preloaded?: { meter: MeterShape; rollupState: RollupStateRow | null };
   },
 ): Promise<MeterUsage> {
-  const m = await loadMeter(tx, input.meterId);
+  const m = input.preloaded?.meter ?? (await loadMeter(tx, input.meterId));
   if (m.recurring || m.aggregation === "weighted_sum") throw new LevelMeterReadError();
   const need = needOf(m.aggregation);
   const startMs = input.window.start.getTime();
@@ -210,12 +258,18 @@ export async function readMeterUsage(
   let watermarkMs: number | null = null;
   let version: string | null = null;
   if (isRollable(m) && m.backfilledAt) {
-    const [s] = rowsOf<{ watermark: Date; v: string }>(
-      await tx.execute(
-        sql`select watermark, rollup_version::text as v from usage_rollup_state
-          where business_id = ${m.businessId}`,
-      ),
-    );
+    const s = input.preloaded
+      ? (input.preloaded.rollupState ?? undefined)
+      : await snapshotMemo(
+          `rollupState:${m.businessId}`,
+          async () =>
+            rowsOf<RollupStateRow>(
+              await tx.execute(
+                sql`select watermark, rollup_version::text as v from usage_rollup_state
+            where business_id = ${m.businessId}`,
+              ),
+            )[0],
+        );
     version = s?.v ?? null;
     if (input.cutoff) watermarkMs = input.cutoff.watermark.getTime();
     else if (s) watermarkMs = new Date(s.watermark).getTime();
@@ -314,10 +368,6 @@ export async function readMeterUsage(
   }
 
   // Raw: the edges, plus the tail of the inside buckets (received at or after the watermark).
-  const tail =
-    inside.length && watermarkMs !== null
-      ? sql` or (${rangeSql(sql`e."timestamp"`, inside)} and e.id >= ${uuidFloor(watermarkMs)}::uuid)`
-      : sql``;
   const cut = input.cutoff
     ? sql`and e.id < ${uuidFloor(input.cutoff.at.getTime() - CUTOFF_GRACE_MS)}::uuid
           and (e.matched_at is null or e.matched_at < ${iso(input.cutoff.at)}::timestamptz)`
@@ -348,15 +398,19 @@ export async function readMeterUsage(
               ? sql`count(distinct e.properties ->> ${m.uniqueProperty ?? ""}::text)::text`
               : sql`null::text`
           } as uniq
-        from usage_events e
-        where e.business_id = ${m.businessId} and e.customer_id = ${input.customerId}
-          and e.event_name = ${m.eventName}
-          and e."timestamp" >= ${iso(startMs)}::timestamptz and e."timestamp" < ${iso(endMs)}::timestamptz
-          and ${input.refusedOnly ? sql`e.voided_at is null and e.refused_at is not null` : countsAsUsage("e")}
-          and (${rangeSql(sql`e."timestamp"`, raw)}${tail})
-          and ${countsTowardMeter("e", m)}
-          ${input.where ? sql`and e.properties ->> ${input.where.key}::text = ${input.where.value}::text` : sql``}
-          ${cut}
+        from ${rawEventsSql({
+          m,
+          customerId: input.customerId,
+          startMs,
+          endMs,
+          raw,
+          inside,
+          watermarkMs,
+          refusedOnly: input.refusedOnly,
+          filters: sql`${countsTowardMeter("e", m)}
+            ${input.where ? sql`and e.properties ->> ${input.where.key}::text = ${input.where.value}::text` : sql``}
+            ${cut}`,
+        })} e
         group by 1, 2, 3, 4`),
     ),
   );

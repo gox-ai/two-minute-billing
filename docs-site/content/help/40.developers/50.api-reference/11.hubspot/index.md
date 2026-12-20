@@ -1,5 +1,5 @@
 ---
-title: "HubSpot"
+title: "HubSpot API"
 description: "Keep customers in sync with a HubSpot portal."
 seo:
   title: "HubSpot API reference"
@@ -29,7 +29,7 @@ Keep customers in sync with a HubSpot portal. A business connects once through H
 | `GET` | [`/v1/businesses/{biz}/integrations/hubspot/sync_runs`](/help/developers/api-reference/hubspot/list-sync-runs) | List sync runs, newest first |
 | `GET` | [`/v1/businesses/{biz}/integrations/hubspot/sync_runs/{run}`](/help/developers/api-reference/hubspot/get-a-sync-run-with-its-log) | Get a sync run with its log |
 | `POST` | [`/v1/hubspot/app/actions/create-subscription`](/help/developers/api-reference/hubspot/workflow-action) | Workflow action: create a subscription from a deal |
-| `POST` | [`/v1/hubspot/app/actions/edit-subscription`](/help/developers/api-reference/hubspot/workflow-action-2) | Workflow action: edit the deal's subscription |
+| `POST` | [`/v1/hubspot/app/actions/edit-subscription`](/help/developers/api-reference/hubspot/edit-the-deal-s-subscription) | Edit the deal's subscription |
 | `POST` | [`/v1/hubspot/app/actions/price-options`](/help/developers/api-reference/hubspot/price-options-for-the-workflow-actions-plan-fiel) | Price options for the workflow actions' plan field |
 | `POST` | [`/v1/hubspot/app/card`](/help/developers/api-reference/hubspot/billing-card-data-for-a-hubspot-record) | Billing card data for a HubSpot record |
 | `POST` | [`/v1/hubspot/app/subscriptions`](/help/developers/api-reference/hubspot/create-a-subscription-from-the-hubspot-record-ca) | Create a subscription from the HubSpot record card |

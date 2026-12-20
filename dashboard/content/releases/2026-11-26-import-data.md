@@ -40,8 +40,9 @@ on the Customers list.
 - **See what arrives.** The review shows the monthly recurring revenue the subscriptions bring,
   how many customers have a card at a connected gateway, the first renewal date, what open invoices
   owe, the credit customers can use, and your next invoice number if the imported numbers change
-  it. It tells you about subscriptions that renew in the next 24 hours, so you can stop them in
-  your old system first or leave them out.
+  it.
+- **Renewals in the next 24 hours are named.** The review lists subscriptions that renew in the
+  next 24 hours, so you can stop them in your old system first or leave them out.
 - **No surprises for customers.** An import charges no customer, and sends no emails or webhooks.
   In a live business, you type the business name to start it.
 - **Results for each row.** The import runs in the background, and the person who started it gets
@@ -64,7 +65,7 @@ on the Customers list.
   many records each file gets, and **Preview** shows the first rows as the file has them.
 - **Nothing is missing.** An export of last month's invoices also brings their customers,
   subscriptions and prices, so the files import on their own. You can turn this off.
-- **It runs in the background.** You get an email when the files are ready. Download the zip or
+- **An export runs in the background.** You get an email when the files are ready. Download the zip or
   one file, and select **Export again** to take a new copy with the same choices. We keep the
   files for 7 days, and the audit log records each download.
 - **From any list.** **Export › Export all in the background** on Customers, Subscriptions,

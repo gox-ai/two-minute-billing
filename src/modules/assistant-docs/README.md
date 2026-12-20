@@ -85,6 +85,9 @@ organization (nullable), inputs, input tokens, `cost_fixed12`; RLS on, system co
   they existed; the note-phrase bonus applies only in hybrid search.
 
 ## Changelog
+- **2026-12-17** — Map regenerated: Settings → Reason codes lists the follow-up question controls
+  (Add question, Required, Text / Yes or no, Save questions). 63 section notes rewritten by hand
+  and merged (`--merge`, no model call): 23 help, 40 screen. Coverage 1485/1485, 0 stale.
 - **2026-11-18 (chore/section-notes-audit)** — Every note audited against its section and
   enriched (1,298 of 1,366; "Related" lists stay empty): 25 contexts corrected, asks 6.1 → 10.3 a
   note. Each now has a where/take-me-to, how-do-I, can-I, a problem in the user's words and 2–3

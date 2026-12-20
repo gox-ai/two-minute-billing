@@ -121,6 +121,12 @@ export interface ProviderCapabilities {
    */
   paymentSavesMethod?: MethodType[];
   /**
+   * Card brands this gateway takes for a one-time payment but cannot charge automatically
+   * (no mandate, no off-session token). Lowercase `CardBrand` names, e.g. `amex`. A buyer
+   * with one of them can pay each invoice instead (`storefront_config.cards_without_autopay`).
+   */
+  cardBrandsWithoutAutopay?: readonly string[];
+  /**
    * Rails on which the GATEWAY tells the payer about each debit itself (GoCardless
    * advance notices, Cashfree's default flow). Our own pre-debit email is skipped there,
    * so the payer does not get two notices with possibly different figures.
@@ -464,6 +470,11 @@ export interface ProviderPaymentMethodRef {
      */
     issuerCountry?: string;
     /**
+     * Issued in India or not, when the gateway knows that but not the country. Undefined is
+     * unknown. RazorPay: `card.issuer` is set only for an Indian bank.
+     */
+    issuedInIndia?: boolean;
+    /**
      * ⚠️ Whether the instrument may be used INTERNATIONALLY — a capability, not an origin.
      * RazorPay's `card.international`; do not read it as "issued abroad".
      */
@@ -632,7 +643,7 @@ export interface BuyerAuthorization {
    *    hands back is posted with the completion and reaches `submitClientResult`.
    *  - 'form_post': submit `formPost` as a top-level POST form (signed-field gateways).
    */
-  mode: "redirect" | "checkout" | "client_secret" | "sdk" | "form_post";
+  mode: "redirect" | "checkout" | "client_secret" | "sdk" | "form_post" | "upi_qr";
   /**
    * For `mode: 'sdk'`. `params` is the adapter's to shape and the storefront's per-gateway
    * loader's to read; nothing in between interprets it. Never a secret the buyer must not see.
@@ -659,7 +670,15 @@ export interface BuyerAuthorization {
      * client must not offer a different one.
      */
     method?: string;
+    /** One-off orders: the order's amount, for a payment the page starts itself (UPI app). */
+    amountMinor?: number;
+    currency?: string;
   };
+  /**
+   * For `mode: 'upi_qr'`: a single-use UPI QR for this charge (RazorPay QR Codes). The page
+   * shows `imageUrl` and checks the intent until it is paid or `closesAt` (epoch seconds).
+   */
+  upiQr?: { imageUrl: string; closesAt: number | null };
 }
 
 /** A pending vault setup: the buyer's challenge plus the provider's setup-token ref. */
@@ -1537,6 +1556,12 @@ export interface CreateIntentInput {
    * charges, and `consumeIntent` returns it as `paymentMethod`.
    */
   saveForFuture?: boolean;
+  /**
+   * `payment` only: the buyer pays by scanning a UPI QR shown on the page (a computer) instead
+   * of the gateway's own sheet. A gateway that can answers `mode: 'upi_qr'`; one that cannot
+   * ignores it and answers as usual.
+   */
+  upiQr?: boolean;
   description?: string;
   metadata?: Record<string, string>;
   /** When our intent expires. A gateway whose payment page outlives it can close at the same time. */
@@ -1579,6 +1604,12 @@ export interface ConsumeIntentInput {
   /** Capture amount (minor units). Omit to capture the full authorized amount. */
   amountMinor?: bigint;
   currency?: string;
+  /**
+   * The payment a SIGNED gateway webhook named for this intent. Read directly when the
+   * gateway's list for the intent has not caught up (RazorPay's UPI QR payments list).
+   * Server-side only: never from a buyer's request.
+   */
+  chargeId?: string;
 }
 
 /**
@@ -1798,7 +1829,8 @@ export interface PaymentProvider {
 
   /**
    * The browser key of a gateway whose card form can mount before any intent exists (Stripe's
-   * Payment Element in deferred mode). Optional; absent = the form needs an intent first.
+   * Payment Element in deferred mode), or a public key the page uses before a charge exists
+   * (RazorPay's key id, for UPI app buttons). Optional; callers gate on the gateway.
    */
   browserPublishableKey?(): string | undefined;
 
@@ -1820,6 +1852,16 @@ export interface PaymentProvider {
    * Optional: a gateway without the rule omits it.
    */
   streetAddressRequiredOutside?(): Promise<string | null>;
+
+  /**
+   * Optional: the card brand of a payment the buyer tried in the gateway's own form (a
+   * lowercase `CardBrand` name; null when not a card) and the gateway intent it belongs to.
+   * Null when the payment is not found. Used to tell a buyer whose card cannot pay
+   * automatically (`capabilities.cardBrandsWithoutAutopay`).
+   */
+  paymentCardBrand?(
+    providerPaymentId: string,
+  ): Promise<{ brand: string | null; intentAtGateway: string | null } | null>;
 
   vaultPaymentMethod(input: VaultPaymentMethodInput): Promise<ProviderPaymentMethodRef>;
 
@@ -2063,6 +2105,11 @@ export interface PaymentProvider {
    */
   voidIntent?(input: VoidIntentInput): Promise<VoidIntentResult>;
   /**
+   * Stop an open intent that holds nothing from being paid (a UPI QR the buyer replaced or
+   * left). No money moves; idempotent. Absent = the intent has nothing to close.
+   */
+  closeIntent?(input: { intentId: string }): Promise<void>;
+  /**
    * Stop a debit that `charge()` left `pending` (a bank debit the gateway has not submitted
    * or collected yet), so no money moves. Declare `capabilities.pendingDebitCancel` with it.
    * Must be idempotent on `idempotencyKey`: a second call on a cancelled debit answers
@@ -2195,6 +2242,8 @@ export interface PaymentProvider {
   fetchIntent?(input: {
     intentId: string;
     purpose?: IntentPurpose;
+    /** As `ConsumeIntentInput.chargeId`: a payment a signed webhook named for this intent. */
+    chargeId?: string;
     /**
      * Also resolve who the object belongs to (#31). OFF by default and deliberately so:
      * on RazorPay it costs an extra `GET /orders/{id}`, and the paths that poll for a

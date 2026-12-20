@@ -42,17 +42,34 @@ export async function snapshotItems(
 export async function subscriptionSnapshot(
   tx: Tx,
   row: typeof subscriptions.$inferSelect,
+  /** From `snapshotExtras`, when the caller already read them in this transaction. */
+  extras?: SnapshotExtras,
 ): Promise<Record<string, unknown>> {
+  return auditSnapshot(
+    row as unknown as Record<string, unknown>,
+    extras ?? (await snapshotExtras(tx, row.id)),
+  );
+}
+
+/** What a subscription snapshot adds to the row: its items and scheduled skips. */
+export type SnapshotExtras = {
+  items: Array<Record<string, unknown>>;
+  skipped_renewals: string[];
+};
+
+export async function snapshotExtras(tx: Tx, subscriptionId: string): Promise<SnapshotExtras> {
   // Scheduled skips are part of what the subscription will do, so a skip shows in the diff.
   const skips = await tx
     .select({ at: renewalSkips.renewalAt })
     .from(renewalSkips)
-    .where(and(eq(renewalSkips.subscriptionId, row.id), eq(renewalSkips.status, "scheduled")))
+    .where(
+      and(eq(renewalSkips.subscriptionId, subscriptionId), eq(renewalSkips.status, "scheduled")),
+    )
     .orderBy(asc(renewalSkips.renewalAt));
-  return auditSnapshot(row as unknown as Record<string, unknown>, {
-    items: await snapshotItems(tx, row.id),
+  return {
+    items: await snapshotItems(tx, subscriptionId),
     skipped_renewals: skips.map((s) => s.at.toISOString()),
-  });
+  };
 }
 
 /**
@@ -76,9 +93,11 @@ export async function auditSubscription(
     action: string;
     before: Record<string, unknown> | null;
     after: typeof subscriptions.$inferSelect;
+    /** The after row's items and skips, when the caller knows they did not change. */
+    afterExtras?: SnapshotExtras;
   },
 ): Promise<void> {
-  const afterFull = await subscriptionSnapshot(tx, input.after);
+  const afterFull = await subscriptionSnapshot(tx, input.after, input.afterExtras);
   const beforeFull = input.before;
   // A creation has nothing to diff, so the changed-field map IS the record. That
   // keeps the summary above the diff useful ("created with plan X, quantity 2")

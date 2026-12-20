@@ -1,12 +1,14 @@
 declare global {
   interface Window {
     gtag?: (...args: unknown[]) => void;
+    clarity?: (...args: unknown[]) => void;
   }
 }
 
 /** The cookie bar's state, shared by the bar and the footer's "Cookie settings" link. */
 export function useCookieConsent() {
-  const enabled = Boolean(useRuntimeConfig().public.gaId);
+  const pub = useRuntimeConfig().public;
+  const enabled = Boolean(pub.gaId || pub.clarityId);
   const open = useState("cookie-bar-open", () => false);
 
   /**
@@ -29,6 +31,7 @@ export function useCookieConsent() {
       localStorage.setItem(COOKIE_CONSENT_KEY, choice);
     } catch {}
     window.gtag?.("consent", "update", { analytics_storage: choice });
+    window.clarity?.("consentv2", { ad_Storage: "denied", analytics_Storage: choice });
     shareConsent(choice);
     open.value = false;
   }

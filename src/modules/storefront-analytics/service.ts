@@ -3,7 +3,14 @@ import { withTenant } from "@/platform/db";
 import { storefrontVisits } from "@db/schema";
 import { parseUserAgent } from "./user-agent";
 import { cleanUtm, countryFrom, referrerHostOf, trackingRefused } from "./privacy";
-import { clampSteps, MAX_STEP_MS_TOTAL, type StorefrontSurface } from "./steps";
+import {
+  clampFieldCounts,
+  clampSteps,
+  isCheckoutField,
+  MAX_FIELD_COUNT_TOTAL,
+  MAX_STEP_MS_TOTAL,
+  type StorefrontSurface,
+} from "./steps";
 
 export type { StorefrontSurface } from "./steps";
 
@@ -24,8 +31,16 @@ export type VisitEvent =
       utm_medium?: string | null;
       utm_campaign?: string | null;
     }
-  | { kind: "view" }
+  /** `framed`: the page ran inside a frame (a business's embed), not in a tab of its own. */
+  | { kind: "view"; framed?: boolean }
   | { kind: "engage"; steps: Record<string, number> }
+  /** Checkout only: field entries and errors since the last report, and the last field entered. */
+  | {
+      kind: "fields";
+      focus: Record<string, number>;
+      errors: Record<string, number>;
+      last?: string | null;
+    }
   | { kind: "pdf" };
 
 export type RecordOutcome = "recorded" | "refused_privacy" | "bot";
@@ -59,6 +74,20 @@ export async function recordVisitEvent(
   const steps = event.kind === "engage" ? clampSteps(scope.surface, event.steps) : {};
   const added = Object.values(steps).reduce((a, b) => a + b, 0);
   if (event.kind === "engage" && added === 0) return "recorded";
+  const fields =
+    event.kind === "fields" && scope.surface === "checkout"
+      ? {
+          focus: clampFieldCounts(event.focus),
+          errors: clampFieldCounts(event.errors),
+          last: event.last && isCheckoutField(event.last) ? event.last : null,
+        }
+      : null;
+  if (
+    event.kind === "fields" &&
+    (!fields ||
+      (!fields.last && !Object.keys(fields.focus).length && !Object.keys(fields.errors).length))
+  )
+    return "recorded";
 
   // First touch: attribution is written once, by the first entry.
   const firstEntry = (col: SQL, value: SQL) =>
@@ -78,12 +107,26 @@ export async function recordVisitEvent(
   } else {
     set.viewedAt = sql`coalesce(${v.viewedAt}, excluded.viewed_at)`;
   }
+  // A later view in a tab of its own (the embed's new-tab fallback) is the one that counts.
+  const framed = event.kind === "view" && typeof event.framed === "boolean" ? event.framed : null;
+  if (framed !== null) set.framed = sql`${framed}`;
   if (event.kind === "engage") {
     let merged: SQL = sql`${v.stepMs}`;
     for (const [k, ms] of Object.entries(steps))
       merged = sql`jsonb_set(${merged}, ARRAY[${k}]::text[], to_jsonb(least(coalesce((${v.stepMs} ->> ${k})::bigint, 0) + ${ms}, ${MAX_STEP_MS_TOTAL})))`;
     set.stepMs = merged;
     set.engagedMs = sql`${v.engagedMs} + ${added}`;
+  }
+  if (fields) {
+    const add = (col: SQL, counts: Record<string, number>) => {
+      let merged: SQL = sql`${col}`;
+      for (const [k, n] of Object.entries(counts))
+        merged = sql`jsonb_set(${merged}, ARRAY[${k}]::text[], to_jsonb(least(coalesce((${col} ->> ${k})::int, 0) + ${n}, ${MAX_FIELD_COUNT_TOTAL})))`;
+      return merged;
+    };
+    set.fieldFocus = add(sql`${v.fieldFocus}`, fields.focus);
+    set.fieldErrors = add(sql`${v.fieldErrors}`, fields.errors);
+    if (fields.last) set.lastField = sql`${fields.last}`;
   }
   if (event.kind === "pdf") set.pdfDownloads = sql`${v.pdfDownloads} + 1`;
 
@@ -109,7 +152,11 @@ export async function recordVisitEvent(
         country,
         engagedMs: added,
         stepMs: steps,
+        fieldFocus: fields?.focus ?? {},
+        fieldErrors: fields?.errors ?? {},
+        lastField: fields?.last ?? null,
         pdfDownloads: event.kind === "pdf" ? 1 : 0,
+        framed,
       })
       .onConflictDoUpdate({ target: [v.surface, v.sessionPublicId], set });
   });

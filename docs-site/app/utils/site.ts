@@ -15,6 +15,19 @@ export interface SiteLink {
   external?: boolean;
 }
 
+/** The one support address, shown in the footer, Contact, Privacy and Terms. */
+export const SUPPORT_EMAIL = "support@twominutebilling.com";
+/** The security reporting address (matches SECURITY.md). Not shown on the site yet. */
+export const SECURITY_EMAIL = "security@twominutebilling.com";
+
+/** The secondary call to action beside "Start for free": no calendar tool, so it opens the contact form on a demo request. */
+export const DEMO_TOPIC = "Book a demo";
+export const DEMO_CTA = {
+  // The button says what the reader gets; the form topic keeps its stored value.
+  label: "Request a tailored billing demo",
+  to: `/contact?topic=${encodeURIComponent(DEMO_TOPIC)}`,
+};
+
 export const PRODUCT: SiteLink[] = [
   {
     label: "Subscriptions",
@@ -193,12 +206,55 @@ export const DEVELOPERS: SiteLink[] = [
   },
 ];
 
+/** The guides under /guides: one question each, with a tool the reader can use. */
+export const GUIDES: SiteLink[] = [
+  {
+    label: "How to choose subscription billing software",
+    to: "/guides/choose-billing-software",
+    icon: "i-lucide-list-checks",
+    description: "Seven criteria, and a checklist you can tick and copy.",
+  },
+  {
+    label: "How much subscription billing software costs",
+    to: "/guides/billing-software-cost",
+    icon: "i-lucide-calculator",
+    description: "The price models explained, and a calculator for your size.",
+  },
+  {
+    label: "Prorated billing, explained for subscriptions",
+    to: "/guides/prorated-billing",
+    icon: "i-lucide-scissors",
+    description: "How proration is worked out, with examples and a calculator.",
+  },
+];
+
 export const COMPANY: SiteLink[] = [
-  { label: "Pricing", to: "/pricing" },
-  { label: "Security", to: "/security" },
-  { label: "Open source", to: "/open-source" },
-  { label: "Blog", to: "/blog" },
-  { label: "Contact", to: "/contact" },
+  {
+    label: "Pricing",
+    to: "/pricing",
+    description: "A fixed monthly fee for your billing range. No per-invoice fees.",
+  },
+  {
+    label: "Security",
+    to: "/security",
+    description: "Card numbers stay with your gateway. An append-only ledger and an audit log.",
+  },
+  {
+    label: "Open source",
+    to: "/open-source",
+    description: "The billing engine under the AGPL-3.0. Run it on your own servers.",
+  },
+  {
+    label: "Blog",
+    to: "/blog",
+    description: "Guides on subscription billing, tax and failed payments.",
+  },
+  {
+    label: "Guides",
+    to: "/guides",
+    description: "How to choose billing software, what it costs and how proration works.",
+  },
+  { label: "Contact", to: "/contact", description: "Send a question to our team." },
 ];
 
 /* ---------------------------------------------------------------------------
@@ -237,6 +293,7 @@ export const MENU_COLUMNS: Record<MenuKey, string[][]> = {
 /** The Resources menu: reading and company pages. Header only: the footer has its own lists. */
 const RESOURCES: SiteLink[] = [
   { label: "Blog", to: "/blog", group: "Learn", blurb: "Billing guides and news." },
+  { label: "Guides", to: "/guides", group: "Learn", blurb: "Choosing, costing and proration." },
   { label: "Knowledge base", to: "/help", group: "Learn", blurb: "Set up billing, step by step." },
   {
     label: "Compare billing tools",

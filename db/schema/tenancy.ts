@@ -13,6 +13,7 @@ import {
   index,
   unique,
   foreignKey,
+  primaryKey,
 } from "drizzle-orm/pg-core";
 import type { BusinessCreditConfig } from "./credits";
 import { sql } from "drizzle-orm";
@@ -247,6 +248,13 @@ export const businesses = pgTable(
     // Payment-provider config now lives in gateway_accounts (C1).
     defaultGatewayAccountId: uuid("default_gateway_account_id"),
     status: text("status").notNull().default("active"),
+    /**
+     * How the business bills (0575): subscriptions | one_time | usage | credits. Selects the
+     * first-run steps only; null = not answered. Kept equal on the live row and its twin.
+     */
+    billingModels: text("billing_models").array(),
+    /** Optional first-run tracks (0575): import | api. */
+    onboardingTracks: text("onboarding_tracks").array(),
     // Profile (appears on invoices / emails / portal).
     address: jsonb("address"), // { line1, line2, city, state, postal_code, country }
     contactEmail: text("contact_email"),
@@ -623,6 +631,22 @@ export const businesses = pgTable(
       foreignColumns: [t.id, t.livemode],
     }).onDelete("cascade"),
   ],
+);
+
+/** A member hid "Get started" for a business (0576). Keyed on the live business of the pair. */
+export const businessSetupHidden = pgTable(
+  "business_setup_hidden",
+  {
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    businessId: uuid("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.businessId, t.userId] })],
 );
 
 /**

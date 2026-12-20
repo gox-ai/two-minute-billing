@@ -301,6 +301,14 @@ export const invoices = pgTable(
       ),
     // Keyset pagination for the invoices list — the fastest-growing table here.
     index("invoices_business_created_idx").on(t.businessId, t.createdAt.desc(), t.publicId.desc()),
+    // Metrics reads (0593); the currency index also INCLUDEs customer_id.
+    index("invoices_business_paid_at_idx")
+      .on(t.businessId, t.paidAt)
+      .where(sql`paid_at IS NOT NULL`),
+    index("invoices_business_owed_idx")
+      .on(t.businessId)
+      .where(sql`status IN ('posted', 'payment_due', 'not_paid') AND NOT written_off`),
+    index("invoices_business_currency_idx").on(t.businessId, t.currency, t.createdAt),
     index("invoices_awaiting_number_idx")
       .on(t.businessId, t.createdAt, t.id)
       .where(sql`awaiting_number`),
@@ -422,10 +430,7 @@ export const invoiceLineItems = pgTable(
       .default(sql`app_now()`)
       .notNull(),
   },
-  (t) => [
-    uniqueIndex("invoice_line_items_public_id_uq").on(t.publicId),
-    index("invoice_line_items_invoice_idx").on(t.invoiceId),
-  ],
+  (t) => [uniqueIndex("invoice_line_items_public_id_uq").on(t.publicId)],
 );
 
 /**

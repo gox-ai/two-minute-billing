@@ -15,14 +15,25 @@
  *
  *   pnpm verify:sandbox-signup
  */
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { buildApp } from "@/index";
 import { closeDb, systemDb } from "@/platform/db";
 import { config } from "@/platform/config";
 import { setMailer, type OutboundEmail } from "@/providers/mailer";
 import { createOrganization, enableLiveAccess } from "@/modules/tenancy/service";
-import { GoogleSignupRequired, loginWithGoogle } from "@/modules/auth/service";
+import {
+  GoogleSignupRequired,
+  acceptInvite,
+  inviteUser,
+  loginWithGoogle,
+} from "@/modules/auth/service";
+import { settleAfterReply } from "@/platform/after-reply";
+import { createHash } from "node:crypto";
+import { and, isNotNull } from "drizzle-orm";
 import { signGoogleSignupTicket } from "@/modules/auth/signup";
+import { SIGNUP_NOTICE_TASK, sendSignupNotice, signupChatText } from "@/modules/auth/signup-notice";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { authTokens, memberships, organizations, users } from "@db/schema";
 import { clearPublicRateLimits } from "./lib/rate-limit-reset";
 
@@ -41,6 +52,9 @@ const saved = {
   SIGNUP_SANDBOX: cfg.SIGNUP_SANDBOX,
   DASHBOARD_BASE_URL: cfg.DASHBOARD_BASE_URL,
   TURNSTILE_SECRET_KEY: cfg.TURNSTILE_SECRET_KEY,
+  SUPPORT_CHAT_WEBHOOK_URL: cfg.SUPPORT_CHAT_WEBHOOK_URL,
+  LEAD_CHAT_WEBHOOK_URL: cfg.LEAD_CHAT_WEBHOOK_URL,
+  OPS_ALERT_WEBHOOK_URL: cfg.OPS_ALERT_WEBHOOK_URL,
 };
 // Sign-up and the sandbox lock are Cloud only; verify:edition pins the self-hosted side.
 cfg.TMBILLING_EDITION = "cloud";
@@ -68,8 +82,12 @@ const profile = {
   billing_volume: "10k_100k",
   gateway: "razorpay",
 };
-const post = (url: string, payload: unknown, headers: Record<string, string> = {}) =>
-  app.inject({ method: "POST", url, payload: payload as object, headers });
+// Sign-up mail goes out after the reply (M-M7): wait for it before reading `mail`.
+const post = async (url: string, payload: unknown, headers: Record<string, string> = {}) => {
+  const r = await app.inject({ method: "POST", url, payload: payload as object, headers });
+  await settleAfterReply();
+  return r;
+};
 
 // ——— §A closed by default ————————————————————————————————————————————————
 cfg.SIGNUP_ENABLED = "FALSE";
@@ -108,9 +126,14 @@ let link = "";
 // ——— §C a known address: same answer, different mail ——————————————————————
 const known = await createOrganization({ name: `Known ${stamp}` });
 const knownEmail = `known+${stamp}@example.com`;
-await systemDb
-  .insert(users)
-  .values({ publicId: `usr_known${stamp}`, email: knownEmail, name: "Known" });
+// An account someone can sign into. One with no password and no Google link is an invitee,
+// which may still sign up (M-M2, § J).
+await systemDb.insert(users).values({
+  publicId: `usr_known${stamp}`,
+  email: knownEmail,
+  name: "Known",
+  googleSub: `known-sub-${stamp}`,
+});
 {
   mail.length = 0;
   const before = (await systemDb.select().from(authTokens).where(eq(authTokens.purpose, "signup")))
@@ -331,6 +354,207 @@ const testId = j(biz).livemode === "test" ? j(biz).id : j(biz).test_business_id;
     "§I with SIGNUP_SANDBOX off, a sign-up is an agreement: live mode, no plan",
     r.statusCode === 201 && o?.liveAccess === "enabled" && o.liveAccessEnabledBy === null,
   );
+}
+
+// ——— §J an invite never joins a Google sign-up by itself (pentest M-M2) ——————————————
+{
+  cfg.SIGNUP_SANDBOX = "TRUE";
+  const inviter = await createOrganization({ name: `Inviter ${stamp}` });
+  const invitedEmail = `squat+${stamp}@example.com`;
+  await inviteUser({
+    organizationId: inviter.organization.id,
+    email: invitedEmail,
+    role: "owner",
+    dashboardBaseUrl: "https://dash.example.com",
+  });
+  const [inv] = await systemDb.select().from(users).where(eq(users.email, invitedEmail));
+  const [m] = await systemDb.select().from(memberships).where(eq(memberships.userId, inv!.id));
+  ok("§J an invite to a new address starts pending", !!m && m.acceptedAt === null && !!m.inviteId);
+
+  let signupAsked = false;
+  try {
+    await loginWithGoogle({
+      googleSub: `squat-${stamp}`,
+      email: invitedEmail,
+      emailVerified: true,
+    });
+  } catch (e) {
+    signupAsked = e instanceof GoogleSignupRequired;
+  }
+  ok("§J a plain Google sign-in gets the sign-up form, not the inviter's org", signupAsked);
+
+  const ticket = signGoogleSignupTicket({
+    sub: `squat-${stamp}`,
+    email: invitedEmail,
+    name: null,
+    picture: null,
+  });
+  const r = await post("/auth/signup", {
+    ...profile,
+    organization_name: `Own ${stamp}`,
+    google_ticket: ticket,
+  });
+  const accepted = await systemDb
+    .select({ org: memberships.organizationId })
+    .from(memberships)
+    .where(and(eq(memberships.userId, inv!.id), isNotNull(memberships.acceptedAt)));
+  ok(
+    "§J the sign-up makes the person's own organization, on the same account",
+    r.statusCode === 201 && accepted.length === 1 && accepted[0]!.org !== inviter.organization.id,
+    r.body,
+  );
+  const [still] = await systemDb
+    .select()
+    .from(memberships)
+    .where(
+      and(eq(memberships.userId, inv!.id), eq(memberships.organizationId, inviter.organization.id)),
+    );
+  ok("§J the invite is still pending, for the person to accept", still?.acceptedAt === null);
+
+  // Through the invite link, a Google sign-in accepts it.
+  const linkEmail = `linked+${stamp}@example.com`;
+  await inviteUser({
+    organizationId: inviter.organization.id,
+    email: linkEmail,
+    role: "ops",
+    dashboardBaseUrl: "https://dash.example.com",
+  });
+  const [lu] = await systemDb.select().from(users).where(eq(users.email, linkEmail));
+  const tok = `invt_${stamp}linked`;
+  await systemDb.insert(authTokens).values({
+    userId: lu!.id,
+    purpose: "invite",
+    tokenHash: createHash("sha256").update(tok).digest("hex"),
+    expiresAt: new Date(Date.now() + 3_600_000),
+  });
+  const viaInvite = await loginWithGoogle({
+    googleSub: `linked-${stamp}`,
+    email: linkEmail,
+    emailVerified: true,
+    inviteToken: tok,
+  });
+  ok(
+    "§J a Google sign-in started from the invite link joins",
+    !!viaInvite.token && viaInvite.user.organizationId === inviter.organization.id,
+  );
+
+  // The invite link with a password accepts it too.
+  const pwEmail = `pw+${stamp}@example.com`;
+  await inviteUser({
+    organizationId: inviter.organization.id,
+    email: pwEmail,
+    role: "ops",
+    dashboardBaseUrl: "https://dash.example.com",
+  });
+  const [pu] = await systemDb.select().from(users).where(eq(users.email, pwEmail));
+  const ptok = `invt_${stamp}pw`;
+  await systemDb.insert(authTokens).values({
+    userId: pu!.id,
+    purpose: "invite",
+    tokenHash: createHash("sha256").update(ptok).digest("hex"),
+    expiresAt: new Date(Date.now() + 3_600_000),
+  });
+  const viaLink = await acceptInvite(ptok, "Long-Passphrase-71!");
+  ok(
+    "§J the invite link with a password joins",
+    !!viaLink.token && viaLink.user.organizationId === inviter.organization.id,
+  );
+}
+
+// ——— §K "another gateway" keeps its name; a named known gateway does not ——————————————
+{
+  const otherEmail = `other+${stamp}@example.com`;
+  const otherOrg = `Other Gateway Co ${stamp}`;
+  mail.length = 0;
+  await clearPublicRateLimits();
+  await post("/auth/signup", {
+    ...profile,
+    organization_name: otherOrg,
+    gateway: "other",
+    gateway_name: "  Cashfree ",
+    email: otherEmail,
+    password: "Long-Passphrase-71!",
+  });
+  const otherLink = /\/signup\/confirm\/s\/(sgnp_[A-Za-z0-9_-]+)/.exec(mail[0]?.text ?? "")?.[1];
+  const done = await post("/auth/signup/confirm", { token: otherLink ?? "" });
+  const [o] = await systemDb.select().from(organizations).where(eq(organizations.name, otherOrg));
+  const answers = o?.signupAnswers as { gateway?: string; gateway_name?: string } | null;
+  ok(
+    "§K another gateway: its name is stored, trimmed",
+    done.statusCode === 201 && answers?.gateway === "other" && answers.gateway_name === "Cashfree",
+    answers,
+  );
+  const [first] = await systemDb
+    .select()
+    .from(organizations)
+    .where(eq(organizations.name, profile.organization_name));
+  ok(
+    "§K a listed gateway stores no name",
+    (first?.signupAnswers as { gateway_name?: string } | null)?.gateway_name === undefined,
+  );
+  const tooLong = await post("/auth/signup", {
+    ...profile,
+    gateway: "other",
+    gateway_name: "x".repeat(101),
+    email: `long+${stamp}@example.com`,
+    password: "Long-Passphrase-71!",
+  });
+  ok("§K a gateway name over 100 characters answers 400", tooLong.statusCode === 400);
+
+  // The team is told in chat: one queued notice per new organization.
+  const queued = (await systemDb.execute(sql`
+    select count(*)::int as n
+      from graphile_worker._private_jobs j
+      join graphile_worker._private_tasks t on t.id = j.task_id
+     where t.identifier = ${SIGNUP_NOTICE_TASK} and j.key = ${`signup_notice:${o?.publicId}`}`)) as unknown as Array<{
+    n: number;
+  }>;
+  ok("§K the sign-up queues one team chat notice", queued[0]?.n === 1, queued);
+  await systemDb.execute(
+    sql`delete from graphile_worker._private_jobs where key = ${`signup_notice:${o?.publicId}`}`,
+  );
+  const text = signupChatText({
+    name: "Ada Example",
+    email: otherEmail,
+    company: otherOrg,
+    country: "IN",
+    answers,
+  });
+  ok(
+    "§K the chat text names the person, company, volume and the typed gateway",
+    text.startsWith("*New sign-up* · Ada Example <") &&
+      text.includes(otherOrg) &&
+      text.includes("$10K–$100K / month") &&
+      text.includes("other gateway: Cashfree"),
+    text,
+  );
+
+  // The worker's send posts to the team chat; with no chat set it skips.
+  const chat: { text?: string }[] = [];
+  const hook = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      chat.push(JSON.parse(body));
+      res.end("{}");
+    });
+  });
+  await new Promise<void>((r) => hook.listen(0, "127.0.0.1", r));
+  cfg.SUPPORT_CHAT_WEBHOOK_URL = `http://127.0.0.1:${(hook.address() as AddressInfo).port}/hook`;
+  cfg.LEAD_CHAT_WEBHOOK_URL = undefined;
+  cfg.OPS_ALERT_WEBHOOK_URL = undefined;
+  const sent = await sendSignupNotice({ organization: o!.publicId });
+  ok(
+    "§K the notice posts to the team chat with the typed gateway",
+    sent === "sent" && chat.length === 1 && !!chat[0]?.text?.includes("other gateway: Cashfree"),
+    chat,
+  );
+  cfg.SUPPORT_CHAT_WEBHOOK_URL = undefined;
+  ok(
+    "§K with no team chat set the notice is skipped",
+    (await sendSignupNotice({ organization: o!.publicId })) === "skipped" && chat.length === 1,
+  );
+  hook.close();
 }
 
 Object.assign(cfg, saved);

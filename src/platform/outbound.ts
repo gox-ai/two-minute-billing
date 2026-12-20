@@ -11,7 +11,8 @@
  * not the control: DNS can change after the check.
  */
 import { lookup as dnsLookup, type LookupAddress } from "node:dns";
-import { BlockList, isIP, type LookupFunction } from "node:net";
+import { Agent as HttpsAgent } from "node:https";
+import { BlockList, connect as netConnect, isIP, type LookupFunction, type Socket } from "node:net";
 import { Agent, buildConnector, fetch as undiciFetch } from "undici";
 import { config } from "./config";
 
@@ -118,13 +119,20 @@ export async function outboundFetch(url: string | URL, init: RequestInit = {}): 
  * address. A host that does not resolve passes — the dispatch-time guard still applies.
  */
 export async function assertPublicUrl(raw: string): Promise<void> {
-  if (privateAllowed()) return;
   let host: string;
   try {
-    host = new URL(raw).hostname.replace(/^\[|\]$/g, "");
+    host = new URL(raw).hostname;
   } catch {
     return; // shape is the schema's job
   }
+  await assertPublicHost(host);
+}
+
+/** `assertPublicUrl` for a bare host name or IP, such as an SMTP relay. */
+export async function assertPublicHost(raw: string): Promise<void> {
+  if (privateAllowed()) return;
+  const host = raw.trim().replace(/^\[|\]$/g, "");
+  if (!host) return;
   if (isIP(host)) {
     if (isBlockedAddress(host)) throw new OutboundTargetError(host);
     return;
@@ -134,4 +142,50 @@ export async function assertPublicUrl(raw: string): Promise<void> {
   );
   const bad = addresses.find((a) => isBlockedAddress(a.address));
   if (bad) throw new OutboundTargetError(bad.address);
+}
+
+/** Throws when `host` is a literal non-public IP. A name is left to the guarded lookup. */
+export function refusePrivateLiteral(host: string): void {
+  const bare = host.replace(/^\[|\]$/g, "");
+  if (!privateAllowed() && isIP(bare) && isBlockedAddress(bare))
+    throw new OutboundTargetError(bare);
+}
+
+/**
+ * Node `https.Agent` for libraries that take one (web-push). Names resolve through the guard;
+ * call `refusePrivateLiteral` first, because a literal IP never reaches `lookup`.
+ */
+export const guardedHttpsAgent = new HttpsAgent({ lookup: guardedLookup });
+
+/**
+ * nodemailer `getSocket`: dial a tenant-chosen relay through the guard. With private targets
+ * allowed it returns `false`, and nodemailer dials as usual.
+ */
+export function guardedSmtpSocket(
+  options: { host?: string; port?: number | string; connectionTimeout?: number },
+  callback: (err: Error | null, socketOptions?: { connection: Socket } | false) => void,
+): void {
+  if (privateAllowed()) return callback(null, false);
+  const host = (options.host ?? "").replace(/^\[|\]$/g, "");
+  try {
+    refusePrivateLiteral(host);
+  } catch (e) {
+    return callback(e as Error);
+  }
+  const socket = netConnect({ host, port: Number(options.port ?? 587), lookup: guardedLookup });
+  const fail = (e: Error) => {
+    clearTimeout(timer);
+    socket.destroy();
+    callback(e);
+  };
+  const timer = setTimeout(
+    () => fail(Object.assign(new Error("Connection timeout"), { code: "ETIMEDOUT" })),
+    options.connectionTimeout ?? 30_000,
+  );
+  socket.once("error", fail);
+  socket.once("connect", () => {
+    clearTimeout(timer);
+    socket.removeListener("error", fail);
+    callback(null, { connection: socket });
+  });
 }

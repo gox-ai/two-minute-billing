@@ -1,4 +1,5 @@
 import { PortalSectionButton, PortalSectionLink } from "./section-link";
+import { brandLabel } from "@/lib/labels";
 import {
   METHOD_PROBLEM_LABEL,
   failureVerb,
@@ -7,7 +8,7 @@ import {
 } from "./portal-state";
 import * as React from "react";
 import { RollingNumber } from "@/components/ui/rolling-number";
-import { TriangleAlert } from "lucide-react";
+import { ChevronDown, TriangleAlert } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { money } from "@/lib/format";
 import { fmtDate } from "@/lib/format-date";
@@ -379,34 +380,53 @@ export function PlanCard({
   canCharge?: boolean;
 }) {
   if (subs.length === 0) return null;
-  return (
-    <>
-      {subs.map((sub) => (
-        /* The plan leads the portal, so its card is titled with the plan's own name; the
+  // Ended subscriptions fold so the live plan and the invoices lead. With nothing live, the
+  // most recent ended one stays open (the one that can restart, if any).
+  const live = subs.filter((s) => s.status !== "cancelled");
+  const ended = subs
+    .filter((s) => s.status === "cancelled")
+    .sort((a, b) => (b.ended_at ?? "").localeCompare(a.ended_at ?? ""));
+  const lead = live.length > 0 ? null : (ended.find((s) => s.restart?.allowed) ?? ended[0]);
+  const folded = ended.filter((s) => s !== lead);
+  const shown = lead ? [...live, lead] : live;
+  const titleOf = (sub: PortalSubscription) =>
+    subs.length > 1
+      ? (sub.items.find((it) => it.kind === "plan")?.name ?? "Your plan")
+      : "Your plan";
+  const card = (sub: PortalSubscription) => {
+    // An ended plan shows no price, so a lone plan row under a title that names it adds nothing.
+    const onlyRepeatsTitle =
+      sub.status === "cancelled" &&
+      subs.length > 1 &&
+      !sub.has_metered_items &&
+      !sub.has_credit_usage &&
+      sub.items.length === 1 &&
+      sub.items[0].kind === "plan" &&
+      sub.items[0].quantity <= 1 &&
+      sub.items[0].name === titleOf(sub);
+    return (
+      /* The plan leads the portal, so its card is titled with the plan's own name; the
            subscription id is an internal key and never a buyer-facing label. The line under
            it is a fact, not a slogan (decided 2026-11-17). */
-        <StorefrontSection
-          key={sub.id}
-          title={
-            subs.length > 1
-              ? (sub.items.find((it) => it.kind === "plan")?.name ?? "Your plan")
-              : "Your plan"
-          }
-          titleClassName={subs.length > 1 ? undefined : "max-[999px]:sr-only"}
-          description={
-            sub.status === "cancelled"
-              ? sub.ended_at
-                ? `This subscription ended on ${fmtDate(sub.ended_at, tz)}.`
-                : "This subscription ended."
-              : sub.status === "non_renewing"
-                ? "Does not renew."
-                : sub.status === "active" && (sub.next_payment?.at ?? sub.current_period_end)
-                  ? `Renews on ${fmtDate((sub.next_payment?.at ?? sub.current_period_end)!, tz)}.`
-                  : undefined
-          }
-          bodyClassName="p-0"
-          action={<StatusChip status={sub.status} />}
-        >
+      <StorefrontSection
+        key={sub.id}
+        title={titleOf(sub)}
+        titleClassName={subs.length > 1 ? undefined : "max-[999px]:sr-only"}
+        description={
+          sub.status === "cancelled"
+            ? sub.ended_at
+              ? `This subscription ended on ${fmtDate(sub.ended_at, tz)}.`
+              : "This subscription ended."
+            : sub.status === "non_renewing"
+              ? "Does not renew."
+              : sub.status === "active" && (sub.next_payment?.at ?? sub.current_period_end)
+                ? `Renews on ${fmtDate((sub.next_payment?.at ?? sub.current_period_end)!, tz)}.`
+                : undefined
+        }
+        bodyClassName="p-0"
+        action={<StatusChip status={sub.status} />}
+      >
+        {onlyRepeatsTitle ? null : (
           <RowList>
             {sub.items.map((item, i) => (
               <Row
@@ -460,56 +480,57 @@ export function PlanCard({
               </li>
             ) : null}
           </RowList>
+        )}
 
-          {sub.has_metered_items || sub.has_credit_usage ? (
-            <React.Suspense fallback={<PortalUsageSkeleton />}>
-              <PortalUsage subscription={sub.id} tz={tz} session={session} />
-            </React.Suspense>
-          ) : null}
+        {sub.has_metered_items || sub.has_credit_usage ? (
+          <React.Suspense fallback={<PortalUsageSkeleton />}>
+            <PortalUsage subscription={sub.id} tz={tz} session={session} />
+          </React.Suspense>
+        ) : null}
 
-          {/* An ended subscription says so in its description; nothing more to state here. */}
-          {sub.status === "cancelled" ? null : (
-            <div className="border-t px-5 py-4">
-              {sub.next_payment &&
-              !sub.next_payment.after_scheduled_change &&
-              sub.plan_change?.scheduled &&
-              (!sub.next_payment.at ||
-                Date.parse(sub.plan_change.scheduled.effective_at) <=
-                  Date.parse(sub.next_payment.at)) ? (
-                /* A change runs before this payment but the figure is not priced after it (an
+        {/* An ended subscription says so in its description; nothing more to state here. */}
+        {sub.status === "cancelled" ? null : (
+          <div className="border-t px-5 py-4">
+            {sub.next_payment &&
+            !sub.next_payment.after_scheduled_change &&
+            sub.plan_change?.scheduled &&
+            (!sub.next_payment.at ||
+              Date.parse(sub.plan_change.scheduled.effective_at) <=
+                Date.parse(sub.next_payment.at)) ? (
+              /* A change runs before this payment but the figure is not priced after it (an
                  older engine): its amount would be the old plan's, so state no amount. */
-                <>
-                  <div className="mb-2 text-xs text-muted-foreground">Next payment</div>
-                  <div className="text-sm text-muted-foreground">
-                    {sub.next_payment.at ? fmtDate(sub.next_payment.at, tz) : "On renewal"}. Your
-                    plan changes first, so this payment is for your new plan.
+              <>
+                <div className="mb-2 text-xs text-muted-foreground">Next payment</div>
+                <div className="text-sm text-muted-foreground">
+                  {sub.next_payment.at ? fmtDate(sub.next_payment.at, tz) : "On renewal"}. Your plan
+                  changes first, so this payment is for your new plan.
+                </div>
+              </>
+            ) : sub.next_payment ? (
+              <>
+                <div className="mb-2 text-xs text-muted-foreground">Next payment</div>
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="text-sm text-muted-foreground">
+                    {sub.next_payment.at ? fmtDate(sub.next_payment.at, tz) : "On renewal"}
+                    {sub.status === "in_trial" ? " · when your trial ends" : ""}
+                  </span>
+                  <span className="text-lg font-semibold tabular-nums">
+                    {money(
+                      withUsage(sub)?.total_minor ?? sub.next_payment.total_minor,
+                      sub.next_payment.currency,
+                    )}
+                    {withUsage(sub) ? (
+                      <span className="text-sm font-normal text-muted-foreground"> so far</span>
+                    ) : null}
+                  </span>
+                </div>
+                <NextPaymentUsage sub={sub} tz={tz} />
+                {sub.next_payment.after_scheduled_change ? (
+                  <div className="mt-1 text-sm text-muted-foreground">
+                    Your plan changes first, so this payment is for your new plan.
                   </div>
-                </>
-              ) : sub.next_payment ? (
-                <>
-                  <div className="mb-2 text-xs text-muted-foreground">Next payment</div>
-                  <div className="flex items-baseline justify-between gap-3">
-                    <span className="text-sm text-muted-foreground">
-                      {sub.next_payment.at ? fmtDate(sub.next_payment.at, tz) : "On renewal"}
-                      {sub.status === "in_trial" ? " · when your trial ends" : ""}
-                    </span>
-                    <span className="text-lg font-semibold tabular-nums">
-                      {money(
-                        withUsage(sub)?.total_minor ?? sub.next_payment.total_minor,
-                        sub.next_payment.currency,
-                      )}
-                      {withUsage(sub) ? (
-                        <span className="text-sm font-normal text-muted-foreground"> so far</span>
-                      ) : null}
-                    </span>
-                  </div>
-                  <NextPaymentUsage sub={sub} tz={tz} />
-                  {sub.next_payment.after_scheduled_change ? (
-                    <div className="mt-1 text-sm text-muted-foreground">
-                      Your plan changes first, so this payment is for your new plan.
-                    </div>
-                  ) : null}
-                  {/*
+                ) : null}
+                {/*
                   DISCOUNTS FIRST, because they explain a SHORTFALL the buyer can see.
                   The plan lines above sum to the undiscounted subtotal and this figure is
                   already net of the discount, so the two disagreed by exactly the discount
@@ -517,245 +538,280 @@ export function PlanCard({
                   shown in portal". Above the tax rows, matching the order the invoice
                   states (subtotal → discounts → tax → total).
                 */}
-                  {(sub.next_payment.discount_lines ?? []).length > 0 ? (
-                    <div className="mt-2 flex flex-col gap-1">
-                      {(sub.next_payment.discount_lines ?? []).map((d, i) => {
-                        /* Remove sits ON the line it changes (0238). Only for the line that
+                {(sub.next_payment.discount_lines ?? []).length > 0 ? (
+                  <div className="mt-2 flex flex-col gap-1">
+                    {(sub.next_payment.discount_lines ?? []).map((d, i) => {
+                      /* Remove sits ON the line it changes (0238). Only for the line that
                          IS the buyer-removable coupon — a manual discount and any other
                          line render as plain text. */
-                        const match = (sub.discounts ?? (sub.discount ? [sub.discount] : [])).find(
-                          (x) =>
-                            x.removable &&
-                            x.coupon != null &&
-                            d.label.toLowerCase().includes(x.coupon.toLowerCase()),
-                        );
-                        const removable = allowCoupons && match != null;
-                        return (
-                          <div
-                            key={`${d.label}-${i}`}
-                            className="flex items-center justify-between gap-3 text-xs text-muted-foreground"
-                          >
-                            <span className="flex min-w-0 flex-wrap items-center gap-2">
-                              <span className="min-w-0 wrap-anywhere">
-                                {withUsage(sub) ? "Plan charge includes" : "includes"} {d.label}
-                              </span>
-                              {removable ? (
-                                <PortalCouponRemove subscription={sub.id} coupon={match!.coupon!} />
-                              ) : null}
-                            </span>
-                            <span className="shrink-0 whitespace-nowrap tabular-nums">
-                              −{money(d.amount_minor, sub.next_payment!.currency)}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : null}
-                  {/* Itemised as the invoice itemises it — an Indian buyer is sent CGST and
-                    SGST lines, so quoting a lump figure here leaves them unable to match the
-                    two. Shown only when there is tax to name. */}
-                  {sub.next_payment.tax_lines.length > 0 ? (
-                    <div className="mt-2 flex flex-col gap-1">
-                      {sub.next_payment.tax_lines.map((t, i) => (
+                      const match = (sub.discounts ?? (sub.discount ? [sub.discount] : [])).find(
+                        (x) =>
+                          x.removable &&
+                          x.coupon != null &&
+                          d.label.toLowerCase().includes(x.coupon.toLowerCase()),
+                      );
+                      const removable = allowCoupons && match != null;
+                      return (
                         <div
-                          key={`${t.label}-${i}`}
+                          key={`${d.label}-${i}`}
                           className="flex items-center justify-between gap-3 text-xs text-muted-foreground"
                         >
-                          <span className="min-w-0">
-                            {withUsage(sub) ? "Plan charge includes" : "includes"} {t.label}
+                          <span className="flex min-w-0 flex-wrap items-center gap-2">
+                            <span className="min-w-0 wrap-anywhere">
+                              {withUsage(sub) ? "Plan charge includes" : "includes"} {d.label}
+                            </span>
+                            {removable ? (
+                              <PortalCouponRemove subscription={sub.id} coupon={match!.coupon!} />
+                            ) : null}
                           </span>
                           <span className="shrink-0 whitespace-nowrap tabular-nums">
-                            {money(t.amount_minor, sub.next_payment!.currency)}
+                            −{money(d.amount_minor, sub.next_payment!.currency)}
                           </span>
                         </div>
-                      ))}
-                    </div>
-                  ) : null}
-                  {/* Credit already on the account changes what is actually taken, and a buyer
-                    comparing this figure with their bank statement needs to know that. */}
-                  {(() => {
-                    const w = withUsage(sub);
-                    const total = w?.total_minor ?? sub.next_payment.total_minor;
-                    const due = w ? w.amount_due_minor : sub.next_payment.amount_due_minor;
-                    return due != null && due !== total ? (
-                      <div className="mt-2 text-xs text-muted-foreground">
-                        {money(due, sub.next_payment.currency)} to pay after your account credit
-                        {w ? ", so far" : ""}.
-                      </div>
-                    ) : null;
-                  })()}
-                </>
-              ) : sub.next_payment_unpriced?.type === "change" ? (
-                <>
-                  <div className="mb-2 text-xs text-muted-foreground">Next payment</div>
-                  <div className="text-sm text-muted-foreground">
-                    {fmtDate(sub.next_payment_unpriced.at, tz)}. Your plan changes first, so this
-                    payment is for your new plan.
+                      );
+                    })}
                   </div>
-                </>
-              ) : sub.next_payment_unpriced?.type === "pause" ? (
+                ) : null}
+                {/* Itemised as the invoice itemises it — an Indian buyer is sent CGST and
+                    SGST lines, so quoting a lump figure here leaves them unable to match the
+                    two. Shown only when there is tax to name. */}
+                {sub.next_payment.tax_lines.length > 0 ? (
+                  <div className="mt-2 flex flex-col gap-1">
+                    {sub.next_payment.tax_lines.map((t, i) => (
+                      <div
+                        key={`${t.label}-${i}`}
+                        className="flex items-center justify-between gap-3 text-xs text-muted-foreground"
+                      >
+                        <span className="min-w-0">
+                          {withUsage(sub) ? "Plan charge includes" : "includes"} {t.label}
+                        </span>
+                        <span className="shrink-0 whitespace-nowrap tabular-nums">
+                          {money(t.amount_minor, sub.next_payment!.currency)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+                {/* Credit already on the account changes what is actually taken, and a buyer
+                    comparing this figure with their bank statement needs to know that. */}
+                {(() => {
+                  const w = withUsage(sub);
+                  const total = w?.total_minor ?? sub.next_payment.total_minor;
+                  const due = w ? w.amount_due_minor : sub.next_payment.amount_due_minor;
+                  return due != null && due !== total ? (
+                    <div className="mt-2 text-xs text-muted-foreground">
+                      {money(due, sub.next_payment.currency)} to pay after your account credit
+                      {w ? ", so far" : ""}.
+                    </div>
+                  ) : null;
+                })()}
+              </>
+            ) : sub.next_payment_unpriced?.type === "change" ? (
+              <>
+                <div className="mb-2 text-xs text-muted-foreground">Next payment</div>
                 <div className="text-sm text-muted-foreground">
-                  Your subscription pauses on {fmtDate(sub.next_payment_unpriced.at, tz)}. No
-                  payments while it is paused.
+                  {fmtDate(sub.next_payment_unpriced.at, tz)}. Your plan changes first, so this
+                  payment is for your new plan.
                 </div>
-              ) : /* No next payment is a real answer, not missing data: a cancelling
+              </>
+            ) : sub.next_payment_unpriced?.type === "pause" ? (
+              <div className="text-sm text-muted-foreground">
+                Your subscription pauses on {fmtDate(sub.next_payment_unpriced.at, tz)}. No payments
+                while it is paused.
+              </div>
+            ) : /* No next payment is a real answer, not missing data: a cancelling
                  subscription must not be shown a date it will never be billed on. Neutral,
                  not a warning — this is the normal end of a subscription. */
-              sub.status === "paused" ? (
-                /* Paused is not "will not renew": it continues when the pause ends. */
-                <div className="text-sm text-muted-foreground">
-                  {sub.paused?.resumes_at
-                    ? `Paused. Your subscription resumes on ${fmtDate(sub.paused.resumes_at, tz)}. No payments until then.`
-                    : "Paused. No payments while it is paused."}
-                </div>
-              ) : (
-                (() => {
-                  const ends = sub.cancels_at ?? sub.current_period_end;
-                  const endsLabel = ends ? fmtDate(ends, tz) : null;
-                  const sentence = endsLabel
-                    ? `This plan will not renew. It ends on ${endsLabel}.`
-                    : "This plan will not renew.";
-                  return sub.actions?.reactivate ? (
-                    <PortalKeepSubscription
-                      subscription={sub.id}
-                      sentence={sentence}
-                      periodEndLabel={endsLabel}
-                      payment={sub.actions.keep_payment ?? null}
-                      canCharge={canCharge}
-                    />
-                  ) : (
-                    <div className="text-sm text-muted-foreground">{sentence}</div>
-                  );
-                })()
-              )}
-            </div>
-          )}
+            sub.status === "paused" ? (
+              /* Paused is not "will not renew": it continues when the pause ends. */
+              <div className="text-sm text-muted-foreground">
+                {sub.paused?.resumes_at
+                  ? `Paused. Your subscription resumes on ${fmtDate(sub.paused.resumes_at, tz)}. No payments until then.`
+                  : "Paused. No payments while it is paused."}
+              </div>
+            ) : (
+              (() => {
+                const ends = sub.cancels_at ?? sub.current_period_end;
+                const endsLabel = ends ? fmtDate(ends, tz) : null;
+                const sentence = endsLabel
+                  ? `This plan will not renew. It ends on ${endsLabel}.`
+                  : "This plan will not renew.";
+                return sub.actions?.reactivate ? (
+                  <PortalKeepSubscription
+                    subscription={sub.id}
+                    sentence={sentence}
+                    periodEndLabel={endsLabel}
+                    payment={sub.actions.keep_payment ?? null}
+                    canCharge={canCharge}
+                  />
+                ) : (
+                  <div className="text-sm text-muted-foreground">{sentence}</div>
+                );
+              })()
+            )}
+          </div>
+        )}
 
-          {shippingAddresses ? (
-            <PortalShipTo
-              subscription={sub.id}
-              shipTo={sub.shipping_address ?? null}
-              shipToId={sub.shipping_address_id ?? null}
-              addresses={shippingAddresses}
-              changeable={sub.status !== "cancelled"}
-            />
-          ) : null}
+        {shippingAddresses ? (
+          <PortalShipTo
+            subscription={sub.id}
+            shipTo={sub.shipping_address ?? null}
+            shipToId={sub.shipping_address_id ?? null}
+            addresses={shippingAddresses}
+            changeable={sub.status !== "cancelled"}
+          />
+        ) : null}
 
-          {/* 0238 — only when the merchant allows customer coupon entry, and only on a
+        {/* 0238 — only when the merchant allows customer coupon entry, and only on a
               subscription that will actually be billed again: a discount on a plan that
               will not renew changes nothing, so the box would take a code and appear to
               do nothing with it. The question shows while the buyer has codes left
               (`coupon_codes_left`, 0495); at 0 it renders the live discount and its Remove. */}
-          {allowCoupons && sub.next_payment ? (
-            <PortalCouponBox
-              subscription={sub.id}
-              discount={sub.discount}
-              codesLeft={sub.coupon_codes_left ?? (sub.discount ? 0 : 1)}
-              /* The estimate above already itemises the discount by name ("includes
+        {allowCoupons && sub.next_payment ? (
+          <PortalCouponBox
+            subscription={sub.id}
+            discount={sub.discount}
+            codesLeft={sub.coupon_codes_left ?? (sub.discount ? 0 : 1)}
+            /* The estimate above already itemises the discount by name ("includes
                  TMRSMARTCOACH"), so repeating the code below it printed it twice on one
                  card. When it is named there the box carries the action alone. A
                  consumed `once` discount has no line in the NEXT estimate, and then the
                  box is the only thing that names it — hence the check rather than
                  dropping the name outright. */
-              namedAbove={(sub.next_payment.discount_lines ?? []).some((d) =>
-                sub.discount?.coupon
-                  ? d.label.toLowerCase().includes(sub.discount.coupon.toLowerCase())
-                  : false,
-              )}
-            />
-          ) : null}
+            namedAbove={(sub.next_payment.discount_lines ?? []).some((d) =>
+              sub.discount?.coupon
+                ? d.label.toLowerCase().includes(sub.discount.coupon.toLowerCase())
+                : false,
+            )}
+          />
+        ) : null}
 
-          {/* Plan, seats and add-ons (Phase 2), and a change already scheduled. */}
-          {sub.plan_change ? (
-            <PortalChangePlan
-              subscription={sub.id}
-              allowed={sub.plan_change.allowed}
-              scheduled={sub.plan_change.scheduled}
-              tz={tz}
-            />
-          ) : null}
+        {/* Plan, seats and add-ons (Phase 2), and a change already scheduled. */}
+        {sub.plan_change ? (
+          <PortalChangePlan
+            subscription={sub.id}
+            allowed={sub.plan_change.allowed}
+            scheduled={sub.plan_change.scheduled}
+            tz={tz}
+          />
+        ) : null}
 
-          {/* Only when the business offers skipping AND this subscription can skip. */}
-          {sub.skip_renewal && sub.skip_renewal.upcoming.length > 0 ? (
-            <PortalSkipRenewal
-              subscription={sub.id}
-              limitPerYear={sub.skip_renewal.limit_per_year}
-              renewals={sub.skip_renewal.upcoming.map((u) => ({
-                ...u,
-                label: fmtDate(u.renewal_at, tz),
-              }))}
-            />
-          ) : null}
+        {/* Only when the business offers skipping AND this subscription can skip. */}
+        {sub.skip_renewal && sub.skip_renewal.upcoming.length > 0 ? (
+          <PortalSkipRenewal
+            subscription={sub.id}
+            limitPerYear={sub.skip_renewal.limit_per_year}
+            renewals={sub.skip_renewal.upcoming.map((u) => ({
+              ...u,
+              label: fmtDate(u.renewal_at, tz),
+            }))}
+          />
+        ) : null}
 
-          {/* Ended, and the business offers restarts: the button, or why it is not offered. */}
-          {sub.restart ? (
-            <PortalRestart
-              subscription={sub.id}
-              restart={sub.restart}
-              closesLabel={sub.restart.closes_at ? fmtDate(sub.restart.closes_at, tz) : null}
-            />
-          ) : null}
+        {/* Ended, and the business offers restarts: the button, or why it is not offered. */}
+        {sub.restart ? (
+          <PortalRestart
+            subscription={sub.id}
+            restart={sub.restart}
+            closesLabel={sub.restart.closes_at ? fmtDate(sub.restart.closes_at, tz) : null}
+          />
+        ) : null}
 
-          {/* Cancel, pause, resume: only the ones the business offers in this state. */}
-          {sub.actions ? (
-            <PortalLifecycle
-              subscription={sub.id}
-              actions={sub.actions}
-              periodEndLabel={
-                sub.cancels_at
-                  ? fmtDate(sub.cancels_at, tz)
-                  : sub.current_period_end
-                    ? fmtDate(sub.current_period_end, tz)
-                    : null
-              }
-              resumeStartsNewPeriod={
-                sub.status === "paused" &&
-                sub.current_period_end != null &&
-                Date.parse(sub.current_period_end) <= Date.now()
-              }
-            />
-          ) : null}
+        {/* Cancel, pause, resume: only the ones the business offers in this state. */}
+        {sub.actions ? (
+          <PortalLifecycle
+            subscription={sub.id}
+            actions={sub.actions}
+            periodEndLabel={
+              sub.cancels_at
+                ? fmtDate(sub.cancels_at, tz)
+                : sub.current_period_end
+                  ? fmtDate(sub.current_period_end, tz)
+                  : null
+            }
+            resumeStartsNewPeriod={
+              sub.status === "paused" &&
+              sub.current_period_end != null &&
+              Date.parse(sub.current_period_end) <= Date.now()
+            }
+          />
+        ) : null}
 
-          {/* The auto-debit on file cannot carry that next payment. This is the "unless
+        {/* The auto-debit on file cannot carry that next payment. This is the "unless
               necessary" case — a real break rather than a nudge — and it costs nothing to
               detect, because the estimate above already answered it. */}
-          {sub.mandate_shortfall ? (
-            <div className="border-t px-5 py-4">
-              <Alert tone="warning" title="Your auto-debit limit is too low for this plan">
-                <p>
-                  Your bank approved automatic payments of up to{" "}
-                  <span className="font-medium tabular-nums">
-                    {money(sub.mandate_shortfall.ceiling_minor, sub.mandate_shortfall.currency)}
-                  </span>{" "}
-                  per charge. This plan&apos;s next payment is{" "}
-                  <span className="font-medium tabular-nums">
-                    {money(sub.mandate_shortfall.amount_minor, sub.mandate_shortfall.currency)}
-                  </span>
-                  . Your bank would decline it.
-                </p>
-                <p className="mt-2">
-                  {/* Named and clickable, never "below": payment methods is a separate
+        {sub.mandate_shortfall ? (
+          <div className="border-t px-5 py-4">
+            <Alert tone="warning" title="Your auto-debit limit is too low for this plan">
+              <p>
+                Your bank approved automatic payments of up to{" "}
+                <span className="font-medium tabular-nums">
+                  {money(sub.mandate_shortfall.ceiling_minor, sub.mandate_shortfall.currency)}
+                </span>{" "}
+                per charge. This plan&apos;s next payment is{" "}
+                <span className="font-medium tabular-nums">
+                  {money(sub.mandate_shortfall.amount_minor, sub.mandate_shortfall.currency)}
+                </span>
+                . Your bank would decline it.
+              </p>
+              <p className="mt-2">
+                {/* Named and clickable, never "below": payment methods is a separate
                       column on a desktop and a separate tab on a phone. */}
-                  Authorize a new payment method in{" "}
-                  <PortalSectionLink section="methods">Payment methods</PortalSectionLink> to
-                  approve the new amount
-                  {/* ONLY WHEN THAT RAIL IS ON OFFER. "choosing Bank account (Netbanking
+                Authorize a new payment method in{" "}
+                <PortalSectionLink section="methods">Payment methods</PortalSectionLink> to approve
+                the new amount
+                {/* ONLY WHEN THAT RAIL IS ON OFFER. "choosing Bank account (Netbanking
                       e-Mandate)" names an option in the Payment methods pane by its exact
                       label — so on a gateway whose `method_types` lack `bank_transfer` it
                       sends the buyer to pick something that is not there. Same defect as
                       checkout's version of this sentence, fixed 2026-09-15. The rest of
                       the alert still stands: re-authorising is the fix either way. */}
-                  {sub.mandate_shortfall.needs_authentication_even_if_raised &&
-                  offeredRails.includes("bank_transfer")
-                    ? ". If you select Bank account (Netbanking e-Mandate), you also do not have to approve each payment"
-                    : ""}
-                  .
-                </p>
-              </Alert>
-            </div>
-          ) : null}
-        </StorefrontSection>
-      ))}
+                {sub.mandate_shortfall.needs_authentication_even_if_raised &&
+                offeredRails.includes("bank_transfer")
+                  ? ". If you select Bank account (Netbanking e-Mandate), you also do not have to approve each payment"
+                  : ""}
+                .
+              </p>
+            </Alert>
+          </div>
+        ) : null}
+
+        {/* Paid at signup with a card that cannot pay automatically (amex on Razorpay). */}
+        {sub.autopay_unavailable_brand && sub.status !== "cancelled" ? (
+          <div className="border-t px-5 py-4">
+            <Alert tone="info" title="You pay each invoice for this plan">
+              <p>
+                Your {brandLabel(sub.autopay_unavailable_brand)} card cannot pay automatically. You
+                pay each invoice here when it is due.
+              </p>
+              <p className="mt-2">
+                To pay automatically, add a different card in{" "}
+                <PortalSectionLink section="methods">Payment methods</PortalSectionLink>.
+              </p>
+            </Alert>
+          </div>
+        ) : null}
+      </StorefrontSection>
+    );
+  };
+  return (
+    <>
+      {shown.map(card)}
+      {folded.length > 0 ? (
+        <details className="group/ended">
+          <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded-md text-sm font-medium text-primary hover:underline [&::-webkit-details-marker]:hidden">
+            <span className="group-open/ended:hidden">
+              Show {folded.length} ended {folded.length === 1 ? "subscription" : "subscriptions"}
+            </span>
+            <span className="hidden group-open/ended:inline">Hide ended subscriptions</span>
+            <ChevronDown
+              aria-hidden
+              className="size-4 transition-transform group-open/ended:rotate-180"
+            />
+          </summary>
+          <div className="mt-4 flex flex-col gap-4">{folded.map(card)}</div>
+        </details>
+      ) : null}
     </>
   );
 }

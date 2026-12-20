@@ -1,6 +1,7 @@
 // Typed fetchers for Reason Codes (Settings → Reason Codes).
 // Server-only — imports the frozen api client. Shapes mirror src/api/reason-code-routes.
 import { apiGet, apiWrite } from "@/lib/api";
+import type { ReasonCategory } from "@/lib/reason-categories";
 
 interface List<T> {
   object: "list";
@@ -15,6 +16,13 @@ export const APPLIES_TO_LABEL: Record<ReasonCodeAppliesTo, string> = {
   refund: "Refund",
 };
 
+export interface ReasonQuestion {
+  key: string;
+  label: string;
+  kind: "text" | "yes_no";
+  required: boolean;
+}
+
 export interface ReasonCode {
   object: "reason_code";
   id: string;
@@ -23,6 +31,12 @@ export interface ReasonCode {
   label: string;
   position: number;
   enabled: boolean;
+  /** Groups the reason for retention rules and reports; null = none. */
+  category: ReasonCategory | null;
+  /** Cancellation: the team can pick it; the customer's cancel flow does not offer it. */
+  staff_only: boolean;
+  /** Cancellation: follow-up questions the customer's cancel flow asks (max 3). */
+  questions: ReasonQuestion[];
   created_at: string;
   updated_at: string;
   resource_version: number;
@@ -48,7 +62,13 @@ export function listOfferedReasons(biz: string, appliesTo: ReasonCodeAppliesTo) 
 
 export function createReasonCode(
   biz: string,
-  body: { applies_to: ReasonCodeAppliesTo; code: string; label: string; enabled?: boolean },
+  body: {
+    applies_to: ReasonCodeAppliesTo;
+    code: string;
+    label: string;
+    enabled?: boolean;
+    category?: ReasonCategory | null;
+  },
 ) {
   return apiWrite(`/v1/businesses/${biz}/reason_codes`, body, "POST");
 }
@@ -56,7 +76,14 @@ export function createReasonCode(
 export function updateReasonCode(
   biz: string,
   id: string,
-  body: Partial<{ label: string; position: number; enabled: boolean }>,
+  body: Partial<{
+    label: string;
+    position: number;
+    enabled: boolean;
+    category: ReasonCategory | null;
+    staff_only: boolean;
+    questions: ReasonQuestion[];
+  }>,
 ) {
   return apiWrite(`/v1/businesses/${biz}/reason_codes/${id}`, body, "PATCH");
 }

@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { requirePermission } from "@/lib/session";
 import { getBusiness } from "@/lib/api/business-settings";
 import { getEmbeddingSettings } from "@/lib/api/embedding";
+import { listGatewayAccounts } from "@/lib/api/gateways";
 import { ErrorState } from "@/components/states";
 import { ActionForm } from "@/components/form/action-form";
 import {
@@ -36,6 +37,10 @@ export default async function CheckoutSettings({ params }: { params: Promise<{ b
     return <ErrorState title="Not found" description={`We could not find the business ${biz}.`} />;
 
   const embedding = await getEmbeddingSettings(biz).catch(() => null);
+  // Razorpay is the gateway that takes some cards once only (amex): the row shows only there.
+  const hasCardsWithoutAutopay = await listGatewayAccounts(biz, false)
+    .then((r) => r.data.some((g) => g.gateway_key === "razorpay" && g.status === "active"))
+    .catch(() => false);
   const base = `/businesses/${biz}/settings`;
   const sc = b.storefront_config;
   const d: CheckoutDefaults = {
@@ -51,6 +56,11 @@ export default async function CheckoutSettings({ params }: { params: Promise<{ b
       sc?.one_time_save_payment_method === "never" || sc?.one_time_save_payment_method === "always"
         ? sc.one_time_save_payment_method
         : "ask",
+    cardsWithoutAutopay: hasCardsWithoutAutopay
+      ? sc?.cards_without_autopay === "refuse"
+        ? "refuse"
+        : "pay_each_invoice"
+      : null,
     recurringConsent: sc?.recurring_consent === true,
     requireTerms: sc?.require_terms === true,
     termsUrl: sc?.terms_url ?? "",
@@ -58,6 +68,8 @@ export default async function CheckoutSettings({ params }: { params: Promise<{ b
     marketingConsent: sc?.marketing_consent === true,
     checkoutLayout: sc?.checkout_layout === "one_page" ? "one_page" : "steps",
     paymentFormEarly: sc?.payment_form_early === true,
+    upiAppButtons: sc?.upi_app_buttons === true,
+    upiQrOnComputers: sc?.upi_qr_on_computers === true,
     botCheckAfterFailures: sc?.bot_check_after_failures ?? null,
   };
 
@@ -114,6 +126,17 @@ function summaryItems(d: CheckoutDefaults, embedSites: number | null) {
     },
     { label: "Coupon codes", value: d.coupons ? "Customers can add and remove them" : "Off" },
     { label: "One-time purchases", value: save(d.oneTimeSave) },
+    ...(d.cardsWithoutAutopay
+      ? [
+          {
+            label: "American Express",
+            value:
+              d.cardsWithoutAutopay === "refuse"
+                ? "Not accepted for subscriptions"
+                : "Customer pays each invoice",
+          },
+        ]
+      : []),
     {
       label: "Line items",
       value: [

@@ -27,6 +27,7 @@ import {
 import { createInvoiceFromLines } from "@/modules/invoicing/service";
 import { voidInvoice } from "@/modules/invoicing/ops";
 import { clearPublicRateLimits } from "./lib/rate-limit-reset";
+import { settleAfterReply } from "@/platform/after-reply";
 import { config } from "@/platform/config";
 import {
   businesses,
@@ -321,8 +322,12 @@ const dropJob = (codeId: string) =>
     sql`delete from graphile_worker._private_jobs where key = ${`portal_sign_in_code:${codeId}`}`,
   );
 
-const request = (email: string) =>
-  post("/portal/v1/login/request", { business: live.publicId, email });
+// The code is made after the reply (S-M5): wait for it.
+const request = async (email: string) => {
+  const r = await post("/portal/v1/login/request", { business: live.publicId, email });
+  await settleAfterReply();
+  return r;
+};
 const verify = (email: string, code: string, customer?: string) =>
   post("/portal/v1/login/verify", {
     business: live.publicId,
@@ -342,9 +347,12 @@ const codeRows = (email: string) =>
         ),
       ),
   );
-/** The live code for an email, found from its hash. */
+/** The newest live code for an email, found from its hash. */
 const codeFor = async (email: string) => {
-  const row = (await codeRows(email)).filter((r) => !r.usedAt).at(-1);
+  const row = (await codeRows(email))
+    .filter((r) => !r.usedAt)
+    .sort((a, b) => +a.createdAt - +b.createdAt)
+    .at(-1);
   if (!row) return null;
   for (let i = 0; i < 1_000_000; i++) {
     const c = String(i).padStart(6, "0");
@@ -469,6 +477,45 @@ ok("parallel wrong tries stop at 5", raceRow?.attempts === 5);
 ok(
   "after parallel wrong tries the right code is refused",
   (await verify("race@example.com", raceCode!)).statusCode === 400,
+);
+
+// M-M5: a new request keeps the earlier code live, so requests by someone else cannot void
+// the code the customer received; using one ends the others.
+await createCustomer({ organizationId: orgId, businessId: live.id, email: "keep@example.com" });
+await request("keep@example.com");
+const firstCode = await codeFor("keep@example.com");
+await request("keep@example.com");
+ok(
+  "a second request keeps the first code working",
+  (await verify("keep@example.com", firstCode!)).statusCode === 200,
+);
+ok(
+  "using one code ends the other live codes",
+  (await codeRows("keep@example.com")).every((r) => !!r.usedAt),
+);
+for (let i = 0; i < 4; i++) await request("keep@example.com");
+const live3 = (await codeRows("keep@example.com")).filter((r) => !r.usedAt).length;
+ok("at most 3 codes are live at once", live3 === 3);
+
+// M-M5: wrong codes from one IP do not lock the customer out from theirs.
+await createCustomer({ organizationId: orgId, businessId: live.id, email: "ipkey@example.com" });
+const verifyFrom = (ip: string, code: string) =>
+  app.inject({
+    method: "POST",
+    url: "/portal/v1/login/verify",
+    payload: { business: live.publicId, email: "ipkey@example.com", code },
+    remoteAddress: ip,
+  });
+for (let i = 0; i < 16; i++) await verifyFrom("198.18.0.1", "000000");
+ok(
+  "the 16th wrong code from one IP → 429",
+  (await verifyFrom("198.18.0.1", "000000")).statusCode === 429,
+);
+await request("ipkey@example.com");
+const ipCode = await codeFor("ipkey@example.com");
+ok(
+  "the customer's right code from their own IP still works",
+  (await verifyFrom("198.18.7.7", ipCode!)).statusCode === 200,
 );
 
 // One email, two accounts.

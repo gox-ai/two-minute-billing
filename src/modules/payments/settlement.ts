@@ -1491,6 +1491,7 @@ export async function settlePaymentFailed(
               rail: paymentMethods.mandateRail,
               type: paymentMethods.type,
               issuerCountry: paymentMethods.issuerCountry,
+              issuedInIndia: paymentMethods.issuedInIndia,
               issuerZones: countries.timezones,
             })
             .from(paymentMethods)
@@ -1532,6 +1533,7 @@ export async function settlePaymentFailed(
         // instrument, which are uncapped.
         mandateRail: mandateRailForPayment,
         issuerCountry: railRow?.issuerCountry ?? null,
+        issuedInIndia: railRow?.issuedInIndia ?? null,
         // Settled late, after the gateway's own retries on a rail where it runs them.
         gatewayRetriedCycle: gatewayRunsRetries(pay.providerKey, mandateRailForPayment),
         adaptiveTiming: dunningCfg.adaptiveTiming,

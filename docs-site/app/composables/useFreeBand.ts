@@ -11,15 +11,7 @@ export async function useFreeBand(
 ): Promise<ComputedRef<string>> {
   // oxlint-disable-next-line react-hooks/rules-of-hooks -- a Nuxt composable, not a React hook
   const { data } = await useFetch("/api/plans", { key });
-  const band = computed(() => {
-    const f = data.value?.free.find((p) => p.currency === data.value?.preferred);
-    if (f?.bandMinor == null) return undefined;
-    return new Intl.NumberFormat(f.currency === "INR" ? "en-IN" : "en", {
-      style: "currency",
-      currency: f.currency,
-      maximumFractionDigits: 0,
-    }).format(f.bandMinor / 100);
-  });
+  const band = computed(() => freeBandOf(data.value));
   if (band.value == null) {
     throw createError({
       statusCode: 503,
@@ -28,6 +20,23 @@ export async function useFreeBand(
     });
   }
   return band as ComputedRef<string>;
+}
+
+/** The part of /api/plans the band reads. */
+export interface FreeBandSource {
+  preferred: string;
+  free: { currency: string; bandMinor: number | null }[];
+}
+
+/** The Free band in the payload's preferred currency ("$1,000"), or undefined. */
+export function freeBandOf(data: FreeBandSource | null | undefined): string | undefined {
+  const f = data?.free.find((p) => p.currency === data.preferred);
+  if (f?.bandMinor == null) return undefined;
+  return new Intl.NumberFormat(moneyLocale(f.currency), {
+    style: "currency",
+    currency: f.currency,
+    maximumFractionDigits: 0,
+  }).format(f.bandMinor / 100);
 }
 
 /** Static copy (utils/compare.ts) carries this token where the band goes. */

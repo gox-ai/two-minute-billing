@@ -1,5 +1,6 @@
 "use client";
 
+import { effectiveGrantLimit } from "../../../src/modules/credits/grant-limit-defaults";
 import * as React from "react";
 import { ActionForm, useFieldError } from "@/components/form/action-form";
 import { Plus, X } from "lucide-react";
@@ -125,12 +126,15 @@ const seedOf = (c: ResolvedCreditConfig, currencies: string[], units: LimitUnit[
     currencies.map((cur) => [cur, toMajorInput(c.top_up_limits[cur]?.max_minor ?? null, cur)]),
   ),
   grantMax: Object.fromEntries(
-    currencies.map((cur) => [cur, toMajorInput(c.grant_limits[cur]?.max_minor ?? null, cur)]),
+    currencies.map((cur) => [
+      cur,
+      toMajorInput(effectiveGrantLimit(c.grant_limits[cur], cur).maxMinor, cur),
+    ]),
   ),
   grantAlert: Object.fromEntries(
     currencies.map((cur) => [
       cur,
-      toMajorInput(c.grant_limits[cur]?.alert_above_minor ?? null, cur),
+      toMajorInput(effectiveGrantLimit(c.grant_limits[cur], cur).alertAboveMinor, cur),
     ]),
   ),
   unitMax: Object.fromEntries(
@@ -268,11 +272,11 @@ export function CreditSettingsForm({
   };
 
   const grantLine = (cur: string) => {
-    const l = config.grant_limits[cur];
-    if (!l || (l.max_minor == null && l.alert_above_minor == null)) return "No limit, no alert";
+    const l = effectiveGrantLimit(config.grant_limits[cur], cur);
+    if (l.maxMinor == null && l.alertAboveMinor == null) return "No limit, no alert";
     return [
-      l.max_minor != null ? `up to ${money(l.max_minor, cur)} for each grant` : "no limit",
-      l.alert_above_minor != null ? `alert above ${money(l.alert_above_minor, cur)}` : null,
+      l.maxMinor != null ? `up to ${money(l.maxMinor, cur)} for each grant` : "no limit",
+      l.alertAboveMinor != null ? `alert above ${money(l.alertAboveMinor, cur)}` : null,
     ]
       .filter(Boolean)
       .join(", ");
@@ -1012,7 +1016,7 @@ export function CreditSettingsForm({
         <SettingsCard title="Free credit">
           <SettingRow
             label="Limits on free credit"
-            help="For each grant of free credit that you give: a wallet top-up of type granted, promotional credit and a promotional credit grant. We refuse a grant above the maximum. Above the alert amount, we record the grant in the audit log and send a team alert, if that alert is on. Leave a field empty for no limit."
+            help="For each grant of free credit that you give: a wallet top-up of type granted, promotional credit and a promotional credit grant. We refuse a grant above the maximum. Above the alert amount, we record the grant in the audit log and send a team alert, if that alert is on. Leave a field empty to use the default: about 5,000 US dollars for each grant, with an alert above about 500 US dollars."
             placement="end"
             control={
               <div className="flex flex-col gap-3">

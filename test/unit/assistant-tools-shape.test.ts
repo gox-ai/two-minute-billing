@@ -40,3 +40,19 @@ describe("capResult", () => {
     expect(capResult(blob, 5_000).length).toBeLessThanOrEqual(5_000);
   });
 });
+
+describe("tool output never carries hidden text or a buyer sign-in link", () => {
+  it("strips variation selectors, bidi marks, soft hyphens and fillers, in keys too", () => {
+    const hidden = "pay️؜­ㅤ\u{E0101}me";
+    const out = stripInvisible({ [`note${"​"}`]: hidden, list: [hidden] });
+    expect(out).toEqual({ note: "payme", list: ["payme"] });
+  });
+
+  it("removes live portal and checkout tokens", () => {
+    const body =
+      "Pay here: https://pay.example.com/portal/s/pstk_ab12CD34ef56GH78 or cstk_zz99YY88xx77";
+    const out = stripInvisible(body);
+    expect(out).not.toMatch(/pstk_|cstk_/);
+    expect(out).toContain("[removed sign-in link]");
+  });
+});

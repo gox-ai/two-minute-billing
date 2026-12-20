@@ -298,6 +298,9 @@ export async function runUsageRetention(now: Date = new Date()): Promise<Retenti
   for (const r of await listPartitions("usage_rollups")) {
     if (r.month >= oldestKept || liveEventMonths.has(r.month.getTime())) continue;
     await dropPartition("usage_rollups", r.month);
+    await systemDb.execute(sql`delete from usage_unique_days
+      where day_start >= ${r.month.toISOString()}::timestamptz
+        and day_start < ${addMonths(r.month, 1).toISOString()}::timestamptz`);
     run.rollupsDropped.push(r.name);
   }
   // Rollups changed: the read cache's key moves (0468).

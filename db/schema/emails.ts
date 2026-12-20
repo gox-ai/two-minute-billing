@@ -283,3 +283,23 @@ export const emailEngagements = pgTable(
     index("email_engagements_created_idx").on(t.createdAt),
   ],
 );
+
+/** An address that asked for no more offers from one business; billing mail still goes (0579). */
+export const emailUnsubscribes = pgTable(
+  "email_unsubscribes",
+  {
+    id: uuid("id")
+      .default(sql`uuid_v7()`)
+      .primaryKey(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    businessId: uuid("business_id").notNull(),
+    address: text("address").notNull(),
+    /** offers. */
+    category: text("category").notNull().default("offers"),
+    sourceEmailId: uuid("source_email_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("email_unsubscribes_org_idx").on(t.organizationId)],
+);

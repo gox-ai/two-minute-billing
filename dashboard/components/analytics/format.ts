@@ -2,8 +2,16 @@
 // Distinct from `components/analytics/series-format.ts`, which formats the OLDER
 // payments-analytics payload (`lib/api/analytics`) — different wire shape, same folder.
 // Relative imports only: a root unit test imports this file, where `@/` points at `src/`.
-import { money, moneyCompact, countCompact, pctFromBps, toMajor } from "../../lib/format";
+import {
+  isInrUnderLakh,
+  money,
+  moneyCompact,
+  countCompact,
+  pctFromBps,
+  toMajor,
+} from "../../lib/format";
 import type { MeasureUnit } from "../../lib/analytics-api";
+import { moneyLocale } from "../../lib/money";
 
 /**
  * A measure's value, full precision. `null` is "computed, and the answer is
@@ -55,10 +63,11 @@ export function measureValueTight(
   if (unit !== "money") return measureValue(value, unit, currency);
   const cur = currency ?? "USD";
   try {
-    return new Intl.NumberFormat("en", {
+    return new Intl.NumberFormat(moneyLocale(cur), {
       style: "currency",
       currency: cur,
-      notation: "compact",
+      // INR has no compact form under a lakh (never "K"): ₹27,300, then ₹1.31L.
+      notation: isInrUnderLakh(Math.round(value), cur) ? "standard" : "compact",
       maximumSignificantDigits: 3,
     }).format(toMajor(Math.round(value), cur));
   } catch {

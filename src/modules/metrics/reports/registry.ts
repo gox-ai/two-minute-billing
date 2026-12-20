@@ -289,6 +289,9 @@ export interface ReportDef {
     | "checkout_conversion"
     | "checkout_payment_failures"
     | "cancellation_saves"
+    | "retention_saved_mrr"
+    | "retention_net_saved_mrr"
+    | "retention_flows_opened"
     | "top_usage_consumers"
     | "commitment_pacing";
   /**
@@ -427,6 +430,41 @@ export const REPORTS: readonly ReportDef[] = [
     source: "checkout",
     shape: "buckets",
     bucketing: "cancellation_saves",
+    dimensions: [],
+  },
+  {
+    key: "retention_saved_mrr",
+    name: "Saved MRR",
+    description:
+      "The MRR of subscriptions that took an offer in the cancel flow and did not cancel within 30 days, at the time of the offer.",
+    category: "retention",
+    kind: "money",
+    source: "checkout",
+    shape: "flow",
+    bucketing: "retention_saved_mrr",
+    dimensions: [],
+  },
+  {
+    key: "retention_net_saved_mrr",
+    name: "Saved MRR After Discounts",
+    description: "Saved MRR less what the discount offers that saved it take off each month.",
+    category: "retention",
+    kind: "money",
+    source: "checkout",
+    shape: "flow",
+    bucketing: "retention_net_saved_mrr",
+    dimensions: [],
+  },
+  {
+    key: "retention_flows_opened",
+    name: "Cancel Flows Opened",
+    description:
+      "How many times customers opened the cancel flow (one per subscription in 30 minutes), whether or not they cancelled.",
+    category: "retention",
+    kind: "count",
+    source: "checkout",
+    shape: "flow",
+    bucketing: "retention_flows_opened",
     dimensions: [],
   },
   {

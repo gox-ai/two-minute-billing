@@ -373,8 +373,8 @@ flowchart TB
   subgraph sg_tooling["Ops tooling (9)"]
     tooling["assistant · assistant-docs<br/>assistant-tools<br/>bulk-export · bulk-import<br/>migration · oauth<br/>time-travel · transfer"]
   end
-  subgraph sg_customer["Customers & balances (11)"]
-    customer["checkout · credit-notes<br/>credits · customer-portal<br/>customers · embedding<br/>metadata-rules · segments<br/>storefront-analytics<br/>usage-controls · wallet"]
+  subgraph sg_customer["Customers & balances (12)"]
+    customer["checkout · credit-notes<br/>credits · customer-portal<br/>customers · embedding<br/>metadata-rules · retention<br/>segments<br/>storefront-analytics<br/>usage-controls · wallet"]
   end
   subgraph sg_payments["Payments & gateway (9)"]
     payments["disputes · gateway<br/>payment-intents<br/>payment-methods<br/>payment-requests<br/>payments · receipts<br/>refunds · transactions"]
@@ -395,7 +395,7 @@ flowchart TB
   tooling <-->|16| foundation
   customer <-->|28| payments
   customer <-->|34| billing
-  customer <-->|14| catalog
+  customer <-->|17| catalog
   customer <-->|36| foundation
   payments <-->|22| billing
   payments <-->|37| foundation
@@ -408,7 +408,7 @@ flowchart TB
 |---|---|---|---|---|---|---|
 | **Foundation modules** | · | 4 | 12 | 12 | 15 | 1 |
 | **Catalog & pricing** | 6 | · | 3 | 2 |  |  |
-| **Customers & balances** | 24 | 11 | · | 19 | 14 | 1 |
+| **Customers & balances** | 24 | 14 | · | 19 | 14 | 1 |
 | **Subscriptions & billing** | 19 | 9 | 15 | · | 11 |  |
 | **Payments & gateway** | 22 |  | 14 | 11 | · |  |
 | **Ops tooling** | 15 | 6 | 5 | 6 | 2 | · |

@@ -6,6 +6,8 @@ tags: Dashboard
 summary: Saved values stay saved, search keeps up on long lists, and each page's loading state matches the page.
 ---
 
+Forms, search and loading screens now match what you just did, and long lists stay fast.
+
 - **A saved form shows the saved values.** Save a form and what you see is what was written, straight
   away.
 - **Search keeps up.** Typing in a list filter now only re-renders what actually changed, so long

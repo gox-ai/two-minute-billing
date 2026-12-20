@@ -1,5 +1,5 @@
 ---
-title: "Payment Methods"
+title: "Payment Methods API"
 description: "A stored instrument and the gateway it lives at."
 seo:
   title: "Payment Methods API reference"

@@ -404,6 +404,27 @@ for (const [measure, split] of [
     );
   }
 }
+// D (no country) earned from 20 to 5 days ago, so at daily grain its slice ends mid-window
+// whatever today's date is. Its row closes at zero, not at its last figure.
+{
+  const daily = await ask({
+    measure: "active_subscriptions",
+    range: "30d",
+    grain: "day",
+    split: "region",
+  });
+  const none = daily.split?.series.find((r) => r.key === "none");
+  const sum = (daily.split?.series ?? []).reduce((a, r) => a + (r.total ?? 0), 0);
+  ok(
+    "a stock slice that ended mid-window closes at zero, not at its last figure",
+    none != null && none.points.some((p) => p.value === 1) && none.total === 0,
+    none,
+  );
+  ok("…so its rows still add up to the headline", daily.split!.exhaustive && sum === daily.total, {
+    sum,
+    total: daily.total,
+  });
+}
 const byInterval = await ask({
   measure: "mrr",
   range: "30d",

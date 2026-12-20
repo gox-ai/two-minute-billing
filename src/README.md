@@ -35,7 +35,7 @@ HTTP → src/api/<domain>-routes.ts (zod validation, auth, idempotency)
 **Customers & balances:** [customers](modules/customers/README.md) · [wallet](modules/wallet/README.md) · [credit-notes](modules/credit-notes/README.md) · [customer-portal](modules/customer-portal/README.md) · [checkout](modules/checkout/README.md) · [storefront-analytics](modules/storefront-analytics/README.md) · [embedding](modules/embedding/README.md) · [metadata-rules](modules/metadata-rules/README.md)
 **Subscriptions & billing:** [subscriptions](modules/subscriptions/README.md) · [dunning-policies](modules/dunning-policies/README.md) · [invoicing](modules/invoicing/README.md) · [metering](modules/metering/README.md) · [model-prices](modules/model-prices/README.md) · [usage-controls](modules/usage-controls/README.md) · [metrics](modules/metrics/README.md) · [notifications](modules/notifications/README.md)
 **Payments & gateway:** [gateway](modules/gateway/README.md) · [payment-methods](modules/payment-methods/README.md) · [payment-intents](modules/payment-intents/README.md) · [transactions](modules/transactions/README.md) · [payments](modules/payments/README.md) · [payment-requests](modules/payment-requests/README.md) · [receipts](modules/receipts/README.md) · [refunds](modules/refunds/README.md) · [disputes](modules/disputes/README.md)
-**Ops tooling:** [migration](modules/migration/README.md) · [bulk-import](modules/bulk-import/README.md) · [bulk-export](modules/bulk-export/README.md) · [transfer](modules/transfer/README.md) · [time-travel](modules/time-travel/README.md) · [reason-codes](modules/reason-codes/README.md)
+**Ops tooling:** [migration](modules/migration/README.md) · [bulk-import](modules/bulk-import/README.md) · [bulk-export](modules/bulk-export/README.md) · [transfer](modules/transfer/README.md) · [time-travel](modules/time-travel/README.md) · [reason-codes](modules/reason-codes/README.md) · [retention](modules/retention/README.md)
 **Assistant & AI tools:** [assistant](modules/assistant/README.md) (Billy) · [assistant-tools](modules/assistant-tools/README.md) (also the MCP server) · [assistant-docs](modules/assistant-docs/README.md) · [oauth](modules/oauth/README.md)
 
 ## Hard rules (see [docs/GUIDE.md](../docs/GUIDE.md) for the full list)
@@ -53,6 +53,12 @@ HTTP → src/api/<domain>-routes.ts (zod validation, auth, idempotency)
 
 ## Platform changelog
 
+- **2026-12-07** — **Per-organization in-flight cap.** `platform/org-admission.ts`:
+  `API_ORG_MAX_IN_FLIGHT` (default 0 = off) bounds one organization's API-key requests in flight per
+  API process; past it `authenticate()` answers 429 + `Retry-After: 1` (`rate_limit_error`) before
+  the per-key counter write. Integration keys only — sessions, the dashboard key, in-process inner
+  calls and usage ingest are not counted. The slot is released on the raw response's `close`, which
+  fires on every ending. Locked down by `pnpm verify:org-in-flight`.
 - **2026-10-25** — **Self-host.** `platform/selfhost/`: `schema.ts` installs a public database
   (graphile_worker, `db/baseline.sql` once, its `-- baseline-cut:` record, then newer migrations);
   `init.ts` is the Docker image's one-shot `init` (roles, schema, grants, geo, first org, under one
@@ -340,6 +346,13 @@ HTTP → src/api/<domain>-routes.ts (zod validation, auth, idempotency)
 - **2026-10-21** — Tenant isolation (D3): `platform/db.ts` exports `systemDb` (the unfiltered connection) instead of `db`; its production importers are an allowlist (`scripts/lib/system-db-allowlist.json`) checked by `verify:rls`, which now reads every table from the catalog. 0352 closes the tables the app role reached with no policy.
 
 - **2026-10-21** — graphile-worker 0.16.6 → 0.18.0: `platform/graphile-lock-ids.ts` publishes pool ids for the stranded-lock sweep; `WORKER_LOCAL_QUEUE_SIZE` and `WORKER_JOB_BATCH_DELAY_MS` turn on batched job fetch and completion (both off by default). Graphile migration 000019 is a breaking marker: a 0.16 worker stops when it lands and cannot start after it.
+
+- **2026-12-07** — Per-request reads on the hosted checkout: `platform/request-memo.ts` (memo opened by an
+  onRequest hook for `/checkout/v1/*` and the mint route; writers `forgetRequestMemo`);
+  `platform/clock.ts` remembers each business clock a request read (`noteRequestClock`), so
+  `businessWallClock` does not read `time_travels` again; `platform/db.ts` `withTenantReads` runs a
+  run of tenant reads in one read-only transaction, each `withTenant` inside a savepoint (only in a
+  request-memo scope). `withTenantSnapshot` and it share `rawTenantTx`.
 
 ## Module README template (copy for a new module)
 

@@ -1,6 +1,8 @@
 import { createHmac } from "node:crypto";
 import { and, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { afterCommit, systemDb, type Tx } from "@/platform/db";
+import { requestMemo } from "@/platform/request-memo";
+import { enqueueKeyedJob } from "@/platform/coalesce";
 import { scanBusinessFilterNullable, fairShareFor } from "@/platform/clock";
 import { runBounded } from "@/platform/concurrency";
 import { config } from "@/platform/config";
@@ -24,6 +26,8 @@ import {
 } from "@/platform/circuit-breaker";
 
 const log = createLogger("webhooks.outbox");
+/** The least time a background attempt gets before the pass deadline cuts it off. */
+const MIN_ATTEMPT_MS = 5_000;
 
 // Re-exported: the webhook reference generator and its test read the retry promise from here.
 export { MAX_DELIVERY_ATTEMPTS, BACKOFF_SECONDS } from "@/platform/http-delivery";
@@ -54,6 +58,29 @@ function buildRequest(
   return { url: endpoint.url, headers, body };
 }
 
+export type BreakerTally = Map<string, { businessId: string | null; ok: number; fail: number }>;
+
+/**
+ * Settle a pass's breaker verdicts. Judged on the pass's failure rate, not on order: with many
+ * requests in flight the successes finish first and the timeouts together, so "3 in a row" opened
+ * the breaker on an endpoint that answered 90% of requests (round 3: deliveries held 13 min).
+ */
+export async function settleBreakers(
+  tally: BreakerTally,
+  openDeps: ReadonlySet<string>,
+  now: Date,
+): Promise<void> {
+  for (const [key, t] of tally) {
+    if (t.fail > 0 && t.fail * 2 >= t.ok + t.fail) {
+      for (let i = 0; i < t.fail; i++) {
+        await recordFailure(key, "webhook", t.businessId, "no response from endpoint", now);
+      }
+    } else {
+      await recordSuccess(key, now, openDeps.has(key));
+    }
+  }
+}
+
 /**
  * Make ONE delivery attempt and settle the row: the single place that knows how to sign, POST,
  * judge and re-schedule a webhook. A manual Resend runs this too, so it can never report green
@@ -74,6 +101,8 @@ export async function attemptDelivery(input: {
   skipOpenCircuit?: boolean;
   /** Read the whole response body. Off for the clock: it never displays one. */
   capture?: boolean;
+  /** Collect the breaker verdict here instead of recording it; the pass settles it (`settleBreakers`). */
+  tally?: BreakerTally;
 }): Promise<DeliveryTranscript> {
   const { delivery: d, event, endpoint, now, timeoutMs } = input;
   const skipOpenCircuit = input.skipOpenCircuit ?? true;
@@ -114,7 +143,12 @@ export async function attemptDelivery(input: {
 
   // Only a transport fault (status 0) trips the breaker: a 500 means the host answered.
   // A refused target made no request, so it says nothing about the host's health.
-  if (depKey && !res.refused) {
+  if (depKey && !res.refused && input.tally) {
+    const t = input.tally.get(depKey) ?? { businessId: event.businessId, ok: 0, fail: 0 };
+    if (res.status === 0) t.fail++;
+    else t.ok++;
+    input.tally.set(depKey, t);
+  } else if (depKey && !res.refused) {
     if (res.status === 0) {
       await recordFailure(depKey, "webhook", event.businessId, "no response from endpoint", now);
     } else {
@@ -202,21 +236,29 @@ export async function enqueueDeliveries(tx: Tx, event: EventRow): Promise<void> 
   // nothing simulated is org-level — Time Travel and sample data are business-scoped
   // and always test. So an org-level event is never fake, and withholding it from one
   // partition would drop a real notification for no safety gain.
-  const candidates = await tx
-    .select()
-    .from(webhookEndpoints)
-    .where(
-      event.businessId
-        ? and(
-            eq(webhookEndpoints.enabled, "true"),
-            or(
-              isNull(webhookEndpoints.businessId),
-              eq(webhookEndpoints.businessId, event.businessId),
-            ),
-            sql`${webhookEndpoints.livemode} = (SELECT b.livemode FROM businesses b WHERE b.id = ${event.businessId})`,
-          )
-        : eq(webhookEndpoints.enabled, "true"),
-    );
+  //
+  // Memoized per request on the hosted checkout (no checkout route writes an endpoint); the
+  // event type filter below runs on every event.
+  const businessId = event.businessId;
+  const candidates = await requestMemo(
+    `webhook-endpoints:${event.organizationId}:${businessId ?? "org"}`,
+    () =>
+      tx
+        .select()
+        .from(webhookEndpoints)
+        .where(
+          businessId
+            ? and(
+                eq(webhookEndpoints.enabled, "true"),
+                or(
+                  isNull(webhookEndpoints.businessId),
+                  eq(webhookEndpoints.businessId, businessId),
+                ),
+                sql`${webhookEndpoints.livemode} = (SELECT b.livemode FROM businesses b WHERE b.id = ${businessId})`,
+              )
+            : eq(webhookEndpoints.enabled, "true"),
+        ),
+  );
 
   // WH-1: per-endpoint subscription filter — null event_types = all types;
   // otherwise the endpoint only receives the types it subscribed to.
@@ -265,9 +307,24 @@ export async function enqueueDeliveries(tx: Tx, event: EventRow): Promise<void> 
     // the transaction it held that row locked until commit and every event-emitting
     // transaction in the platform queued behind the others (D4 load test: 50 renewals waiting,
     // ~800 ms each). After commit it never wakes a worker for a rollback either.
-    if (!afterCommit(async () => requestNudge()))
-      await tx.execute(sql`select public.app_nudge_webhook_outbox()`);
+    // A delivery pool in this process is woken directly; the job wakes the others' pools.
+    const wake = async () => {
+      if (!wakeWebhookPools()) requestNudge();
+    };
+    if (!afterCommit(wake)) await tx.execute(sql`select public.app_nudge_webhook_outbox()`);
   }
+}
+
+const poolWakers = new Set<() => void>();
+/** Called by each running delivery pool (`pool.ts`); returns its unregister. */
+export function registerPoolWaker(wake: () => void): () => void {
+  poolWakers.add(wake);
+  return () => poolWakers.delete(wake);
+}
+/** Wake this process's delivery pools. False when none runs here. */
+export function wakeWebhookPools(): boolean {
+  for (const w of poolWakers) w();
+  return poolWakers.size > 0;
 }
 
 /**
@@ -286,7 +343,7 @@ function requestNudge(): void {
     do {
       nudgeAgain = false;
       try {
-        await systemDb.execute(sql`select public.app_nudge_webhook_outbox()`);
+        await enqueueKeyedJob("webhook_outbox_nudge", sql`public.app_nudge_webhook_outbox()`);
       } catch (e) {
         log.warn("webhook outbox nudge failed; the minute drain will pick it up", {
           event: "webhook_nudge_failed",
@@ -296,6 +353,30 @@ function requestNudge(): void {
     } while (nudgeAgain);
     nudging = null;
   })();
+}
+
+let drains = 0;
+let drainFolded = false;
+/**
+ * Run one drain unless this process already runs `WEBHOOK_DRAINS_PER_PROCESS` (0 = no cap).
+ * A refused request is not lost: the next drain to end nudges again, so its rows get a pass.
+ */
+export async function runCappedDrain(pass: () => Promise<void>): Promise<void> {
+  const cap = config.WEBHOOK_DRAINS_PER_PROCESS;
+  if (cap > 0 && drains >= cap) {
+    drainFolded = true;
+    return;
+  }
+  drains++;
+  try {
+    await pass();
+  } finally {
+    drains--;
+    if (drainFolded) {
+      drainFolded = false;
+      requestNudge();
+    }
+  }
 }
 
 // Wire webhooks as a subscriber of emitted events. This runs at module load;
@@ -341,33 +422,15 @@ export async function deliverPending(now: Date): Promise<{
   // every other business's notifications behind it. Ranking within each business and
   // capping the rank bounds one tenant's share without slowing a tenant that is alone.
   //
-  // Partitioned on the event's business, copied onto the delivery (0350): joining events here
-  // cost ~100 ms a pass over a few thousand pending rows, several passes a second (D4).
-  const ranked = systemDb
-    .select({
-      id: webhookDeliveries.id,
-      nextAttemptAt: webhookDeliveries.nextAttemptAt,
-      rn: sql<number>`row_number() over (
-        partition by ${webhookDeliveries.businessId}
-        order by ${webhookDeliveries.nextAttemptAt}, ${webhookDeliveries.id}
-      )`.as("rn"),
-    })
-    .from(webhookDeliveries)
-    .where(
-      and(
-        eq(webhookDeliveries.status, "pending"),
-        lte(webhookDeliveries.nextAttemptAt, now),
-        scanBusinessFilterNullable(webhookDeliveries.businessId),
-      ),
-    )
-    .as("ranked");
-
-  // How many businesses actually have work due right now — the divisor for the share
-  // below. Counted rather than assumed: a fixed `rn <= 50` held a business that was ALONE
-  // in the queue to 50 rows a minute, which is the opposite of what the comment above and
-  // `TICK_FAIR_SHARE_PER_BUSINESS`'s own note both claim. See `fairShareFor`.
-  // Gated: OFF, the pass runs exactly the query set it always did — no count, fixed share.
+  // Bounded by businesses, not by backlog (0587): a window over every due row cost 486 ms a
+  // pass at 14 workers, and grew as the outbox fell behind. A loose index scan walks the
+  // businesses with pending rows; each gives at most `share` due rows from its index range.
+  // Same rows as ranking per business and capping the rank. Null-business rows are one group.
   const dynamicShare = config.TICK_FAIR_SHARE_DYNAMIC === "TRUE";
+  const scope = scanBusinessFilterNullable(webhookDeliveries.businessId);
+  const isDue = sql`status = 'pending' and next_attempt_at <= ${now.toISOString()}::timestamptz`;
+  // How many businesses have work due right now: the divisor for the share (see `fairShareFor`).
+  // Gated: OFF, a fixed share and no count.
   const [busy] = !dynamicShare
     ? [undefined]
     : await systemDb
@@ -377,17 +440,35 @@ export async function deliverPending(now: Date): Promise<{
           and(
             eq(webhookDeliveries.status, "pending"),
             lte(webhookDeliveries.nextAttemptAt, now),
-            scanBusinessFilterNullable(webhookDeliveries.businessId),
+            scope,
           ),
         );
   const share = dynamicShare ? fairShareFor(busy?.n ?? 1) : config.TICK_FAIR_SHARE_PER_BUSINESS;
-
-  const picked = await systemDb
-    .select({ id: ranked.id })
-    .from(ranked)
-    .where(lte(ranked.rn, share))
-    .orderBy(ranked.nextAttemptAt)
-    .limit(config.TICK_SCAN_LIMIT);
+  const where = scope ? sql`${isDue} and ${scope}` : isDue;
+  const picked = (await systemDb.execute(sql`
+      with recursive biz as (
+        (select w.business_id from webhook_deliveries w
+          where w.status = 'pending' and w.business_id is not null
+          order by w.business_id limit 1)
+        union all
+        select (select w.business_id from webhook_deliveries w
+                 where w.status = 'pending' and w.business_id > biz.business_id
+                 order by w.business_id limit 1)
+          from biz where biz.business_id is not null
+      )
+      select id from (
+        select p.id, p.next_attempt_at from biz cross join lateral (
+          select webhook_deliveries.id, webhook_deliveries.next_attempt_at from webhook_deliveries
+           where webhook_deliveries.business_id = biz.business_id and ${where}
+           order by webhook_deliveries.next_attempt_at, webhook_deliveries.id limit ${share}) p
+        where biz.business_id is not null
+        union all
+        (select webhook_deliveries.id, webhook_deliveries.next_attempt_at from webhook_deliveries
+          where webhook_deliveries.business_id is null and ${where}
+          order by webhook_deliveries.next_attempt_at, webhook_deliveries.id limit ${share})
+      ) picked
+      order by next_attempt_at
+      limit ${config.TICK_SCAN_LIMIT}`)) as unknown as Array<{ id: string }>;
 
   const due = picked.length
     ? await systemDb
@@ -422,6 +503,7 @@ export async function deliverPending(now: Date): Promise<{
   const openDeps = await loadOpenDependencies(now);
   /** Not attempted: this endpoint's host is circuit-broken. */
   let circuitOpen = 0;
+  const tally: BreakerTally = new Map();
   // BOUNDED-CONCURRENT since 2026-09-11 (was serial). Each row is one POST to a machine we
   // do not own, and awaiting each before starting the next made this pass's throughput
   // `budget ÷ latency`. It compounds badly here: a failed delivery costs 5.61 attempts
@@ -451,9 +533,12 @@ export async function deliverPending(now: Date): Promise<{
     for (const r of rows) claimedIds.add(r.id);
   }
   const mine = due.filter(({ d }) => claimedIds.has(d.id));
+  // Start nothing that cannot get MIN_ATTEMPT_MS before the deadline: a request cut short by
+  // the budget is a retry for a subscriber that answered in time (2 s receivers: 9% of attempts).
+  const startBy = deadline - Math.min(MIN_ATTEMPT_MS, config.TICK_PASS_BUDGET_MS / 2);
   const run = await runBounded(
     mine,
-    config.TICK_EGRESS_CONCURRENCY,
+    config.WEBHOOK_EGRESS_CONCURRENCY ?? config.TICK_EGRESS_CONCURRENCY,
     async ({ d }) => {
       attempted++;
       const [event] = await systemDb.select().from(events).where(eq(events.id, d.eventId)).limit(1);
@@ -491,14 +576,16 @@ export async function deliverPending(now: Date): Promise<{
         timeoutMs: Math.min(10_000, deadline - Date.now()),
         openDeps,
         skipOpenCircuit: true,
+        tally,
       });
       if (t.outcome === "not_attempted") circuitOpen++;
       else if (t.outcome === "skipped") skipped++;
       else if (t.outcome === "delivered") delivered++;
       else if (t.outcome === "failed") failed++;
     },
-    { deadline },
+    { deadline: startBy },
   );
+  await settleBreakers(tally, openDeps, now);
   budgetSpent = run.unstarted.length > 0;
   // Leased but never reached: due again now rather than when the lease runs out.
   if (run.unstarted.length > 0) {

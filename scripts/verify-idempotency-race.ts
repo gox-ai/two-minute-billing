@@ -1652,6 +1652,10 @@ console.log("");
     "POST /v1/businesses/:biz/exports/preview",
     // Re-rates a draft rate card over closed periods; a READ ONLY transaction.
     "POST /v1/businesses/:biz/prices/:price/rate_change_preview",
+    // Runs the cancel flow for one subscription without changing it; writes nothing.
+    "POST /v1/businesses/:biz/retention_rules/preview",
+    // Reads the brand of a failed setup card from the gateway; writes nothing.
+    "POST /checkout/v1/setup/card-check",
     "POST /v1/analytics/query",
     "POST /v1/businesses/:biz/subscriptions/count",
     // Usage ingest: every event carries its own `key`, deduped per business in
@@ -1666,7 +1670,8 @@ console.log("");
   for (const file of (await readdir(apiDir))
     .filter((f) => f.endsWith("-routes.ts") || f === "routes.ts")
     .sort()) {
-    const lines = (await readFile(new URL(file, apiDir), "utf8")).split("\n");
+    const src = await readFile(new URL(file, apiDir), "utf8");
+    const lines = src.split("\n");
     const regs: Array<{ line: number; method: string }> = [];
     lines.forEach((l, i) => {
       const m = l.match(REG);
@@ -1676,7 +1681,7 @@ console.log("");
       if (r.method === "GET") return;
       writeRoutes++;
       // The registration's own options object ends where the next registration begins.
-      const win = lines
+      let win = lines
         .slice(r.line - 1, idx + 1 < regs.length ? regs[idx + 1]!.line - 1 : lines.length)
         .join("\n");
       // All three literal forms. `oxfmt` owns formatting in this repo and rewrites
@@ -1691,6 +1696,12 @@ console.log("");
           win.match(/\(\s*`([^`]+)`/))?.[1] ?? "?";
       const id = `${r.method} ${routePath}`;
       if (exempt.has(id)) return;
+      // A shared options object (`app.post(path, write, …)`): test its definition instead.
+      const named = win.match(/^[^\n]*?,\s*([A-Za-z_]\w*)\s*,/s)?.[1];
+      if (named) {
+        const def = src.match(new RegExp(`const ${named} = \\{[\\s\\S]*?\\n\\s*\\};`))?.[0];
+        if (def) win += `\n${def}`;
+      }
       const hasPre = /preHandler:\s*\[[^\]]*\bidempotency\b/.test(win);
       const hasOnSend = /onSend:\s*idempotencyOnSend/.test(win);
       // One without the other is worse than neither: a preHandler that records an

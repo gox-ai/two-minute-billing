@@ -216,7 +216,7 @@ export async function underCap(organizationId: string): Promise<boolean> {
   return !capReached(await monthUsage(organizationId));
 }
 
-export async function recordUsage(input: {
+interface UsageInput {
   organizationId: string;
   userId: string;
   conversationId: string | null;
@@ -225,22 +225,32 @@ export async function recordUsage(input: {
   billedTo: "platform" | "organization";
   inputTokens: number;
   outputTokens: number;
-}): Promise<void> {
+}
+
+type Tx = Parameters<Parameters<typeof withTenant>[1]>[0];
+
+/** USD minor units × 10^12 from the price book; null when the model is not priced. */
+async function usageCost(tx: Tx, input: UsageInput): Promise<string | null> {
+  const now = new Date();
+  const price = async (tokenType: string, tokens: number) => {
+    if (!tokens) return 0n;
+    const hit = await resolveModelCost(
+      tx,
+      input.organizationId,
+      { provider: input.provider, model: input.model, tokenType, currency: "USD" },
+      now,
+    ).catch(() => null);
+    if (!hit || !("unitAmount" in hit)) return null;
+    return tokensCostFixed12(tokens, hit);
+  };
+  const inCost = await price("input", input.inputTokens);
+  const outCost = await price("output", input.outputTokens);
+  return inCost === null || outCost === null ? null : String(inCost + outCost);
+}
+
+export async function recordUsage(input: UsageInput): Promise<void> {
   await withTenant(input.organizationId, async (tx) => {
-    const now = new Date();
-    const price = async (tokenType: string, tokens: number) => {
-      if (!tokens) return 0n;
-      const hit = await resolveModelCost(
-        tx,
-        input.organizationId,
-        { provider: input.provider, model: input.model, tokenType, currency: "USD" },
-        now,
-      ).catch(() => null);
-      if (!hit || !("unitAmount" in hit)) return null;
-      return tokensCostFixed12(tokens, hit);
-    };
-    const inCost = await price("input", input.inputTokens);
-    const outCost = await price("output", input.outputTokens);
+    const costFixed12 = await usageCost(tx, input);
     await tx.insert(assistantUsage).values({
       organizationId: input.organizationId,
       userId: input.userId,
@@ -250,9 +260,49 @@ export async function recordUsage(input: {
       billedTo: input.billedTo,
       inputTokens: input.inputTokens,
       outputTokens: input.outputTokens,
-      costFixed12: inCost === null || outCost === null ? null : String(inCost + outCost),
+      costFixed12,
     });
   });
+}
+
+/** Writes the tokens of a turn `startTurn` counted, whether it answered, failed or timed out. */
+export async function finishTurn(input: UsageInput & { turnId: string }): Promise<void> {
+  await withTenant(input.organizationId, async (tx) => {
+    const costFixed12 = await usageCost(tx, input);
+    await tx
+      .update(assistantUsage)
+      .set({
+        conversationId: input.conversationId,
+        provider: input.provider,
+        model: input.model,
+        billedTo: input.billedTo,
+        inputTokens: input.inputTokens,
+        outputTokens: input.outputTokens,
+        costFixed12,
+      })
+      .where(
+        and(
+          eq(assistantUsage.id, input.turnId),
+          eq(assistantUsage.organizationId, input.organizationId),
+        ),
+      );
+  });
+}
+
+/** A turn that ended before reaching a model stays counted, as provider "none". */
+export async function settleTurn(organizationId: string, turnId: string): Promise<void> {
+  await withTenant(organizationId, (tx) =>
+    tx
+      .update(assistantUsage)
+      .set({ provider: "none" })
+      .where(
+        and(
+          eq(assistantUsage.id, turnId),
+          eq(assistantUsage.organizationId, organizationId),
+          eq(assistantUsage.provider, PENDING_PROVIDER),
+        ),
+      ),
+  );
 }
 
 // ── conversations ──────────────────────────────────────────────────────────────
@@ -540,14 +590,11 @@ export async function getSharedConversation(organizationId: string, id: string) 
 }
 
 /**
- * A message as another member reads it in a shared conversation. Left out: the owner's
- * screenshots, support draft, rating, follow-up chips and prepared changes, and record cards
- * from tools the reader's role cannot use.
+ * A message as another member reads it in a shared conversation: its text only. Left out: the
+ * owner's screenshots, support draft, rating, follow-up chips, prepared changes and every
+ * record card, because a card can hold records the reader's role cannot open.
  */
-export function serializeSharedMessage(
-  m: typeof assistantMessages.$inferSelect,
-  readerMaySee: (tool: string) => boolean,
-) {
+export function serializeSharedMessage(m: typeof assistantMessages.$inferSelect) {
   const {
     attachments: _attachments,
     support_draft: _supportDraft,
@@ -557,7 +604,7 @@ export function serializeSharedMessage(
   } = serializeMessage(m) as ReturnType<typeof serializeMessage> & MessageExtras;
   return {
     ...rest,
-    data: rest.data.filter((d) => !!d.name && readerMaySee(d.name)),
+    data: [],
     feedback: null,
   };
 }
@@ -729,6 +776,12 @@ export const ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
 export const ATTACHMENT_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
 /** Attachments are deleted after this long even if the conversation is kept. */
 export const ATTACHMENT_RETENTION_DAYS = 90;
+/** An upload never sent with a question is deleted after this long. */
+export const UNSENT_ATTACHMENT_HOURS = 24;
+/** Bytes of unsent uploads one member may hold. */
+export const UNSENT_ATTACHMENT_MAX_BYTES = 50 * 1024 * 1024;
+
+export class AttachmentQuotaError extends Error {}
 
 export async function createAttachment(input: {
   organizationId: string;
@@ -739,6 +792,25 @@ export async function createAttachment(input: {
   data: Buffer;
 }) {
   return withTenant(input.organizationId, async (tx) => {
+    // One upload at a time per member, so parallel uploads cannot pass the cap together.
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`assistant_attachment:${input.userId}`}, 0))`,
+    );
+    const [held] = await tx
+      .select({ bytes: sql<string>`coalesce(sum(${assistantAttachments.size}), 0)` })
+      .from(assistantAttachments)
+      .where(
+        and(
+          eq(assistantAttachments.organizationId, input.organizationId),
+          eq(assistantAttachments.userId, input.userId),
+          isNull(assistantAttachments.conversationId),
+        ),
+      );
+    if (Number(held?.bytes ?? 0) + input.data.length > UNSENT_ATTACHMENT_MAX_BYTES) {
+      throw new AttachmentQuotaError(
+        "We could not attach this screenshot. You have too many screenshots that you did not send. Send or remove them, then try again.",
+      );
+    }
     const [row] = await tx
       .insert(assistantAttachments)
       .values({
@@ -823,14 +895,24 @@ export async function deleteAttachment(
   return rows.length > 0;
 }
 
-/** Delete attachments older than the retention period, in every organization. */
+/**
+ * Delete attachments older than the retention period, and uploads never sent with a question
+ * after a day, in every organization.
+ */
 export async function sweepAttachments(now = new Date()): Promise<number> {
   const cutoff = new Date(now.getTime() - ATTACHMENT_RETENTION_DAYS * 86_400_000);
+  const unsentCutoff = new Date(now.getTime() - UNSENT_ATTACHMENT_HOURS * 3_600_000);
   const rows = await systemDb
     .delete(assistantAttachments)
     .where(
       and(
-        lt(assistantAttachments.createdAt, cutoff),
+        or(
+          lt(assistantAttachments.createdAt, cutoff),
+          and(
+            isNull(assistantAttachments.conversationId),
+            lt(assistantAttachments.createdAt, unsentCutoff),
+          ),
+        ),
         notPlatformOrg(assistantAttachments.organizationId),
       ),
     )
@@ -858,36 +940,85 @@ export function serializeConversation(
 
 // ── per-member limits ──────────────────────────────────────────────────────────
 
-/** Questions a member may ask: a burst window and a day. Read from the usage ledger. */
-export const MEMBER_LIMITS = { burst: 30, burstWindowMs: 10 * 60_000, daily: 200 };
+/**
+ * Questions a member may ask: a burst window, a day, and turns running at once. Read from the
+ * usage ledger, where `startTurn` counts a turn before the model is called.
+ */
+export const MEMBER_LIMITS = { burst: 30, burstWindowMs: 10 * 60_000, daily: 200, concurrent: 3 };
+/** The provider of a usage row whose turn is still running. */
+export const PENDING_PROVIDER = "pending";
+/** A pending row this old belongs to a process that died: it no longer holds a slot. */
+const PENDING_STALE_MS = 5 * 60_000;
 export function setMemberLimitsForTests(l: Partial<typeof MEMBER_LIMITS>): void {
   Object.assign(MEMBER_LIMITS, l);
 }
+
+type LimitRefusal = { message: string; retryAfterSeconds: number };
 
 /** Null when the member may ask; else the refusal to show. */
 export async function memberLimitReached(
   organizationId: string,
   userId: string,
   now = new Date(),
-): Promise<{ message: string; retryAfterSeconds: number } | null> {
-  const [row] = await withTenant(organizationId, (tx) =>
-    tx
-      .select({
-        burst: sql<string>`count(*) filter (where ${assistantUsage.createdAt} >= ${new Date(now.getTime() - MEMBER_LIMITS.burstWindowMs).toISOString()}::timestamptz)`,
-        day: sql<string>`count(*)`,
-        oldestInBurst: sql<
-          string | null
-        >`min(${assistantUsage.createdAt}) filter (where ${assistantUsage.createdAt} >= ${new Date(now.getTime() - MEMBER_LIMITS.burstWindowMs).toISOString()}::timestamptz)`,
+): Promise<LimitRefusal | null> {
+  return withTenant(organizationId, (tx) => limitIn(tx, organizationId, userId, now));
+}
+
+/**
+ * Counts a turn before the model is called, so turns in flight and turns that fail count too.
+ * A lock per member makes parallel requests check one after another.
+ */
+export async function startTurn(
+  organizationId: string,
+  userId: string,
+  now = new Date(),
+): Promise<{ turnId: string } | { limited: LimitRefusal }> {
+  return withTenant(organizationId, async (tx) => {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`assistant_turn:${userId}`}, 0))`,
+    );
+    const limited = await limitIn(tx, organizationId, userId, now);
+    if (limited) return { limited };
+    const [row] = await tx
+      .insert(assistantUsage)
+      .values({
+        organizationId,
+        userId,
+        conversationId: null,
+        provider: PENDING_PROVIDER,
+        model: "",
+        billedTo: "platform",
+        inputTokens: 0,
+        outputTokens: 0,
       })
-      .from(assistantUsage)
-      .where(
-        and(
-          eq(assistantUsage.organizationId, organizationId),
-          eq(assistantUsage.userId, userId),
-          gte(assistantUsage.createdAt, new Date(now.getTime() - 86_400_000)),
-        ),
+      .returning({ id: assistantUsage.id });
+    return { turnId: row!.id };
+  });
+}
+
+async function limitIn(
+  tx: Tx,
+  organizationId: string,
+  userId: string,
+  now: Date,
+): Promise<LimitRefusal | null> {
+  const [row] = await tx
+    .select({
+      running: sql<string>`count(*) filter (where ${assistantUsage.provider} = ${PENDING_PROVIDER} and ${assistantUsage.createdAt} >= ${new Date(now.getTime() - PENDING_STALE_MS).toISOString()}::timestamptz)`,
+      burst: sql<string>`count(*) filter (where ${assistantUsage.createdAt} >= ${new Date(now.getTime() - MEMBER_LIMITS.burstWindowMs).toISOString()}::timestamptz)`,
+      day: sql<string>`count(*)`,
+      oldestInBurst: sql<
+        string | null
+      >`min(${assistantUsage.createdAt}) filter (where ${assistantUsage.createdAt} >= ${new Date(now.getTime() - MEMBER_LIMITS.burstWindowMs).toISOString()}::timestamptz)`,
+    })
+    .from(assistantUsage)
+    .where(
+      and(
+        eq(assistantUsage.organizationId, organizationId),
+        eq(assistantUsage.userId, userId),
+        gte(assistantUsage.createdAt, new Date(now.getTime() - 86_400_000)),
       ),
-  );
+    );
   if (Number(row?.day ?? 0) >= MEMBER_LIMITS.daily) {
     return {
       message: `You asked ${MEMBER_LIMITS.daily} questions in the last 24 hours, which is the limit. Try again later.`,
@@ -903,6 +1034,12 @@ export async function memberLimitReached(
     return {
       message: `You asked many questions in a short time. Wait ${Math.ceil(wait / 60)} minutes, then try again.`,
       retryAfterSeconds: wait,
+    };
+  }
+  if (Number(row?.running ?? 0) >= MEMBER_LIMITS.concurrent) {
+    return {
+      message: `${MEMBER_LIMITS.concurrent} of your questions are still being answered. Wait for an answer, then try again.`,
+      retryAfterSeconds: 30,
     };
   }
   return null;

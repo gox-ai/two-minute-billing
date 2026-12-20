@@ -108,6 +108,8 @@ import { createHash, randomBytes, generateKeyPairSync, sign as cryptoSign } from
 import { config } from "@/platform/config";
 import { setObjectStoreDriverForTests } from "@/platform/object-store";
 import { pinMfaMandateOff } from "./lib/mfa-policy";
+import { settleAfterReply } from "@/platform/after-reply";
+import { consumeOneTapNonce, mintOneTapNonce } from "@/modules/auth/one-tap-nonce";
 
 // Not a test of the MFA mandate — see scripts/lib/mfa-policy.ts. Must precede any fixture.
 pinMfaMandateOff();
@@ -1005,10 +1007,9 @@ ok(
       purpose: "invite",
       expiresAt: new Date(Date.now() + 3600_000),
     });
-    return {
-      publicId: inv.userPublicId,
-      cookie: `tmb_session=${(await acceptInvite(tok, PASSWORD)).token}`,
-    };
+    // Accepting ends the invite id (M-M2): from here the member is known by their user id.
+    const s = await acceptInvite(tok, PASSWORD);
+    return { publicId: s.user.userPublicId, cookie: `tmb_session=${s.token}` };
   };
   const admin = await mintSession("admin", "admin");
   const owner2 = await mintSession("owner", "owner2");
@@ -3454,6 +3455,268 @@ ok(
   setMailer(null);
   await flushSecurityMail();
   await clearMeters();
+}
+
+// ── § M2 · step-up on durable access, the role mandate on /auth/*, an atomic lockout (2026-12-14) ──
+{
+  const clearLoginMeters = () =>
+    systemDb.execute(sql`
+      delete from public_rate_limit_counters
+      where bucket like 'change_password:%' or bucket like 'login:%' or bucket like 'invite:%'
+    `);
+  await clearLoginMeters();
+  const call = (method: "POST" | "PATCH" | "GET", url: string, token: string, payload?: unknown) =>
+    app.inject({
+      method,
+      url,
+      headers: {
+        cookie: `tmb_session=${token}`,
+        "content-type": "application/json",
+        "idempotency-key": randomBytes(8).toString("hex"),
+      },
+      ...(method === "GET" ? {} : { payload: (payload ?? {}) as Record<string, unknown> }),
+    });
+  const errType = (r: { body: string }) =>
+    (JSON.parse(r.body) as { error?: { type?: string } }).error?.type;
+  const makeStale = (token: string) =>
+    systemDb
+      .update(sessions)
+      .set({ stepUpAt: new Date(Date.now() - (config.STEP_UP_WINDOW_MINUTES + 1) * 60_000) })
+      .where(eq(sessions.tokenHash, hash(token)));
+
+  const email = `m2-${uniq}@example.com`;
+  const owner = await signup({ email, password: PASSWORD, organizationName: `M2 ${uniq}` });
+  const os = await login(email, PASSWORD);
+  // While fresh: put "ops" on the 2FA role list, so taking it off later loosens the policy.
+  const policyOn = await call("POST", "/auth/organization/security/session_policy", os.token, {
+    mfa_required_roles: ["ops"],
+  });
+  ok("§M2 a fresh session sets the 2FA role list", policyOn.statusCode === 200, policyOn.body);
+  await makeStale(os.token);
+
+  const gated: Array<[string, () => ReturnType<typeof call>]> = [
+    ["POST /v1/api_keys", () => call("POST", "/v1/api_keys", os.token, { livemode: "test" })],
+    [
+      "POST /auth/invite as owner",
+      () =>
+        call("POST", "/auth/invite", os.token, { email: `m2o-${uniq}@example.com`, role: "owner" }),
+    ],
+    [
+      "POST /auth/invite as admin",
+      () =>
+        call("POST", "/auth/invite", os.token, { email: `m2a-${uniq}@example.com`, role: "admin" }),
+    ],
+    [
+      "turning off the org 2FA requirement",
+      () =>
+        call("POST", "/auth/organization/security/require_two_factor", os.token, {
+          enabled: false,
+        }),
+    ],
+    [
+      "taking a role off the 2FA list",
+      () =>
+        call("POST", "/auth/organization/security/session_policy", os.token, {
+          mfa_required_roles: null,
+        }),
+    ],
+    [
+      "approving an OAuth app",
+      () =>
+        call("POST", "/auth/oauth/requests/oar_doesnotexist/approve", os.token, {
+          business: "biz_doesnotexist",
+        }),
+    ],
+  ];
+  for (const [name, run] of gated) {
+    const r = await run();
+    ok(
+      `§M2 a stale session is asked to step up: ${name}`,
+      r.statusCode === 403 && errType(r) === "step_up_required",
+      `${r.statusCode} ${r.body}`,
+    );
+  }
+  const dev = await call("POST", "/auth/invite", os.token, {
+    email: `m2d-${uniq}@example.com`,
+    role: "developer",
+  });
+  ok("§M2 …but inviting a developer is not gated", dev.statusCode === 201, dev.body);
+  const tighter = await call("POST", "/auth/organization/security/session_policy", os.token, {
+    mfa_required_roles: ["ops", "developer"],
+  });
+  ok("§M2 …nor adding a role to the 2FA list", tighter.statusCode === 200, tighter.body);
+  ok(
+    "§M2 the password steps up",
+    (await call("POST", "/auth/step_up", os.token, { password: PASSWORD })).statusCode === 200,
+  );
+  const minted = await call("POST", "/v1/api_keys", os.token, { livemode: "test" });
+  ok("§M2 …then the key is created", minted.statusCode === 201, minted.body);
+
+  // The role mandate holds on /auth/* as on /v1/*: an un-enrolled admin cannot lift it.
+  const inv = await inviteUser({
+    organizationId: owner.user.organizationId,
+    email: `m2adm-${uniq}@example.com`,
+    role: "admin",
+  });
+  const tok = `invt_${randomBytes(32).toString("base64url")}`;
+  await systemDb.insert(authTokens).values({
+    userId: inv.userId,
+    tokenHash: hash(tok),
+    purpose: "invite",
+    expiresAt: new Date(Date.now() + 3600_000),
+  });
+  const adm = await acceptInvite(tok, PASSWORD);
+  await call("POST", "/auth/step_up", os.token, { password: PASSWORD });
+  await call("POST", "/auth/organization/security/session_policy", os.token, {
+    mfa_required_roles: ["admin"],
+  });
+  for (const [name, r] of [
+    [
+      "POST /auth/invite",
+      await call("POST", "/auth/invite", adm.token, {
+        email: `m2x-${uniq}@example.com`,
+        role: "ops",
+      }),
+    ],
+    [
+      "clearing the policy that binds them",
+      await call("POST", "/auth/organization/security/session_policy", adm.token, {
+        mfa_required_roles: null,
+      }),
+    ],
+    ["GET /auth/members", await call("GET", "/auth/members", adm.token)],
+  ] as const)
+    ok(
+      `§M2 an un-enrolled admin under the role mandate is refused ${name}`,
+      r.statusCode === 403 && errType(r) === "mfa_enrollment_required",
+      `${r.statusCode} ${r.body}`,
+    );
+
+  // Parallel wrong codes all count: the lockout is one atomic increment.
+  const lEmail = `m2l-${uniq}@example.com`;
+  await signup({ email: lEmail, password: PASSWORD, organizationName: `M2L ${uniq}` });
+  const ls = await login(lEmail, PASSWORD);
+  const enrol = JSON.parse((await call("POST", "/auth/mfa/enroll", ls.token)).body) as {
+    secret: string;
+  };
+  await call("POST", "/auth/mfa/confirm", ls.token, { code: totp(enrol.secret) });
+  await clearLoginMeters();
+  const pw = await app.inject({
+    method: "POST",
+    url: "/auth/login",
+    payload: { email: lEmail, password: PASSWORD },
+  });
+  const challenge = (JSON.parse(pw.body) as { challenge?: string }).challenge ?? "";
+  const n = config.LOGIN_LOCKOUT_THRESHOLD + 4;
+  await Promise.all(
+    Array.from({ length: n }, (_, i) =>
+      app.inject({
+        method: "POST",
+        url: "/auth/login/mfa",
+        remoteAddress: `198.18.0.${i + 1}`,
+        payload: { challenge, code: "000000" },
+      }),
+    ),
+  );
+  const [locked] = await systemDb
+    .select({ lockedUntil: users.lockedUntil })
+    .from(users)
+    .where(eq(users.email, lEmail));
+  ok(
+    `§M2 ${n} parallel wrong codes lock the account`,
+    !!locked?.lockedUntil && locked.lockedUntil.getTime() > Date.now(),
+    String(locked?.lockedUntil),
+  );
+  await clearLoginMeters();
+}
+
+// ── § N · pentest mediums, 2026-12-15: One Tap nonce, reset timing, lockout DoS ──────────
+{
+  await clearCounters();
+  // A-M1: the API mints the One Tap nonce and spends it once.
+  const nonce = await mintOneTapNonce("198.51.100.9");
+  const [stored] = await systemDb
+    .select()
+    .from(authTokens)
+    .where(eq(authTokens.tokenHash, hash(nonce)));
+  ok("§N a minted nonce is stored as a hash only", stored?.purpose === "google_one_tap");
+  ok("§N it is spent once", await consumeOneTapNonce(nonce));
+  ok("§N a second post with it is refused", !(await consumeOneTapNonce(nonce)));
+  ok("§N a nonce this API did not mint is refused", !(await consumeOneTapNonce("caller-made")));
+  const old = await mintOneTapNonce(null);
+  await systemDb
+    .update(authTokens)
+    .set({ expiresAt: new Date(Date.now() - 1000) })
+    .where(eq(authTokens.tokenHash, hash(old)));
+  ok("§N an expired nonce is refused", !(await consumeOneTapNonce(old)));
+
+  // S-M4: the reset is issued after the reply, for a known address only.
+  const nEmail = `n-reset-${uniq}@example.com`;
+  await signup({ email: nEmail, password: PASSWORD, organizationName: `N ${uniq}` });
+  const [nu] = await systemDb.select().from(users).where(eq(users.email, nEmail));
+  const tokens = () =>
+    systemDb
+      .select()
+      .from(authTokens)
+      .where(and(eq(authTokens.userId, nu!.id), eq(authTokens.purpose, "password_reset")));
+  const before = (await tokens()).length;
+  const r = await app.inject({
+    method: "POST",
+    url: "/auth/forgot_password",
+    payload: { email: nEmail },
+  });
+  await settleAfterReply();
+  ok(
+    "§N forgot-password answers 200, then issues the reset link",
+    r.statusCode === 200 && (await tokens()).length === before + 1,
+  );
+
+  // M-M5: wrong passwords from one IP do not use up the owner's sign-ins from another.
+  for (let i = 0; i < 6; i++)
+    await app.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email: nEmail, password: "Wrong-Password-000" },
+      remoteAddress: "198.18.0.1",
+    });
+  const owner = await app.inject({
+    method: "POST",
+    url: "/auth/login",
+    payload: { email: nEmail, password: PASSWORD },
+    remoteAddress: "198.18.7.7",
+  });
+  ok(
+    "§N the owner signs in from their own IP after a stranger's tries",
+    owner.statusCode === 200,
+    owner.body,
+  );
+  const stranger = await app.inject({
+    method: "POST",
+    url: "/auth/login",
+    payload: { email: nEmail, password: PASSWORD },
+    remoteAddress: "198.18.0.1",
+  });
+  ok("§N the stranger's IP is still limited for that address", stranger.statusCode === 429);
+
+  // M-M5: a lock from wrong passwords does not stop Google sign-in; it still stops a password.
+  await systemDb
+    .update(users)
+    .set({ lockedUntil: new Date(Date.now() + 15 * 60_000), failedLoginCount: 0 })
+    .where(eq(users.id, nu!.id));
+  let pwRefused = false;
+  try {
+    await login(nEmail, PASSWORD);
+  } catch (e) {
+    pwRefused = e instanceof AuthError;
+  }
+  ok("§N a locked account still refuses a password from an untrusted browser", pwRefused);
+  const g = await loginWithGoogle({
+    googleSub: `n-sub-${uniq}`,
+    email: nEmail,
+    emailVerified: true,
+  });
+  ok("§N a locked account still signs in with Google", !!g.token);
+  await clearCounters();
 }
 
 await clearCounters();

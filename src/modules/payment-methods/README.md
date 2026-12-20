@@ -64,6 +64,14 @@ sweep. Collection falls back primary → backup on hard decline.
   `serializePaymentMethodWithGateway` so `gateway_account*` is populated too.
 
 ## Changelog
+- **2026-12-10** — `payEachInvoiceAfterOneTimeCard` (`cards-without-autopay.ts`): after a card the
+  gateway cannot save paid a subscription's invoice once outside checkout, that subscription moves to
+  `auto_collection: off` + `autopay_unavailable_brand`, only when the customer has no working
+  method and the business takes such cards (`pay_each_invoice`). Database checks run before the
+  gateway is asked for the brand.
+- **2026-12-10** — `persistVaultedPaymentMethod` restores automatic collection on the customer's
+  subscriptions that renewed by invoice only because their card could not pay automatically
+  (`autopay_unavailable_brand`): `auto_collection` back to inherit, brand cleared.
 - **2026-12-02** — `assertVaultPreconditions` refuses a named country-bound rail for a payer
   billed elsewhere ("We could not set up Netbanking (eMandate). It works only for a billing
   address in India. Use a different payment method.") and, with no rail named, asks the gateway

@@ -233,6 +233,36 @@ export interface PortalReport {
   plan_changes: { changed_plan: number; paused: number; cancelled: number };
   retention: {
     hold_days: number;
+    /** Cancel flows opened (one per subscription per half hour). */
+    opened: number;
+    saved_mrr_minor: number;
+    /** What the saved customers' discount offers take off their MRR each month. */
+    discount_mrr_minor: number;
+    net_saved_mrr_minor: number;
+    /** By retention rule; `rule: null` = the default offers. */
+    rules: Array<{
+      rule: string | null;
+      name: string | null;
+      started: number;
+      accepted: number;
+      saved: number;
+      saved_mrr_minor: number;
+    }>;
+    /** Rules under test, by arm; control saw no offers (the baseline). */
+    experiments: Array<{
+      rule: string | null;
+      name: string;
+      arms: Array<{
+        variant: "a" | "b" | "control";
+        saw: number;
+        accepted: number;
+        cancelled: number;
+        saved: number;
+        cancel_rate_bps: number | null;
+      }>;
+    }>;
+    /** Products customers named when they left for a competitor. */
+    competitors: Array<{ competitor: string; cancelled: number }>;
     started: number;
     saw_offer: number;
     accepted: number;

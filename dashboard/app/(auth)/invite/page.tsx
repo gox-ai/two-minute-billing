@@ -27,10 +27,8 @@ export default async function AcceptInvitePage({
     redirect("/login?error=" + encodeURIComponent("This invite link is not valid or is expired."));
 
   /**
-   * Setting a password is NOT mandatory (2026-09-02). `inviteUser` commits the membership
-   * immediately, so `loginWithGoogle` already resolves an invited person by their
-   * Google-verified address and signs them in — the backend needed nothing; this screen simply
-   * never said so. Gated on `googleConfig()` for CLAUDE.md's reason: a button that leads to a
+   * Setting a password is NOT mandatory (2026-09-02). Continue with Google accepts the invite
+   * too: `/invite/google` hands the invite link to the Google sign-in (pentest M-M2). Gated on `googleConfig()` for CLAUDE.md's reason: a button that leads to a
    * Google error page is worse than no button, because the invitee cannot tell whether the
    * fault is theirs.
    */
@@ -109,12 +107,12 @@ export default async function AcceptInvitePage({
                 ink fill belongs to the primary action, which on this card is setting a
                 password).
 
-                A plain link, not a form: `/auth/google/start` is a GET that mints the CSRF
-                state cookie and redirects to Google. It carries no invite token and needs
-                none — the address Google asserts is what resolves the invited user.
+                A plain link, not a form: `/invite/google` carries the invite link to the
+                Google callback, then starts the Google sign-in. Joining needs that link: a
+                Google sign-in without it never joins the organization (pentest M-M2).
               */}
               <Button asChild variant="outline" className="w-full">
-                <a data-document-link href="/auth/google/start">
+                <a data-document-link href="/invite/google">
                   <img
                     src="/web_neutral_rd_na@2x.png"
                     alt=""

@@ -38,6 +38,7 @@ import {
   requirePerm,
 } from "./helpers";
 import { parseRequest } from "./strict-params";
+import { withoutRequestId } from "@/platform/gateway-text";
 
 /**
  * Status mapping for a `CreditNoteError` raised by a route that ADDRESSES a credit note
@@ -432,7 +433,7 @@ export async function registerCreditNoteRoutes(app: FastifyInstance) {
             gateway_key: offline ? null : t.gatewayKey,
             reference: offline ? t.idAtGateway : null,
             id_at_gateway: offline ? null : t.idAtGateway,
-            error_text: t.errorText ?? null,
+            error_text: withoutRequestId(t.errorText ?? null),
             occurred_at: t.occurredAt,
           };
         }),

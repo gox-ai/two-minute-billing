@@ -1,5 +1,5 @@
 ---
-title: "Integrations"
+title: "Integrations API"
 description: "Connect a business to another tool."
 seo:
   title: "Integrations API reference"

@@ -1,8 +1,9 @@
 /**
  * A Stripe endpoint delivers events in its own API version, which can be any version
  * since 2015. These events were captured from a test account (ids, emails and names
- * replaced) and rendered at five versions: each object read at that version right after
- * the step that raised the event. 2020-03-02 is the real delivered payload.
+ * replaced; `scripts/capture-stripe-version-fixtures.ts`) and rendered at six versions:
+ * each object read at that version right after the step that raised the event.
+ * 2020-03-02 is the real delivered payload.
  *
  * What regresses without the fix: an event below our pinned version is parsed from its
  * old shape, so a field that moved or vanished in that version books wrong or not at
@@ -174,8 +175,15 @@ const at = (type: string, n = 1) => {
 };
 
 describe("the fixture", () => {
-  it("covers each money flow at five versions, pinned last", () => {
-    expect(VERSIONS).toEqual(["2017-08-15", "2019-02-19", "2020-03-02", "2022-11-15", PINNED]);
+  it("covers each money flow at six versions, pinned last", () => {
+    expect(VERSIONS).toEqual([
+      "2017-08-15",
+      "2019-02-19",
+      "2020-03-02",
+      "2022-11-15",
+      "2026-05-27.dahlia",
+      PINNED,
+    ]);
     const types = new Set(ROWS.map((r) => r.type));
     for (const t of CAPTURED) expect(types.has(t), t).toBe(true);
   });
@@ -245,14 +253,19 @@ describe("Stripe money events book the same at every API version", () => {
       type: "charge.failed",
       providerFailureCode: "insufficient_funds",
     });
-    // The `pm_card_refundFail` refund: booked when it succeeded, failed 68 minutes later.
+    // The `pm_card_refundFail` refund: booked when it succeeded, failed minutes later.
     expect(one("refund.failed")).toMatchObject({
       type: "refund.failed",
       providerRefundId: one("refund.created", 3).providerRefundId,
       providerFailureCode: "expired_or_canceled_card",
       amountRefundedMinor: "3000n",
     });
-    expect(one("charge.refund.updated", 5)).toMatchObject({ type: "refund.failed" });
+    // Its `charge.refund.updated` delivered with the failed status books the failure too.
+    const failedUpdate = ROWS.findIndex(
+      (r) => r.type === "charge.refund.updated" && r.objects["2020-03-02"]!.status === "failed",
+    );
+    expect(failedUpdate).toBeGreaterThan(0);
+    expect(pinned.out[failedUpdate]![0]).toMatchObject({ type: "refund.failed" });
     expect(one("charge.dispute.created")).toMatchObject({
       type: "dispute.created",
       disputeAmountMinor: "3000n",

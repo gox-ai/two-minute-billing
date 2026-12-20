@@ -280,7 +280,7 @@ export default async function BusinessSettingsHub({
 
         <SettingsGroup
           title="Advanced"
-          description="Custom data, reason codes, data import and the audit log"
+          description="Custom data, reason codes, retention rules, data import and the audit log"
         >
           <SettingsLinkRow
             title="Custom fields"
@@ -296,6 +296,11 @@ export default async function BusinessSettingsHub({
             title="Reason codes"
             description="Create and manage the reasons you can select when you cancel subscriptions and issue refunds."
             href={`${base}/reason-codes`}
+          />
+          <SettingsLinkRow
+            title="Retention rules"
+            description="Select which offers a customer sees in the portal when they start to cancel, by reason and by customer."
+            href={`${base}/retention`}
           />
           <SettingsLinkRow
             title="Import and export data"

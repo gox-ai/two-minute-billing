@@ -46,10 +46,10 @@
  * ── REPLAY, AND WHY THE NONCE IS NOT OPTIONAL ────────────────────────────────────
  * A Google id_token is a bearer credential valid for about an hour, and on this path it
  * reaches page script — so anything that can read it once can post it to us later. The
- * dashboard mints a random `nonce`, parks it in an HttpOnly cookie on its own origin and
- * hands the public copy to Google; Google seals it into the token; we refuse a token
- * whose `nonce` is not the one that attempt began with. The cookie is single-use, so a
- * captured token has no second attempt to be replayed into.
+ * API mints a random `nonce` (`POST /auth/google/one-tap/nonce`, only its hash is kept); the
+ * dashboard parks it in an HttpOnly cookie and hands it to Google; Google seals it into the
+ * token. We refuse a token whose `nonce` this API did not mint or already spent, so a token
+ * posted straight to the API a second time is refused too (pentest A-M1).
  *
  * ── INVITE-ONLY ──────────────────────────────────────────────────────────────────
  * Nothing here creates an account. `loginWithGoogle` refuses an address holding no
@@ -68,6 +68,7 @@ import {
 import { signGoogleSignupTicket } from "@/modules/auth/signup";
 import { config } from "@/platform/config";
 import { createLogger } from "@/platform/logger";
+import { consumeOneTapNonce, mintOneTapNonce } from "@/modules/auth/one-tap-nonce";
 
 const log = createLogger("auth.google");
 
@@ -249,6 +250,11 @@ const GOOGLE_JWKS = createRemoteJWKSet(new URL("https://www.googleapis.com/oauth
   timeoutDuration: 5_000,
 });
 
+/** An invite token from a request body, or null when absent or not shaped like one. */
+function inviteTokenOf(raw: unknown): string | null {
+  return typeof raw === "string" && raw.startsWith("invt_") && raw.length <= 256 ? raw : null;
+}
+
 /**
  * Verify an id_token the BROWSER handed us (One Tap), and return the identity it names.
  *
@@ -379,6 +385,7 @@ export async function registerGoogleRoutes(
       return;
 
     const code = (req.body as { code?: unknown } | undefined)?.code;
+    const inviteToken = (req.body as { invite_token?: unknown } | undefined)?.invite_token;
     if (typeof code !== "string" || code.length === 0 || code.length > 2048) {
       return reply
         .code(400)
@@ -396,7 +403,7 @@ export async function registerGoogleRoutes(
       });
     }
 
-    return issueSession(req, reply, identity);
+    return issueSession(req, reply, identity, inviteTokenOf(inviteToken));
   });
 
   /**
@@ -408,6 +415,26 @@ export async function registerGoogleRoutes(
    * sharing `issueSession`, so the two paths cannot drift on what a successful Google
    * sign-in does.
    */
+  /** Mints the nonce a One Tap attempt starts with; `/auth/google/one-tap` spends it. */
+  app.post("/auth/google/one-tap/nonce", async (req, reply) => {
+    if (!googleEnabled()) {
+      return reply.code(404).send({
+        error: { type: "invalid_request_error", message: "Google sign-in is not configured" },
+      });
+    }
+    if (
+      await deps.refusedByRateLimit(req, reply, {
+        scope: "google_one_tap_nonce",
+        keys: [{ kind: "ip", value: req.ip, limit: config.RATE_LIMIT_AUTH_PER_IP }],
+        windowMs: AUTH_WINDOW_MS,
+        failClosed: true,
+      })
+    )
+      return;
+    reply.header("cache-control", "no-store");
+    return { nonce: await mintOneTapNonce(req.ip ?? null) };
+  });
+
   app.post("/auth/google/one-tap", async (req, reply) => {
     if (!googleEnabled()) {
       return reply.code(404).send({
@@ -446,7 +473,8 @@ export async function registerGoogleRoutes(
     }
 
     const identity = await verifyGoogleOneTapToken(credential, nonce);
-    if (!identity.ok) {
+    // Spent only after the signature holds, so a forged post cannot burn a real nonce.
+    if (!identity.ok || !(await consumeOneTapNonce(nonce))) {
       // ONE message for every reason, as on the exchange route.
       return reply.code(401).send({
         error: {
@@ -473,6 +501,8 @@ export async function registerGoogleRoutes(
       name: string | null;
       picture: string | null;
     },
+    /** The invite link this sign-in started from: accepting it is what joins (M-M2). */
+    inviteToken: string | null = null,
   ) {
     try {
       const { token, user } = await loginWithGoogle(
@@ -482,6 +512,7 @@ export async function registerGoogleRoutes(
           emailVerified: identity.emailVerified,
           name: identity.name,
           picture: identity.picture,
+          inviteToken,
         },
         // Same context the password route passes, so a Google sign-in lands in
         // `login_attempts` and `last_login_ip` with an address like any other, and a trusted

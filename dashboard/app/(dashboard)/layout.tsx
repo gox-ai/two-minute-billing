@@ -1,3 +1,4 @@
+import { StepUpProvider } from "@/components/account/step-up";
 import "@/app/globals.css";
 import "@/app/motion/billy-push.css";
 import type { ReactNode } from "react";
@@ -35,6 +36,7 @@ import { isCloud } from "@/lib/edition";
 import { TwoFactorGraceBanner, twoFactorGrace } from "@/components/two-factor-grace-banner";
 import { TwoFactorDueDialog } from "@/components/two-factor-due-dialog";
 import { SESSION_COOKIE } from "@/lib/auth-cookies";
+import { scriptNonce } from "@/lib/nonce";
 import { OrgTzProvider } from "@/components/business-tz";
 import { orgTz } from "@/lib/org-tz-server";
 import { listReleaseNotes } from "@/lib/release-notes";
@@ -90,6 +92,7 @@ export const viewport: Viewport = {
 const inter = Inter({ subsets: ["latin"], display: "swap", variable: "--font-inter" });
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
+  const nonce = await scriptNonce();
   // requireUser(), not currentUser(): every route under this group needs a session, and a
   // layout that renders a shell for a signed-out visitor is how eight pages came to have no
   // guard of their own (audit M8). Safe to require here only because the four public auth
@@ -229,14 +232,16 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           exists to avoid for the colour scheme. */}
       <head>
         {/* Paints `data-theme-choice` before first paint; next-themes then agrees. */}
-        <script dangerouslySetInnerHTML={{ __html: THEME_CHOICE_SCRIPT }} />
-        <script dangerouslySetInnerHTML={{ __html: NAV_COLLAPSE_SCRIPT }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_CHOICE_SCRIPT }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: NAV_COLLAPSE_SCRIPT }} />
         {/* The same for Billy's panel: where it shares the screen, a reload paints the page
             already narrowed (app/motion/billy-push.css). */}
-        {assistantOn ? <script dangerouslySetInnerHTML={{ __html: BILLY_OPEN_SCRIPT }} /> : null}
+        {assistantOn ? (
+          <script nonce={nonce} dangerouslySetInnerHTML={{ __html: BILLY_OPEN_SCRIPT }} />
+        ) : null}
       </head>
       <body className="h-full overflow-hidden bg-background font-sans text-foreground antialiased">
-        <Providers>
+        <Providers nonce={nonce}>
           <SkipLink />
           {/* The service worker, the install prompt and the shortcuts' last business. */}
           <SwRegister />
@@ -379,7 +384,9 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
                           "[&_:has(+[data-action-bar])]:mb-(--billy-clear,0px)",
                         ].join(" ")}
                       >
-                        <OrgTzProvider tz={displayTz}>{children}</OrgTzProvider>
+                        <StepUpProvider description="This change affects access to your organization.">
+                          <OrgTzProvider tz={displayTz}>{children}</OrgTzProvider>
+                        </StepUpProvider>
                       </div>
                     </RouteMain>
                     <NavMotion />

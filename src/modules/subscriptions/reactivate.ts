@@ -1,7 +1,15 @@
-import { and, eq, gte, isNull } from "drizzle-orm";
+import { and, eq, gte, isNull, sql } from "drizzle-orm";
+import { deAlignSnapshotFromCycle, type PriceSnapshot } from "@/modules/catalog/pricing";
 import { loadEffectiveDunningConfig } from "@/modules/dunning-policies/effective";
 import { withTenant } from "@/platform/db";
-import { invoices, paymentMethods, prices, subscriptionItems, subscriptions } from "@db/schema";
+import {
+  invoices,
+  paymentMethods,
+  prices,
+  products,
+  subscriptionItems,
+  subscriptions,
+} from "@db/schema";
 import { createLogger } from "@/platform/logger";
 import { resolveStoredErrorId } from "@/providers/decline-codes";
 import {
@@ -150,6 +158,11 @@ export async function reactivateAndBill(input: {
   business: Parameters<typeof resolveDunningConfig>[0];
   /** Overrides the business rule for this call only. Omitted = the business rule. */
   onChargeFailure?: ChargeFailureChoice;
+  /**
+   * Charge the fresh term now even when auto collection is off: the buyer is on a checkout
+   * to pay. Renewals still follow the subscription's own setting.
+   */
+  collectNow?: boolean;
   subscription: { id: string; publicId: string; customerId: string; autoCollection: string | null };
   now: Date;
   termStart?: Date;
@@ -232,7 +245,9 @@ export async function reactivateAndBill(input: {
       input.chargesHandling !== "add_to_unbilled_charges";
     const customer = await getCustomerById(organizationId, sub.customerId);
     const chargesNow =
-      willBillNow && isAutoCollectOn(sub.autoCollection ?? null, customer?.autoCollection ?? null);
+      willBillNow &&
+      (input.collectNow === true ||
+        isAutoCollectOn(sub.autoCollection ?? null, customer?.autoCollection ?? null));
     if (chargesNow && customer) {
       await assertChargeableForAutoCollect({ organizationId, businessId, customer });
     }
@@ -634,16 +649,7 @@ async function chargeReactivationFirst(input: {
     return r;
   });
   if (!row) throw new Error("Subscription not found");
-  const items = input.items ?? (await currentItems(organizationId, input.subscriptionId));
-  const est = await estimateReactivate({
-    organizationId,
-    businessId,
-    subscriptionId: input.subscriptionId,
-    items,
-    now: input.termStart,
-    ...(input.quote?.couponCodes?.length ? { couponCodes: input.quote.couponCodes } : {}),
-    ...(input.quote?.manualDiscount ? { manualDiscount: input.quote.manualDiscount } : {}),
-  });
+  const est = await estimateFreshTerm({ ...input, organizationId, businessId });
   const due = BigInt(est.amount_due_minor ?? est.total_minor);
   if (due <= 0n) return { kind: "nothing_due" };
   const outcome = await chargeBeforeSubscriptionInvoice({
@@ -759,6 +765,33 @@ function paymentFailedMessage(code: string, text: string): string {
 type ReactivateQuote = NonNullable<Parameters<typeof reactivateAndBill>[0]["quote"]>;
 
 /**
+ * The fresh term the booking will invoice, priced before anything is written. With no
+ * `items` the booking keeps the stored lines, so those rows are rated as stored. `new`:
+ * the caller already ruled out the in-term branch.
+ */
+function estimateFreshTerm(input: {
+  organizationId: string;
+  businessId: string;
+  subscriptionId: string;
+  items?: ReactivationItemInput[];
+  termStart: Date;
+  quote?: ReactivateQuote;
+}) {
+  const keep = !input.items?.length;
+  return estimateReactivate({
+    organizationId: input.organizationId,
+    businessId: input.businessId,
+    subscriptionId: input.subscriptionId,
+    items: input.items ?? [],
+    ...(keep ? { keepItems: true } : {}),
+    term: "new",
+    now: input.termStart,
+    ...(input.quote?.couponCodes?.length ? { couponCodes: input.quote.couponCodes } : {}),
+    ...(input.quote?.manualDiscount ? { manualDiscount: input.quote.manualDiscount } : {}),
+  });
+}
+
+/**
  * Refuse an intent that cannot pay the fresh term — the same checks a signup makes, against
  * the same estimate the pre-charge prices from. Null when it is usable.
  */
@@ -808,16 +841,7 @@ async function checkReactivationIntent(input: {
       "payment_intent_not_authorized",
       `Payment intent ${piId} is ${intent.status}. The buyer must complete it first.`,
     );
-  const items = input.items ?? (await currentItems(organizationId, input.subscriptionId));
-  const est = await estimateReactivate({
-    organizationId,
-    businessId,
-    subscriptionId: input.subscriptionId,
-    items,
-    now: input.termStart,
-    ...(input.quote?.couponCodes?.length ? { couponCodes: input.quote.couponCodes } : {}),
-    ...(input.quote?.manualDiscount ? { manualDiscount: input.quote.manualDiscount } : {}),
-  });
+  const est = await estimateFreshTerm({ ...input, organizationId, businessId });
   // The currency the new term bills in: a reactivation may switch it (`reactivationCurrency`).
   if (intent.currency !== est.currency)
     return refuse(
@@ -965,14 +989,24 @@ export async function currentItems(
       })
       .from(subscriptionItems)
       .innerJoin(prices, eq(prices.id, subscriptionItems.priceId))
-      .where(eq(subscriptionItems.subscriptionId, subscriptionId)),
+      .innerJoin(products, eq(products.id, prices.productId))
+      .where(eq(subscriptionItems.subscriptionId, subscriptionId))
+      // Plan first: the estimate takes the cycle from the first recurring line.
+      .orderBy(
+        sql`case when ${products.kind} = 'plan' then 0 else 1 end`,
+        subscriptionItems.createdAt,
+        subscriptionItems.id,
+      ),
   );
   return rows.map((r) => {
-    const snap = (r.snapshot ?? null) as {
-      model?: string;
-      amountOverridden?: boolean;
-      amountMinor?: number | null;
-    } | null;
+    // The estimate re-aligns to the cycle, so hand it the item's own-cadence amount.
+    const snap = r.snapshot
+      ? (deAlignSnapshotFromCycle(r.snapshot as PriceSnapshot) as {
+          model?: string;
+          amountOverridden?: boolean;
+          amountMinor?: number | null;
+        })
+      : null;
     const frozen =
       snap?.amountMinor != null &&
       (snap.amountOverridden || snap.model === "flat" || snap.model === "per_unit");

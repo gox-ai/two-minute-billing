@@ -2,17 +2,18 @@
  * Stripe webhooks book the same money whatever API version renders them.
  *
  * An endpoint delivers events in ITS API version, not the SDK's. Each case below runs
- * through the real route twice: with events rendered at 2020-03-02 and at
- * 2026-05-27.dahlia (`test/unit/fixtures/stripe-webhook-versions.json`, captured from a
- * test account with the ids replaced). What regresses without it:
+ * through the real route three times: with events rendered at 2020-03-02, at
+ * 2026-05-27.dahlia and at our pinned version (`test/unit/fixtures/stripe-webhook-versions.json`,
+ * captured from a test account with the ids replaced by
+ * `scripts/capture-stripe-version-fixtures.ts`). What regresses without it:
  *  - the card updater's pre-2020-08-27 name is ignored, so a reissued card stays expired;
- *  - on dahlia a Charge has no `refunds`, so a dashboard refund is booked without its
+ *  - from dahlia on a Charge has no `refunds`, so a dashboard refund is booked without its
  *    refund id, and `refund.failed` cannot reverse it;
  *  - a pending refund of ours settles only from `charge.refunded`'s embedded list;
  *  - only one signing secret verifies, so an endpoint cannot be replaced without loss.
  *
- * Offline: Stripe is a double (`lib/stripe-double.ts`). A 2020-03-02 event is normalized
- * from its object read at our version, so the double serves that event's dahlia twin;
+ * Offline: Stripe is a double (`lib/stripe-double.ts`). An event below our version is
+ * normalized from its object read at our version, so the double serves its pinned twin;
  * a refunds list returns only the refunds served so far.
  *
  *   pnpm verify:stripe-webhook-versions
@@ -27,6 +28,7 @@ import { createOrganization, createBusiness } from "@/modules/tenancy/service";
 import { createGatewayAccount, updateGatewayAccount } from "@/modules/gateway/service";
 import { createCustomer } from "@/modules/customers/service";
 import { publicId } from "@/platform/ids";
+import { STRIPE_API_VERSION } from "@/providers/stripe";
 import { ledgerEntries, paymentMethods, payments, providerEvents, refunds } from "@db/schema";
 import fixtures from "../test/unit/fixtures/stripe-webhook-versions.json";
 import { installStripeDouble } from "./lib/stripe-double";
@@ -39,9 +41,12 @@ const NEXT = `whsec_versions_next_${RUN}`;
 let seq = 0;
 
 type Fixture = Record<string, unknown>;
-const VERSIONS: [string, Fixture][] = [
-  ["2020-03-02", fixtures.v2020],
-  ["dahlia", fixtures.dahlia],
+const PINNED = STRIPE_API_VERSION;
+/** Each rendering with the tag its run's ids carry: `p` is our version, which reads nothing. */
+const VERSIONS: [string, Fixture, string][] = [
+  ["2020-03-02", fixtures.v2020, "o"],
+  ["2026-05-27.dahlia", fixtures.dahlia, "d"],
+  [PINNED, fixtures.pinned, "p"],
 ];
 
 /** A fixture event with its ids swapped for this run's, and a fresh event id. */
@@ -54,7 +59,7 @@ function rebind(event: unknown, ids: Record<string, string>, edit?: (o: any) => 
   return out;
 }
 
-/** The dahlia twin of a 2020-03-02 fixture: the same object read at our version. */
+/** The pinned twin of a 2020-03-02 fixture: the same object read at our version. */
 const TWIN: Record<string, string> = {
   "payment_method.card_automatically_updated": "payment_method.automatically_updated",
 };
@@ -106,7 +111,7 @@ async function main() {
   };
   /** Rebind fixture `key`, serve its object at our version, deliver it. */
   const send = (f: Fixture, key: string, ids: Record<string, string>, edit?: (o: any) => void) => {
-    const twin = (fixtures.dahlia as Fixture)[TWIN[key] ?? key];
+    const twin = (fixtures.pinned as Fixture)[TWIN[key] ?? key];
     stripe.serve(rebind(twin, ids, edit).data.object);
     const event = rebind(f[key], ids, edit);
     return deliver(event).then((status) => ({ event, status }));
@@ -156,8 +161,7 @@ async function main() {
             ),
         );
 
-  for (const [version, f] of VERSIONS) {
-    const v = version === "dahlia" ? "d" : "o";
+  for (const [version, f, v] of VERSIONS) {
     const tag = (s: string) => `${version}: ${s}`;
 
     // ── A · two dashboard partial refunds, each reported by four events ─────────
@@ -284,6 +288,7 @@ async function main() {
     }
 
     // ── E · the card updater, under this version's event name ───────────────────
+    // Stand-in: a real payment_method.updated renamed to the updater's event; test mode cannot raise the updater.
     {
       const pmId = `pm_${RUN}${v}E`;
       const [pm] = await withTenant(orgId, (tx) =>
@@ -307,9 +312,9 @@ async function main() {
           .returning(),
       );
       const key =
-        version === "dahlia"
-          ? "payment_method.automatically_updated"
-          : "payment_method.card_automatically_updated";
+        version < "2020-08-27"
+          ? "payment_method.card_automatically_updated"
+          : "payment_method.automatically_updated";
       const { status } = await send(f, key, { pm_XXXXXXXXXXXX01: pmId });
       const [row] = await withTenant(orgId, (tx) =>
         tx.select().from(paymentMethods).where(eq(paymentMethods.id, pm!.id)),
@@ -335,7 +340,7 @@ async function main() {
         webhook_secret_next: NEXT,
       },
     });
-    const ping = () => rebind(fixtures.dahlia["payment_method.automatically_updated"], {});
+    const ping = () => rebind(fixtures.pinned["payment_method.automatically_updated"], {});
     ok(
       "second signing secret accepted (200)",
       (await deliver(ping(), { secret: NEXT, account: second.publicId })) === 200,
@@ -366,10 +371,13 @@ async function main() {
 
   // Object reads, not refund lists: `GET /v1/<kind>/<id>`.
   const objectReads = stripe.reads.filter((r) => /^GET \/v1\/\w+\/\w+$/.test(r));
+  const below = (r: string) => r.includes(`_${RUN}o`) || r.includes(`_${RUN}d`);
   ok(
-    "a 2020-03-02 event reads its object at our version; a dahlia event does not",
-    objectReads.length > 0 && objectReads.every((r) => r.includes(`_${RUN}o`)),
-    objectReads.filter((r) => !r.includes(`_${RUN}o`)).join(" | ") || `reads=${objectReads.length}`,
+    "a 2020-03-02 or dahlia event reads its object at our version; a pinned event does not",
+    objectReads.some((r) => r.includes(`_${RUN}o`)) &&
+      objectReads.some((r) => r.includes(`_${RUN}d`)) &&
+      objectReads.every(below),
+    objectReads.filter((r) => !below(r)).join(" | ") || `reads=${objectReads.length}`,
   );
   stripe.restore();
   await app.close();

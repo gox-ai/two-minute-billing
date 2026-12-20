@@ -936,6 +936,42 @@ const backdatePresentations = (orgId: string, invoiceId: string, days: number) =
   );
 }
 {
+  // A card mandate known to be issued outside India (RazorPay: no issuing-bank code) is not
+  // under RBI's cap: a 4th presentation goes to the gateway.
+  const c = await onRail("ForeignCardNoCap", "card");
+  const inv0 = await getInv(c.orgId, c.invoiceId);
+  await withTenant(c.orgId, async (tx) => {
+    await tx
+      .update(paymentMethods)
+      .set({ issuedInIndia: false })
+      .where(eq(paymentMethods.id, c.first.paymentMethodId!));
+    for (let i = 0; i < 2; i++)
+      await tx.insert(payments).values({
+        organizationId: c.orgId,
+        businessId: c.bizId,
+        customerId: inv0.customerId,
+        invoiceId: c.invoiceId,
+        paymentMethodId: c.first.paymentMethodId,
+        publicId: publicId("pay"),
+        status: "failed",
+        amountMinor: 5000n,
+        currency: "USD",
+        providerKey: c.first.providerKey,
+        failureCode: "insufficient_funds",
+        createdAt: new Date(Date.now() - (i + 2) * 86_400_000),
+      });
+  });
+  const before = await presented(c.orgId, c.invoiceId);
+  await collectByHand(c);
+  const after = await presented(c.orgId, c.invoiceId);
+  const newest = await newestPayment(c.orgId, c.invoiceId);
+  check(
+    "foreign card: a card mandate issued outside India is presented a 4th time",
+    after === before + 1 && newest.providerKey !== "none" && newest.failureCode !== RAIL_LIMIT_CODE,
+    `presented ${before}→${after} newest=${newest.providerKey}/${newest.failureCode}`,
+  );
+}
+{
   // NACH: no re-presentation within 3 days of a return; allowed after it.
   const c = await onRail("NachGap", "nach");
   const before = await presented(c.orgId, c.invoiceId);

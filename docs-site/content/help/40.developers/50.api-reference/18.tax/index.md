@@ -1,5 +1,5 @@
 ---
-title: "Tax"
+title: "Tax API"
 description: "Tax is configured per region, and a region is a country you have registered in."
 seo:
   title: "Tax API reference"

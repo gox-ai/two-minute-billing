@@ -112,7 +112,6 @@ export const transactions = pgTable(
   },
   (t) => [
     uniqueIndex("transactions_public_id_uq").on(t.publicId),
-    index("transactions_business_idx").on(t.businessId),
     // Keyset pagination for the transactions (money log) list.
     index("transactions_business_created_idx").on(
       t.businessId,
@@ -123,13 +122,21 @@ export const transactions = pgTable(
     index("transactions_business_occurred_idx").on(t.businessId, t.occurredAt),
     index("transactions_customer_idx").on(t.customerId),
     index("transactions_invoice_idx").on(t.invoiceId),
+    // The payments list filtered by subscription (0583): rows that carry the subscription directly.
+    index("transactions_subscription_idx")
+      .on(t.subscriptionId)
+      .where(sql`subscription_id IS NOT NULL`),
     index("transactions_gateway_charge_idx").on(t.idAtGateway),
     index("transactions_lost_answer_ref_idx")
       .on(t.gatewayKey, t.ownershipRef)
       .where(sql`ownership_ref IS NOT NULL`),
     // Intent-level metrics (group by intent), and the money row inside an "Attempt N" card.
-    index("transactions_payment_intent_idx").on(t.paymentIntentId),
-    index("transactions_payment_attempt_idx").on(t.paymentAttemptId),
+    index("transactions_payment_intent_idx")
+      .on(t.paymentIntentId)
+      .where(sql`payment_intent_id IS NOT NULL`),
+    index("transactions_payment_attempt_idx")
+      .on(t.paymentAttemptId)
+      .where(sql`payment_attempt_id IS NOT NULL`),
     index("transactions_payment_request_idx")
       .on(t.paymentRequestId)
       .where(sql`payment_request_id IS NOT NULL`),

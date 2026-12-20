@@ -9,8 +9,16 @@ import {
   timestamp,
   uniqueIndex,
   index,
+  jsonb,
 } from "drizzle-orm/pg-core";
 import { organizations, businesses } from "./tenancy";
+
+export type ReasonQuestion = {
+  key: string;
+  label: string;
+  kind: "text" | "yes_no";
+  required: boolean;
+};
 
 /**
  * Reason codes (Settings → Reason Codes) — a merchant-managed
@@ -51,10 +59,19 @@ export const reasonCodes = pgTable(
     // Stable machine value persisted on the entity. Unique per (business, applies_to).
     code: text("code").notNull(),
     label: text("label").notNull(),
+    /** Groups reasons for retention rules and reports: `REASON_CATEGORIES`; null = none. */
+    category: text("category"),
     position: integer("position").notNull().default(0), // display order in the picker
     // Soft-disable: a disabled code stops being OFFERED but existing records that
     // already carry it still render its label.
     enabled: boolean("enabled").notNull().default(true),
+    /** Cancellation only: the team can pick it; the customer's cancel flow does not offer it (0598). */
+    staffOnly: boolean("staff_only").notNull().default(false),
+    /** Cancellation only: up to 3 follow-up questions, `[{ key, label, kind, required }]` (0599). */
+    questions: jsonb("questions")
+      .$type<ReasonQuestion[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
     resourceVersion: bigint("resource_version", { mode: "number" }).notNull().default(1),

@@ -1,5 +1,5 @@
 ---
-title: "Reference"
+title: "Reference API"
 description: "Country reference data — the ISO 3166 lists the address contract validates against."
 seo:
   title: "Reference API reference"

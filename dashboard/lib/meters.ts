@@ -1,7 +1,7 @@
 // Pure, client-safe rules and decimal helpers for meters and meter prices.
 // Decimals stay strings end to end: a rate like $3 per 1M tokens is 0.0003 minor units
 // per token, which a float cannot carry exactly.
-import { currencyExponent } from "./money";
+import { currencyExponent, moneyLocale } from "./money";
 
 export const METER_AGGREGATIONS = [
   "sum",
@@ -140,7 +140,7 @@ export function formatMinorRate(
   if (major == null) return String(minor);
   const exp = currencyExponent(currency);
   try {
-    const f = new Intl.NumberFormat("en", {
+    const f = new Intl.NumberFormat(moneyLocale(currency), {
       style: "currency",
       currency,
       minimumFractionDigits: exp,

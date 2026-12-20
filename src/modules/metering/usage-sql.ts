@@ -53,6 +53,36 @@ export function isRollable(m: Pick<MeterShape, "aggregation" | "recurring">): bo
   return !m.recurring && ["sum", "count", "min", "max", "avg", "last"].includes(m.aggregation);
 }
 
+/**
+ * Unique meters that are not recurring also fold, into `usage_unique_days` (0585): their
+ * distinct values per UTC day, so a read counts the inside days from there (`readUnique`).
+ */
+export function foldsUniqueDays(m: Pick<MeterShape, "aggregation" | "recurring">): boolean {
+  return !m.recurring && m.aggregation === "unique";
+}
+
+/** Folds anywhere: it has a backfill to run before its folded reads count. */
+export function foldsAtAll(m: Pick<MeterShape, "aggregation" | "recurring">): boolean {
+  return isRollable(m) || foldsUniqueDays(m);
+}
+
+/** One UTC day. */
+export const DAY_MS = 86_400_000;
+
+/** The UTC day of a timestamp, as SQL. */
+export function dayOf(ts: SQL): SQL {
+  return sql`date_bin('1 day', ${ts}, ${BUCKET_ORIGIN}::timestamptz)`;
+}
+
+/**
+ * A distinct value as `usage_unique_days.key`: 'v' || value, or 'h' || its sha-256 past 200
+ * characters (an index row has a size limit). Raw reads compare through the same form.
+ */
+export function uniqueKeyOf(v: SQL): SQL {
+  return sql`(case when length((${v})) > 200
+    then 'h' || encode(sha256(convert_to((${v}), 'UTF8')), 'hex') else 'v' || (${v}) end)`;
+}
+
 /** True when the meter reads a numeric property. */
 export function needsValue(m: Pick<MeterShape, "aggregation">): boolean {
   return m.aggregation !== "count" && m.aggregation !== "unique";
@@ -126,11 +156,18 @@ export function countsAsUsage(e: string): SQL {
 /** Event `e` counts toward a meter whose definition is given as SQL values. */
 export function countsToward(
   e: string,
-  m: { eventName: SQL; filters: SQL; valueProperty: SQL; uniqueProperty: SQL; aggregation: SQL },
+  /** `filters` null: the meter has none (no `jsonb_each`, whose estimate can make the plan JIT). */
+  m: {
+    eventName: SQL;
+    filters: SQL | null;
+    valueProperty: SQL;
+    uniqueProperty: SQL;
+    aggregation: SQL;
+  },
 ): SQL {
   const ev = sql.raw(e);
   return sql`${ev}.event_name = ${m.eventName}
-    and ${filtersPass(e, m.filters)}
+    and ${m.filters ? filtersPass(e, m.filters) : sql`true`}
     and (${m.aggregation} in ('count', 'unique')
          or (${ev}.properties ->> ${m.valueProperty}) ~ ${DECIMAL_TEXT_RE})
     and (${m.aggregation} <> 'unique' or (${ev}.properties ->> ${m.uniqueProperty}) is not null)`;
@@ -140,7 +177,9 @@ export function countsToward(
 export function countsTowardMeter(e: string, m: MeterShape): SQL {
   return countsToward(e, {
     eventName: sql`${m.eventName}`,
-    filters: sql`${JSON.stringify(m.filters ?? {})}::jsonb`,
+    filters: Object.keys(m.filters ?? {}).length
+      ? sql`${JSON.stringify(m.filters ?? {})}::jsonb`
+      : null,
     valueProperty: sql`${m.valueProperty ?? ""}::text`,
     uniqueProperty: sql`${m.uniqueProperty ?? ""}::text`,
     aggregation: sql`${m.aggregation}::text`,

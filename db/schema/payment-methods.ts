@@ -68,6 +68,12 @@ export const paymentMethods = pgTable(
      */
     issuerCountry: text("issuer_country"),
     /**
+     * Whether the instrument was issued in India, when a gateway can say so but cannot name
+     * the country (RazorPay sets `card.issuer` only for an Indian bank). NULL is unknown.
+     * `false` takes a card mandate out of RBI's retry cap, like a foreign `issuer_country`.
+     */
+    issuedInIndia: boolean("issued_in_india"),
+    /**
      * ⚠️ A CAPABILITY, NOT AN ORIGIN. RazorPay's `card.international` is documented as a
      * "card usage restriction — supports international transactions". It does NOT say
      * where the instrument was issued; `issuerCountry` does.
@@ -153,11 +159,13 @@ export const paymentMethods = pgTable(
       t.providerKey,
       t.providerPaymentMethodId,
     ),
-    index("payment_methods_customer_idx").on(t.customerId),
     // The card-expiry sweep's candidates (0348).
     index("payment_methods_expiry_sweep_idx")
       .on(t.expYear, t.expMonth)
       .where(sql`status IN ('valid', 'expiring')`),
+    // Cards expiring in a window, any status: the `payment_method_expiring` filter (0594).
+    // The migration also INCLUDEs customer_id.
+    index("payment_methods_expiry_idx").on(t.expYear, t.expMonth),
     index("payment_methods_mandate_sweep_idx")
       .on(t.mandateExpiresAt)
       .where(sql`status IN ('valid', 'expiring') AND mandate_expires_at IS NOT NULL`),
@@ -201,6 +209,5 @@ export const providerCustomers = pgTable(
     // fine: legacy env-provider rows are keyed by provider_key alone in practice).
     uniqueIndex("provider_customers_scope_uq").on(t.customerId, t.providerKey, t.gatewayAccountId),
     index("provider_customers_org_idx").on(t.organizationId),
-    index("provider_customers_customer_idx").on(t.customerId),
   ],
 );

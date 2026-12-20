@@ -49,6 +49,37 @@ const FULL_COST = sql`('event', 'price_list', 'mixed')`;
 const BILLED = sql`('posted', 'payment_due', 'not_paid', 'paid')`;
 const n = (v: string | number | bigint | null | undefined): bigint => BigInt(v ?? 0);
 
+/**
+ * Customers whose latest rollup is at least `STOPPED_DAYS` old, as of `now`: the same count
+ * as `group by customer having max(bucket_start) <= cutoff`, without reading every rollup.
+ *
+ * A loose index scan on `usage_rollups_business_customer_idx` (0593) steps from customer
+ * to customer (one probe per partition each); a customer is stopped when no rollup is newer
+ * than the cutoff (a probe pruned to the recent partitions). Rollups are deleted on void, meter
+ * deletion and archive, so a stored last-usage column could drift; this reads the rows.
+ */
+export async function stoppedCustomers(tx: Tx, businessId: string, now: Date): Promise<bigint> {
+  const cutoff = sql`${now.toISOString()}::timestamptz - make_interval(days => ${sql.raw(String(STOPPED_DAYS))})`;
+  const [{ stopped = "0" } = {}] = (await tx.execute(sql`
+    with recursive c(id) as (
+      (select r.customer_id from usage_rollups r where r.business_id = ${businessId}
+        order by r.customer_id limit 1)
+      union all
+      select (select r.customer_id from usage_rollups r
+              where r.business_id = ${businessId} and r.customer_id > c.id
+              order by r.customer_id limit 1)
+      from c where c.id is not null
+    )
+    select count(*)::text as stopped from c
+    where c.id is not null
+      and not exists (select 1 from customers rx where rx.id = c.id and rx.exclude_from_reporting)
+      and not exists (select 1 from usage_rollups r where r.business_id = ${businessId}
+        and r.customer_id = c.id and r.bucket_start > ${cutoff})`)) as unknown as Array<{
+    stopped: string;
+  }>;
+  return n(stopped);
+}
+
 export async function computeUsageMeasures(input: {
   tx: Tx;
   businessId: string;
@@ -96,13 +127,16 @@ export async function computeUsageMeasures(input: {
       and (m.aggregation = 'count' or (m.aggregation = 'sum' and not m.recurring))
       and ${reportable("r.customer_id")}
     group by 1`)) as unknown as Array<{ meter: string; units: string }>;
+  // The window's customers, and whether any usage exists before its end: a count over the
+  // whole history read every partition (2 s a call on 25 months).
   const [{ customers = "0", ever = "0" } = {}] = (await tx.execute(sql`
     select
-      count(distinct r.customer_id) filter (where r.bucket_start >= ${startsAt})::text as customers,
-      count(*)::text as ever
-    from usage_rollups r
-    where r.business_id = ${businessId} and r.bucket_start < ${endsAt}
-      and ${reportable("r.customer_id")}`)) as unknown as Array<{
+      (select count(distinct r.customer_id) from usage_rollups r
+        where r.business_id = ${businessId} and r.bucket_start >= ${startsAt}
+          and r.bucket_start < ${endsAt} and ${reportable("r.customer_id")})::text as customers,
+      (select count(*) from (select 1 from usage_rollups r
+        where r.business_id = ${businessId} and r.bucket_start < ${endsAt}
+          and ${reportable("r.customer_id")} limit 1) x)::text as ever`)) as unknown as Array<{
     customers: string;
     ever: string;
   }>;
@@ -118,14 +152,7 @@ export async function computeUsageMeasures(input: {
     push("usage_customers", "", "", "XXX", n(customers));
     for (const q of quantity) push("usage_quantity", "meter", q.meter, "XXX", n(q.units));
     if (now >= from && now < toExclusive) {
-      const [{ stopped = "0" } = {}] = (await tx.execute(sql`
-        select count(*)::text as stopped from (
-          select r.customer_id from usage_rollups r
-          where r.business_id = ${businessId} and ${reportable("r.customer_id")}
-          group by 1
-          having max(r.bucket_start) <= ${now.toISOString()}::timestamptz - make_interval(days => ${sql.raw(String(STOPPED_DAYS))})
-        ) s`)) as unknown as Array<{ stopped: string }>;
-      push("usage_customers_stopped", "", "", "XXX", n(stopped));
+      push("usage_customers_stopped", "", "", "XXX", await stoppedCustomers(tx, businessId, now));
     }
   }
 
@@ -134,7 +161,7 @@ export async function computeUsageMeasures(input: {
     select upper(i.currency) as currency, coalesce(li.rating ->> 'meter', '') as meter,
       coalesce(sum(li.cost_minor), 0)::text as cost
     from invoice_line_items li join invoices i on i.id = li.invoice_id
-    where li.business_id = ${businessId} and li.kind = 'usage'
+    where li.business_id = ${businessId} and i.business_id = ${businessId} and li.kind = 'usage'
       and li.cost_minor is not null and li.cost_basis in ${FULL_COST}
       and i.status in ${BILLED} and i.created_at >= ${startsAt} and i.created_at < ${endsAt}
       and ${reportable("i.customer_id")}
@@ -144,7 +171,7 @@ export async function computeUsageMeasures(input: {
   const trueUps = (await tx.execute(sql`
     select upper(i.currency) as currency, coalesce(sum(li.amount_minor), 0)::text as amount
     from invoice_line_items li join invoices i on i.id = li.invoice_id
-    where li.business_id = ${businessId} and li.adjustment = 'commitment'
+    where li.business_id = ${businessId} and i.business_id = ${businessId} and li.adjustment = 'commitment'
       and i.status in ${BILLED} and i.created_at >= ${startsAt} and i.created_at < ${endsAt}
       and ${reportable("i.customer_id")}
     group by 1`)) as unknown as Array<{ currency: string; amount: string }>;

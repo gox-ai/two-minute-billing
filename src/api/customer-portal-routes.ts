@@ -12,8 +12,13 @@ import {
 import {
   acceptRetentionOffer,
   getCancelFlow,
+  publicCancelFlow,
+  recordFlowStarted,
+  recordOffersViewed,
+  sessionCancelGrant,
   pausedByOffer,
   recordPortalCancellation,
+  resolveCancelAnswers,
 } from "@/modules/customer-portal/retention";
 import {
   isRetentionCouponCode,
@@ -30,6 +35,7 @@ import { verifyTurnstile, turnstileRefuses } from "@/platform/turnstile";
 import {
   PORTAL_ACTIONS,
   PortalActionError,
+  mayCancelHere,
   resolveActionForward,
 } from "@/modules/customer-portal/actions";
 import {
@@ -60,7 +66,12 @@ import {
 } from "@/modules/customer-portal/restart";
 import { resolvePauseConfig } from "@/modules/subscriptions/pause-config";
 import { resolveOfferedReasons } from "@/modules/reason-codes/service";
-import { applyCouponToSubscription, removeDiscount, CouponError } from "@/modules/coupons/service";
+import {
+  applyCouponToSubscription,
+  removeDiscount,
+  CouponError,
+  findCouponByCode,
+} from "@/modules/coupons/service";
 import {
   createPortalSession,
   PortalEmbedError,
@@ -129,6 +140,7 @@ import {
   markPaymentIntentVoidedFromGateway,
   PaymentIntentVoidUnsupportedError,
   voidPaymentIntent,
+  closeOpenPaymentIntent,
   serializePaymentIntent,
   PaymentIntentError,
   PaymentIntentConflictError,
@@ -223,7 +235,7 @@ import {
 } from "@/modules/subscriptions/renewal-skips";
 import { SubscriptionError } from "@/modules/subscriptions/service";
 import { PAST_DUE_DOWNGRADE_MESSAGE, ProrationError } from "@/modules/subscriptions/proration";
-import { listScheduledChanges } from "@/modules/subscriptions/scheduled-changes";
+import { listScheduledChangesFor } from "@/modules/subscriptions/scheduled-changes";
 import { BUYER_METHOD_TYPES } from "@/providers/method-types";
 import {
   addressObject,
@@ -273,40 +285,63 @@ const log = createLogger("customer-portal.routes");
 const PORTAL_SUBSCRIPTION_LIMIT = 10;
 
 /**
- * The discount currently live on a subscription, or null.
+ * Every live discount per subscription, oldest first, in one read, and how many codes the
+ * buyer may still enter on each.
  *
  * `applied_coupons` holds both kinds — a coupon (merchant-granted or buyer-entered) and an
- * operator's manual discount — so one query answers for both, and `source` is what the
- * portal needs to tell them apart: a buyer may take off a COUPON, never an operator's
- * manual adjustment, which they never asked for and cannot put back.
+ * operator's manual discount — and `source` is what the portal needs to tell them apart: a
+ * buyer may take off a COUPON, never an operator's manual adjustment, which they never asked
+ * for and cannot put back.
  *
  * Only `active` rows count. A "once" discount that has been consumed must not leave the
  * buyer locked out of ever entering another code.
  */
-async function portalSubscriptionDiscount(organizationId: string, subscriptionId: string) {
-  const [row] = await withTenant(organizationId, (tx) =>
-    tx
-      .select({
-        id: appliedCoupons.publicId,
-        source: appliedCoupons.source,
-        code: coupons.code,
-      })
-      .from(appliedCoupons)
-      .leftJoin(coupons, eq(coupons.id, appliedCoupons.couponId))
-      .where(
-        and(eq(appliedCoupons.subscriptionId, subscriptionId), eq(appliedCoupons.status, "active")),
+async function portalSubscriptionDiscountsFor(
+  organizationId: string,
+  subscriptionIds: string[],
+  cap: number,
+) {
+  const rows = subscriptionIds.length
+    ? await withTenant(organizationId, (tx) =>
+        tx
+          .select({
+            subscriptionId: appliedCoupons.subscriptionId,
+            id: appliedCoupons.publicId,
+            source: appliedCoupons.source,
+            code: coupons.code,
+            entered: appliedCoupons.enteredByCustomer,
+          })
+          .from(appliedCoupons)
+          .leftJoin(coupons, eq(coupons.id, appliedCoupons.couponId))
+          .where(
+            and(
+              inArray(appliedCoupons.subscriptionId, subscriptionIds),
+              eq(appliedCoupons.status, "active"),
+            ),
+          )
+          .orderBy(asc(appliedCoupons.createdAt), asc(appliedCoupons.id)),
       )
-      .limit(1),
+    : [];
+  return new Map(
+    subscriptionIds.map((id) => {
+      const own = rows.filter((r) => r.subscriptionId === id);
+      const live = { entered: own.filter((r) => r.entered).length, total: own.length };
+      return [
+        id,
+        {
+          discounts: own.map((r) => ({
+            id: r.id,
+            /** The code the buyer would have typed. Null for a manual discount — there is none. */
+            coupon: r.code ?? null,
+            source: r.source,
+            /** A manual discount is the operator's; the buyer may not lift it here. */
+            removable: r.source === "coupon" && r.code != null,
+          })),
+          couponCodesLeft: portalCouponCodesLeft(cap, live),
+        },
+      ] as const;
+    }),
   );
-  if (!row) return null;
-  return {
-    id: row.id,
-    /** The code the buyer would have typed. Null for a manual discount — there is none. */
-    coupon: row.code ?? null,
-    source: row.source,
-    /** A manual discount is the operator's; the buyer may not lift it here. */
-    removable: row.source === "coupon" && row.code != null,
-  };
 }
 
 /** Every live discount on the subscription, oldest first, and how many codes the buyer may still enter. */
@@ -315,31 +350,9 @@ async function portalSubscriptionDiscounts(
   subscriptionId: string,
   cap: number,
 ) {
-  const rows = await withTenant(organizationId, (tx) =>
-    tx
-      .select({
-        id: appliedCoupons.publicId,
-        source: appliedCoupons.source,
-        code: coupons.code,
-        entered: appliedCoupons.enteredByCustomer,
-      })
-      .from(appliedCoupons)
-      .leftJoin(coupons, eq(coupons.id, appliedCoupons.couponId))
-      .where(
-        and(eq(appliedCoupons.subscriptionId, subscriptionId), eq(appliedCoupons.status, "active")),
-      )
-      .orderBy(asc(appliedCoupons.createdAt), asc(appliedCoupons.id)),
-  );
-  const live = { entered: rows.filter((r) => r.entered).length, total: rows.length };
-  return {
-    discounts: rows.map((r) => ({
-      id: r.id,
-      coupon: r.code ?? null,
-      source: r.source,
-      removable: r.source === "coupon" && r.code != null,
-    })),
-    couponCodesLeft: portalCouponCodesLeft(cap, live),
-  };
+  return (await portalSubscriptionDiscountsFor(organizationId, [subscriptionId], cap)).get(
+    subscriptionId,
+  )!;
 }
 
 /** A subscription's ship-to: its own book row (id set), else the customer's default (id null). */
@@ -637,6 +650,16 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
     link_valid_days: z.number().int().min(1).max(14).optional(),
     /** The one website that may show this portal in a frame. Must be on the business's list. */
     embed_origin: z.string().min(1).max(300).optional(),
+    /** The cancel flow for this session: no offers, this coupon as the discount offer, a note. */
+    retention: z
+      .object({
+        skip_offers: z.boolean().optional(),
+        coupon: z.string().trim().min(1).max(100).optional(),
+        /** One line the cancel flow shows, e.g. "You built 42 reports in the last 30 days." */
+        note: z.string().trim().min(1).max(120).optional(),
+      })
+      .strict()
+      .optional(),
   });
 
   const portalCancelBody = z.object({
@@ -646,6 +669,10 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
     reason: z.string().trim().min(1).max(200).optional(),
     /** The cancel flow showed offers first (the saves report). */
     offers_shown: z.boolean().optional(),
+    /** The product the customer leaves for (after a competitor reason). */
+    competitor: z.string().trim().min(1).max(60).optional(),
+    /** Answers to the reason's follow-up questions, by question key. */
+    answers: z.record(z.string().max(100), z.string().max(5000)).optional(),
   });
 
   const serializePortalSession = (s: PortalSessionRow) => ({
@@ -713,9 +740,23 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
           reply,
           'embed_origin needs link_kind "api": an emailed link opens in a new tab.',
         );
+      const retention = parsedBody.data.retention;
+      if (retention?.coupon) {
+        const c = await findCouponByCode({
+          organizationId: req.organization!.id,
+          businessId: business.id,
+          code: retention.coupon,
+        });
+        if (!c || !c.active)
+          return badRequest(
+            reply,
+            `retention.coupon: no active coupon with code '${retention.coupon}'.`,
+          );
+      }
       let session: Awaited<ReturnType<typeof createPortalSession>>;
       try {
         session = await createPortalSession({
+          ...(retention ? { retention } : {}),
           organizationId: req.organization!.id,
           businessId: business.id,
           customerId: customer.id,
@@ -763,6 +804,7 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
         ...(parsedBody.data.redirect_url ? { redirect_url: parsedBody.data.redirect_url } : {}),
         ...(forwardUrl ? { forward_url: forwardUrl } : {}),
         ...(session.embedOrigin ? { embed_origin: session.embedOrigin } : {}),
+        ...(retention ? { retention } : {}),
       });
     },
   );
@@ -1023,15 +1065,20 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
             : "Complete the check to show that you are a person.",
         },
       });
-    // At most 5 codes an hour to one address: the route must not be a way to flood an inbox.
+    // Codes to one address: 5 an hour from one IP, 20 an hour in all. The route must not be a
+    // way to flood an inbox, and one IP must not use up the customer's own requests (M-M5).
     // Counted after the bot check, so requests without a token cannot use up a victim's quota.
+    const requestEmail = body.data.email.toLowerCase();
     if (
       await refusedByRateLimit(
         req,
         reply,
         {
           scope: "portal_login_request_email",
-          keys: [{ kind: "email", value: body.data.email.toLowerCase(), limit: 5 }],
+          keys: [
+            { kind: "email", value: `${requestEmail}|${req.ip}`, limit: 5 },
+            { kind: "recipient", value: requestEmail, limit: 20 },
+          ],
           windowMs: 60 * 60_000,
           failClosed: true,
         },
@@ -1061,9 +1108,15 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
     if (
       await refusedByRateLimit(req, reply, {
         scope: "portal_login_verify",
+        // Per (email, business, IP): wrong codes from elsewhere cannot lock the customer out
+        // at every business (M-M5). Guessing is bounded by the tries on each code.
         keys: [
           { kind: "ip", value: req.ip, limit: 30 },
-          { kind: "email", value: body.data.email.toLowerCase(), limit: 15 },
+          {
+            kind: "email",
+            value: `${body.data.email.toLowerCase()}|${body.data.business}|${req.ip}`,
+            limit: 15,
+          },
         ],
         windowMs: AUTH_WINDOW_MS,
         failClosed: true,
@@ -1292,6 +1345,8 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
       return_url: sessionRow?.redirectUrl ?? sf.portalReturnUrl ?? sf.defaultReturnUrl,
       // The one website that may frame this session; the embedded portal posts its events there.
       embed_origin: sessionRow?.embedOrigin ?? null,
+      /** A dashboard preview: the page says nothing changes. */
+      preview: ctx.preview,
     };
   });
 
@@ -1629,6 +1684,39 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
         return eff && active ? eff.filter((m) => active.includes(m)) : eff;
       };
       const cfg = resolveStorefrontConfig(biz);
+      /**
+       * UPI on Pay now (`upi_app_buttons`, `upi_qr_on_computers`): a RazorPay account that
+       * takes UPI in INR, with the business's public key so the page can start a payment.
+       */
+      const upiOnPage = async (g: (typeof gws)[number]) => {
+        if (purpose !== "payment" || currency?.toUpperCase() !== "INR") return {};
+        if (g.gatewayKey !== "razorpay" || !(cfg.upiAppButtons || cfg.upiQrOnComputers)) return {};
+        if (!(await railsFor(g))?.includes("upi")) return {};
+        const acc = accByPublic.get(g.id);
+        let key: string | undefined;
+        try {
+          key = acc ? resolveAdapter(acc).browserPublishableKey?.() : undefined;
+        } catch {
+          key = undefined;
+        }
+        return key
+          ? {
+              upi_apps: { key_id: key, phones: cfg.upiAppButtons, computers: cfg.upiQrOnComputers },
+            }
+          : {};
+      };
+      /** Razorpay: amex. Only on an account whose rails include card. */
+      const cardsWithoutAutopayOn = async (g: (typeof gws)[number]) => {
+        const acc = accByPublic.get(g.id);
+        if (!acc || !(await railsFor(g))?.includes("card")) return {};
+        let brands: readonly string[] = [];
+        try {
+          brands = resolveAdapter(acc).capabilities.cardBrandsWithoutAutopay ?? [];
+        } catch {
+          brands = [];
+        }
+        return brands.length > 0 ? { cards_without_autopay: [...brands] } : {};
+      };
       /** `payment_form_early`: a Stripe card form mounts before the setup exists. */
       const browserKey = (gwa: string) => {
         const acc = accByPublic.get(gwa);
@@ -1668,6 +1756,10 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
               : null,
           // Pay now can send the buyer to this gateway's own page for Apple Pay.
           apple_pay_hosted: hostedApplePayOffered(g.gatewayKey),
+          // Pay now: UPI app buttons on phones / a UPI QR on computers (checkout settings).
+          ...(await upiOnPage(g)),
+          // Card brands this account takes once but cannot save for automatic payments.
+          ...(await cardsWithoutAutopayOn(g)),
         })),
       );
       /**
@@ -1700,6 +1792,8 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
         method_routes,
         // Add a payment method shows the gateway's form with the missing details.
         payment_form_early: cfg.paymentFormEarly,
+        // What a card in `cards_without_autopay` does here: pays each invoice, or is refused.
+        cards_without_autopay: cfg.cardsWithoutAutopay,
         currency: currency ?? null,
         expected_debit_minor: Number(expectedDebitMinor),
         unattended_debit_limit_minor:
@@ -2016,8 +2110,30 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
     { preHandler: [authenticatePortal] },
     async (req, reply) => {
       const { sub } = req.params as { sub: string };
+      const q = req.query as { reason_code?: unknown };
+      const reasonCode =
+        typeof q.reason_code === "string" && q.reason_code.trim()
+          ? q.reason_code.trim()
+          : undefined;
       try {
-        return await getCancelFlow(portalCtx(req), sub);
+        const { session, linkSub } = await sessionCancelGrant(
+          req.portalSession!.organizationId,
+          req.portalSession!.sessionPublicId,
+        );
+        const preview = req.portalSession!.preview;
+        // A dashboard preview shows the flow whatever the cancel switches say.
+        const flow = await getCancelFlow(portalCtx(req), sub, reasonCode, {
+          session,
+          linkSub,
+          ...(preview ? { staff: true } : {}),
+        });
+        // A preview records nothing: it is not a customer opening the flow.
+        // The first load (no reason yet) is the customer opening the flow.
+        if (!preview && !reasonCode) await recordFlowStarted(portalCtx(req), sub);
+        // The offers this customer sees: final unless the page still has to ask the reason.
+        if (!preview && (reasonCode || !flow.reason_first))
+          await recordOffersViewed(portalCtx(req), sub, flow, reasonCode);
+        return publicCancelFlow(flow);
       } catch (e) {
         return changeError(reply, e);
       }
@@ -2034,16 +2150,27 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
           offer: z.enum(["pause", "downgrade", "discount", "contact"]),
           months: z.number().int().min(1).max(12).optional(),
           reason_code: z.string().trim().min(1).max(100).optional(),
+          competitor: z.string().trim().min(1).max(60).optional(),
         }),
         req.body ?? {},
       );
       if (!body.success) return badRequest(reply, body.error);
       try {
-        return await acceptRetentionOffer(portalCtx(req), sub, {
-          offer: body.data.offer,
-          ...(body.data.months !== undefined ? { months: body.data.months } : {}),
-          ...(body.data.reason_code !== undefined ? { reasonCode: body.data.reason_code } : {}),
-        });
+        const { session, linkSub } = await sessionCancelGrant(
+          req.portalSession!.organizationId,
+          req.portalSession!.sessionPublicId,
+        );
+        return await acceptRetentionOffer(
+          portalCtx(req),
+          sub,
+          {
+            offer: body.data.offer,
+            ...(body.data.months !== undefined ? { months: body.data.months } : {}),
+            ...(body.data.reason_code !== undefined ? { reasonCode: body.data.reason_code } : {}),
+            ...(body.data.competitor !== undefined ? { competitor: body.data.competitor } : {}),
+          },
+          { session, linkSub },
+        );
       } catch (e) {
         if (e instanceof CouponError) return badRequest(reply, e.message);
         return changeError(reply, e);
@@ -2423,7 +2550,11 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
 
       const biz = await getBusinessById(ctx.organizationId, ctx.businessId);
       const cfg = resolveStorefrontConfig(biz);
-      if (!cfg.allowCancelSubscription)
+      const { linkSub } = await sessionCancelGrant(
+        ctx.organizationId,
+        req.portalSession!.sessionPublicId,
+      );
+      if (!mayCancelHere(cfg, sub, linkSub))
         return reply.code(403).send({
           error: {
             type: "invalid_request_error",
@@ -2457,12 +2588,29 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
           ctx.organizationId,
           ctx.businessId,
           "subscription_cancellation",
+          "customer",
         );
         if (!reasons.some((r) => r.code === reasonCode))
           return badRequest(
             reply,
             `Unknown reason_code '${reasonCode}'. Offered: ${reasons.map((r) => r.code).join(", ")}`,
           );
+      }
+
+      // Check the follow-up answers first: a missing required one must not cancel.
+      let answers;
+      try {
+        answers = await resolveCancelAnswers(
+          {
+            organizationId: ctx.organizationId,
+            businessId: ctx.businessId,
+            customerId: ctx.customerId,
+          },
+          reasonCode,
+          body.data.answers,
+        );
+      } catch (e) {
+        return changeError(reply, e);
       }
 
       const { cancelSubscriptionWithOptions } = await import("@/modules/subscriptions/service");
@@ -2490,10 +2638,13 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
           businessId: ctx.businessId,
           customerId: ctx.customerId,
         },
-        row.id,
+        sub,
         {
           ...(reasonCode !== undefined ? { reasonCode } : {}),
           offersShown: body.data.offers_shown === true,
+          ...(reason !== undefined ? { comment: reason } : {}),
+          ...(body.data.competitor !== undefined ? { competitor: body.data.competitor } : {}),
+          answers,
         },
       );
       return reply.code(200).send({
@@ -2617,8 +2768,15 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
       tx.select().from(subscriptions).where(eq(subscriptions.id, subscriptionId)).limit(1),
     );
     if (!sub) return null;
+    return nextChargeFrom(sub, await renewalSkipViews(organizationId, [sub]));
+  };
+  /** `nextChargeAt` for a row already read, with its page's skip views. */
+  const nextChargeFrom = (
+    sub: typeof subscriptions.$inferSelect,
+    views: Awaited<ReturnType<typeof renewalSkipViews>>,
+  ) => {
     if (sub.status === "in_trial") return sub.trialEnd;
-    const view = (await renewalSkipViews(organizationId, [sub])).get(sub.id);
+    const view = views.get(sub.id);
     return view ? view.nextBillingAt : sub.currentPeriodEnd;
   };
 
@@ -2659,6 +2817,8 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
     const storefront = resolveStorefrontConfig(biz);
     const { hideZeroValueLines, allowSkipRenewal, skipRenewalLimit } = storefront;
     const now = await businessWallClock(ctx.businessId);
+    // A cancel-flow link may cancel its one subscription even when the portal may not.
+    const { linkSub } = await sessionCancelGrant(ctx.organizationId, ctx.sessionPublicId);
     // Read once, only when cancel is on: every cancelable row offers the same list.
     const cancelReasons = storefront.allowCancelSubscription
       ? (
@@ -2666,6 +2826,7 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
             ctx.organizationId,
             ctx.businessId,
             "subscription_cancellation",
+            "customer",
           )
         ).reasons
       : [];
@@ -2674,21 +2835,36 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
     const creditSub = await withTenant(ctx.organizationId, (tx) =>
       creditUsageSubscriptionId(tx, ctx.customerId),
     );
+    // Per page, not per subscription: items, discounts, scheduled changes and skip views.
+    const shownIds = shown.map((s) => s.id);
+    const pageItems = shownIds.length
+      ? await withTenant(ctx.organizationId, (tx) =>
+          tx
+            .select({
+              subscriptionId: subscriptionItems.subscriptionId,
+              item: subscriptionItems,
+              price: prices,
+              kind: products.kind,
+              productName: products.name,
+            })
+            .from(subscriptionItems)
+            .innerJoin(prices, eq(prices.id, subscriptionItems.priceId))
+            .innerJoin(products, eq(products.id, prices.productId))
+            .where(inArray(subscriptionItems.subscriptionId, shownIds)),
+        )
+      : [];
+    const pageDiscounts = await portalSubscriptionDiscountsFor(
+      ctx.organizationId,
+      shownIds,
+      biz?.maxCustomerCouponCodes ?? 1,
+    );
+    const pageChanges = await listScheduledChangesFor(ctx.organizationId, shownIds);
+    const skipViews = await renewalSkipViews(ctx.organizationId, shown);
     const data = [];
     for (const sub of shown) {
-      const items = await withTenant(ctx.organizationId, (tx) =>
-        tx
-          .select({
-            item: subscriptionItems,
-            price: prices,
-            kind: products.kind,
-            productName: products.name,
-          })
-          .from(subscriptionItems)
-          .innerJoin(prices, eq(prices.id, subscriptionItems.priceId))
-          .innerJoin(products, eq(products.id, prices.productId))
-          .where(eq(subscriptionItems.subscriptionId, sub.id)),
-      );
+      const items = pageItems.filter((r) => r.subscriptionId === sub.id);
+      const subDiscounts = pageDiscounts.get(sub.id)!;
+      const changes = pageChanges.get(sub.id) ?? [];
 
       const itemViews = items.map(({ item, price, kind, productName }) => {
         // The FROZEN snapshot is the rate that will be billed — a differential add-on's
@@ -2770,6 +2946,8 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
         status: apiSubscriptionStatus(sub),
         currency: sub.currency,
         items: visibleItems,
+        // Renews by invoice because the buyer's card cannot pay automatically (amex).
+        autopay_unavailable_brand: sub.autopayUnavailableBrand ?? null,
         /** The page asks `/usage` only for these; the list never computes usage. */
         has_metered_items: items.some(({ item, price }) =>
           isMeteredPrice((item.priceSnapshot as PriceSnapshot | null) ?? snapshotPrice(price)),
@@ -2782,13 +2960,10 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
         /** When it ended; set only on a cancelled subscription. */
         ended_at: sub.status === "cancelled" ? sub.canceledAt : null,
         /** The oldest live discount, or null. `discounts` below has all of them. */
-        discount: await portalSubscriptionDiscount(ctx.organizationId, sub.id),
+        discount: subDiscounts.discounts[0] ?? null,
         // Every live discount, and how many more codes the buyer can enter here (0495).
-        ...(await portalSubscriptionDiscounts(
-          ctx.organizationId,
-          sub.id,
-          biz?.maxCustomerCouponCodes ?? 1,
-        ).then((d) => ({ discounts: d.discounts, coupon_codes_left: d.couponCodesLeft }))),
+        discounts: subDiscounts.discounts,
+        coupon_codes_left: subDiscounts.couponCodesLeft,
         // Ship-to (0360): `shipping_address_id` null = ships to the customer's default.
         ...(await portalShipTo(ctx.organizationId, sub)),
         trial_end: sub.trialEnd,
@@ -2798,7 +2973,7 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
           ? {
               // The instant of the charge: the trial end, else the first renewal not skipped.
               // (`new_period_end` is the end of the term that renewal starts, a period later.)
-              at: await nextChargeAt(ctx.organizationId, sub.id),
+              at: nextChargeFrom(sub, skipViews),
               /** Tax included — the figure the invoice will state. */
               total_minor: renewal.total_minor,
               /** After the customer's credit balance, i.e. what we would actually collect. */
@@ -2841,9 +3016,7 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
         // Plan changes (Phase 2): whether the plan card offers "Change plan", and a change
         // already scheduled for the term end.
         plan_change: await (async () => {
-          const scheduled = (await listScheduledChanges(ctx.organizationId, sub.id)).find(
-            (c) => c.type === "change" && c.status === "scheduled",
-          );
+          const scheduled = changes.find((c) => c.type === "change" && c.status === "scheduled");
           return {
             allowed:
               storefront.allowPlanChanges &&
@@ -2863,7 +3036,8 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
             storefront,
             sub,
             cancelReasons,
-            sub.status === "paused" && (await pausedByOffer(ctx.organizationId, sub.id)),
+            sub.status === "paused" && sub.pauseSource === "retention_offer",
+            ctx.preview || mayCancelHere(storefront, sub.publicId, linkSub),
           );
           // The portal pauses and resumes with no options, so the business's `pause_config`
           // decides both: say which, where pause or resume is offered.
@@ -2893,9 +3067,8 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
           sub.status === "paused"
             ? {
                 resumes_at:
-                  (await listScheduledChanges(ctx.organizationId, sub.id)).find(
-                    (c) => c.type === "resume" && c.status === "scheduled",
-                  )?.effectiveAt ?? null,
+                  changes.find((c) => c.type === "resume" && c.status === "scheduled")
+                    ?.effectiveAt ?? null,
               }
             : null,
         skip_renewal: allowSkipRenewal
@@ -3548,6 +3721,8 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
      * own form offers its rails (an older client).
      */
     method_type: z.enum(BUYER_METHOD_TYPES).optional(),
+    /** On a computer: pay by a UPI QR shown on the page (`upi_qr_on_computers`). */
+    upi_qr: z.boolean().optional(),
   });
   /**
    * #28a — `GatewayRouterError`, `ProviderRefusalError` and `PaymentMethodConfigError`
@@ -4096,7 +4271,24 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
                   methodType: parsed.data.method_type,
                   save: parsed.data.save_method === true,
                 }))));
-          if (switched || methodSwitched) {
+          // A UPI QR and the gateway's own form are different charges (`upi_qr`).
+          const wantsQr =
+            Boolean(parsed.data.upi_qr) && resolveStorefrontConfig(biz).upiQrOnComputers;
+          const qrSwitched =
+            verdict === "open" &&
+            !switched &&
+            !methodSwitched &&
+            ((openIntent.nextAction as { mode?: string } | null)?.mode === "upi_qr") !== wantsQr;
+          if (switched || methodSwitched || qrSwitched) {
+            // A QR stays payable at the gateway until it is closed; an order has nothing to close.
+            await closeOpenPaymentIntent(ctx.organizationId, ctx.businessId, openIntent).catch(
+              (e: unknown) =>
+                log.warn("could not close the charge a new one replaced", {
+                  event: "replaced_charge_close_failed",
+                  intent: openIntent.publicId,
+                  error: e instanceof Error ? e.message : String(e),
+                }),
+            );
             try {
               await voidPaymentIntent(ctx.organizationId, ctx.businessId, openIntent.publicId);
             } catch (e) {
@@ -4110,7 +4302,7 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
               );
             }
           }
-          if (verdict === "open" && !switched && !methodSwitched) {
+          if (verdict === "open" && !switched && !methodSwitched && !qrSwitched) {
             const openView = serializePaymentIntent(openIntent);
             /**
              * Replayable only while the stored `next_action` is still there. It is, for a
@@ -4333,7 +4525,10 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
         if (
           !savedPm &&
           saveCfg !== "never" &&
-          (parsed.data.save_method === true || saveCfg === "always") &&
+          // `always` saves unless the buyer cleared the box, which the page offers only where
+          // a card cannot be saved (`pay_options…save.cannot_save_brands`, Razorpay amex).
+          (parsed.data.save_method === true ||
+            (saveCfg === "always" && parsed.data.save_method !== false)) &&
           parsed.data.save_text_version
         ) {
           try {
@@ -4408,6 +4603,14 @@ export async function registerCustomerPortalRoutes(app: FastifyInstance) {
           ...(saveAsk ? { saveForFuture: true, saveConsent: saveAsk } : {}),
           ...(parsed.data.method_type && !savedPm && !parsed.data.wallet
             ? { methodTypes: [parsed.data.method_type] }
+            : {}),
+          // A QR only where the business offers one, and never to save a method (a mandate).
+          ...(parsed.data.upi_qr &&
+          !savedPm &&
+          !parsed.data.wallet &&
+          !saveAsk &&
+          resolveStorefrontConfig(biz).upiQrOnComputers
+            ? { upiQr: true }
             : {}),
         });
         const view = serializePaymentIntent(intent);
@@ -4914,6 +5117,8 @@ export function portalSubscriptionActions(
   reasons: Array<{ code: string; label: string }>,
   /** Paused through the cancel flow's pause offer: the customer may resume it. */
   pausedByOffer = false,
+  /** `mayCancelHere` for this session; defaults to the business's cancel switch alone. */
+  cancelHere = cfg.allowCancelSubscription && cfg.cancelInPortal,
 ): {
   cancel: {
     timing: "immediately" | "end_of_term";
@@ -4926,9 +5131,7 @@ export function portalSubscriptionActions(
   const ended = sub.status === "cancelled";
   return {
     cancel:
-      cfg.allowCancelSubscription && !ended && !sub.cancelAtPeriodEnd
-        ? { timing: cfg.cancelTiming, reasons }
-        : null,
+      cancelHere && !ended && !sub.cancelAtPeriodEnd ? { timing: cfg.cancelTiming, reasons } : null,
     pause: cfg.allowPauseResume && sub.status === "active" && !sub.cancelAtPeriodEnd,
     resume: (cfg.allowPauseResume || pausedByOffer) && sub.status === "paused",
     reactivate: cfg.allowReactivate && !ended && sub.cancelAtPeriodEnd,

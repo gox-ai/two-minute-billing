@@ -54,6 +54,13 @@ client gets a short-lived access token and a rotating refresh token.
   host's proxy forwards only `/mcp`, `/.well-known/oauth-*` and `/oauth/`.
 
 ## Changelog
+- **2026-12-14** — A grant is only as wide as its member today: every access token and refresh
+  re-reads the member's membership (`livePermissionsOf`) and each request must hold the exact
+  permission on both the key's read map and the member (`delegatedPermissions`). Removed →
+  no access; narrower role → narrower reads. Password reset or change, "sign out everywhere"
+  and turning 2FA off end the person's grants (`revokeOAuthGrantsOf`). `mcp` is on the map
+  only when the member holds `mcp:use`.
+- **2026-12-14** — Approving a connection request needs a fresh step-up.
 - **2026-11-27** — Issuer fallback: `MCP_PUBLIC_URL`, else `ADVERTISED_API_URL`, else the request origin, now
   normalised (a default port in the Host header no longer makes the issuer differ from the resource URLs).
 - **2026-11-07** — `MCP_PUBLIC_URL`: a dedicated public host for the MCP server and its OAuth.

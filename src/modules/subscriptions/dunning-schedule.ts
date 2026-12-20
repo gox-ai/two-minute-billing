@@ -205,17 +205,19 @@ export function railRetryNotBefore(rail: string | null | undefined, now: Date): 
 }
 
 /**
- * The network's retry cap for a rail, or null when the rail has none. A card mandate whose
- * issuer is known to be outside India is not under RBI's rule.
+ * The network's retry cap for a rail, or null when the rail has none. A card mandate known
+ * to be issued outside India (a foreign issuer country, or `issuedInIndia === false`) is not
+ * under RBI's rule. Unknown stays capped.
  */
 export function networkRetryCap(
   rail: string | null | undefined,
   issuerCountry?: string | null,
+  issuedInIndia?: boolean | null,
 ): number | null {
   if (!rail) return null;
   const r = rail.toLowerCase();
   const issuer = issuerCountry?.trim().toUpperCase();
-  if (r === "card" && issuer && issuer !== "IN") return null;
+  if (r === "card" && ((issuer && issuer !== "IN") || issuedInIndia === false)) return null;
   return NETWORK_RETRY_CAP[r] ?? null;
 }
 
@@ -233,8 +235,9 @@ export function capRetryDaysForRail(
   retryDays: number[],
   rail: string | null | undefined,
   issuerCountry?: string | null,
+  issuedInIndia?: boolean | null,
 ): number[] {
-  const cap = networkRetryCap(rail, issuerCountry);
+  const cap = networkRetryCap(rail, issuerCountry, issuedInIndia);
   return cap == null || retryDays.length <= cap ? retryDays : retryDays.slice(0, cap);
 }
 
@@ -421,6 +424,8 @@ export function planFailureRearm(input: {
   requestFault?: boolean;
   /** `payment_methods.issuer_country` of the failed instrument; a foreign card mandate is uncapped. */
   issuerCountry?: string | null;
+  /** `payment_methods.issued_in_india` of the failed instrument; `false` is uncapped too. */
+  issuedInIndia?: boolean | null;
   /**
    * This async failure arrived after the gateway ran the cycle's own retries
    * (`gatewayRunsRetries`). The engine adds none in the cycle: the invoice parks.
@@ -456,7 +461,12 @@ function planFailureRearmInner(input: Parameters<typeof planFailureRearm>[0]): F
   // What this rail will actually accept, which may be shorter than what the merchant
   // configured. Computed once, up front, so every branch below reasons about the
   // schedule that will really run rather than the one on the settings screen.
-  const cappedRetryDays = capRetryDaysForRail(retryDays, input.mandateRail, input.issuerCountry);
+  const cappedRetryDays = capRetryDaysForRail(
+    retryDays,
+    input.mandateRail,
+    input.issuerCountry,
+    input.issuedInIndia,
+  );
   const cadence = input.adaptiveCadence ?? DEFAULT_ADAPTIVE_CADENCE;
   // A generic refusal parks after its last adaptive retry; the default is 1 + 3.
   const retryThenParkAttempts =
@@ -824,6 +834,9 @@ export type FinalSubscriptionAction =
   | "stop_charging"
   | "retain";
 
+/** What a late payment does to a dunning end action (`cancel_at_term_end`, `pause`, `stop_charging`). */
+export type FinalLatePaymentAction = "restore" | "keep";
+
 /** Every end action, in screen order (2.17). `cancel` and `retain` are the original two. */
 export const FINAL_SUBSCRIPTION_ACTIONS = [
   "cancel",
@@ -865,7 +878,12 @@ export interface DunningConfig {
    */
   mode: "fixed" | "smart";
   retryDays: number[];
-  finalAction: { invoice: FinalInvoiceAction; subscription: FinalSubscriptionAction };
+  finalAction: {
+    invoice: FinalInvoiceAction;
+    subscription: FinalSubscriptionAction;
+    /** A late payment of the exhausted invoice: undo the end action, or keep it. */
+    onLatePayment: FinalLatePaymentAction;
+  };
   /** Per-instrument retry offsets (2.48). An absent kind uses `retryDays`. */
   retriesByMethod: Partial<Record<DunningMethodKind, number[]>>;
   /** Smart mode's adaptive cadences (2.59). Default = the coded values. */
@@ -1004,12 +1022,24 @@ export interface DunningConfig {
   minimumAmounts: Readonly<Record<string, number>>;
 }
 
+/**
+ * The dunning config a newly created business starts with: a person gets the late-payment
+ * undo on; a key keeps the resolver defaults. Other keys stay at their defaults.
+ */
+export function initialDunningConfig(creator: {
+  hasOperator?: boolean;
+}): Record<string, unknown> | undefined {
+  return creator.hasOperator === true
+    ? { final_action: { invoice: "not_paid", subscription: "cancel", on_late_payment: "restore" } }
+    : undefined;
+}
+
 /** The default when a business configures nothing: fixed mode, 4 retries, invoice not_paid, sub cancelled, collect-on-PM-update on. */
 export const DEFAULT_DUNNING_CONFIG: DunningConfig = {
   mode: "fixed",
   requireSuccessfulChargeOnReactivation: true,
   retryDays: DUNNING_RETRY_DAYS,
-  finalAction: { invoice: "not_paid", subscription: "cancel" },
+  finalAction: { invoice: "not_paid", subscription: "cancel", onLatePayment: "keep" },
   retriesByMethod: {},
   adaptiveCadence: DEFAULT_ADAPTIVE_CADENCE,
   collectOnPaymentMethodUpdate: true,
@@ -1039,7 +1069,7 @@ export function resolveDunningConfig(
   const raw = overlayPolicy(biz?.dunningConfig ?? null, policyConfig) as {
     mode?: unknown;
     retries?: unknown;
-    final_action?: { invoice?: unknown; subscription?: unknown };
+    final_action?: { invoice?: unknown; subscription?: unknown; on_late_payment?: unknown };
     retries_by_method?: unknown;
     adaptive_cadence?: unknown;
     collect_on_payment_method_update?: unknown;
@@ -1083,6 +1113,8 @@ export function resolveDunningConfig(
       subscription: (FINAL_SUBSCRIPTION_ACTIONS as readonly string[]).includes(sub as string)
         ? (sub as FinalSubscriptionAction)
         : "cancel",
+      // Unset keeps today's behaviour; only an explicit "restore" undoes the end action.
+      onLatePayment: raw?.final_action?.on_late_payment === "restore" ? "restore" : "keep",
     },
     retriesByMethod: parseRetriesByMethod(raw?.retries_by_method),
     adaptiveCadence: parseAdaptiveCadence(raw?.adaptive_cadence),
@@ -1176,7 +1208,11 @@ export function dunningPolicyConfigJson(input: unknown): Record<string, unknown>
     enabled: c.enabled,
     mode: c.mode,
     retries: c.retryDays.map((d) => ({ after_days: d })),
-    final_action: { invoice: c.finalAction.invoice, subscription: c.finalAction.subscription },
+    final_action: {
+      invoice: c.finalAction.invoice,
+      subscription: c.finalAction.subscription,
+      on_late_payment: c.finalAction.onLatePayment,
+    },
     retries_by_method: Object.fromEntries(
       Object.entries(c.retriesByMethod).map(([k, days]) => [
         k,

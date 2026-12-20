@@ -21,7 +21,8 @@ import { closeDb, systemDb } from "@/platform/db";
 import { config } from "@/platform/config";
 import { eq } from "drizzle-orm";
 import { apiKeys, oauthGrants } from "@db/schema";
-import { signup } from "@/modules/auth/service";
+import { acceptInvite, changePassword, inviteUser, signup } from "@/modules/auth/service";
+import { authTokens } from "@db/schema";
 import { createBusiness, createOrganization, listApiKeys } from "@/modules/tenancy/service";
 import { createCustomer } from "@/modules/customers/service";
 import { setMetadataFetcherForTests } from "@/modules/oauth/service";
@@ -600,6 +601,139 @@ const c1 = await connect();
   ok("I2 the API's own host never appears to a connector", !seen.includes("api-internal"));
   cfg.MCP_PUBLIC_URL = before.mcp;
   cfg.ADVERTISED_API_URL = before.webhook;
+}
+
+// ── § J · a grant is only as wide as its member, today (pentest A-M2, M-M3, M-M6, M-M4) ──
+{
+  const PASSWORD = "Grant-Member-2026!x";
+  const member = async (role: string, tag: string) => {
+    const inv = await inviteUser({
+      organizationId: orgId,
+      email: `j-${tag}-${uniq}@example.com`,
+      role,
+    });
+    const tok = `invt_${randomBytes(32).toString("base64url")}`;
+    await systemDb.insert(authTokens).values({
+      userId: inv.userId,
+      tokenHash: createHash("sha256").update(tok).digest("hex"),
+      purpose: "invite",
+      expiresAt: new Date(Date.now() + 3600_000),
+    });
+    const s = await acceptInvite(tok, PASSWORD);
+    // Accepting ends the invite id (M-M2): the member is known by their user id.
+    return { userId: inv.userId, publicId: s.user.userPublicId, cookie: `tmb_session=${s.token}` };
+  };
+  const connectAs = async (memberCookie: string) => {
+    const redirect = "https://client.example.com/cb";
+    const reg = (await register([redirect])).json() as { client_id: string };
+    const v = verifier();
+    const a = await authorize({
+      response_type: "code",
+      client_id: reg.client_id,
+      redirect_uri: redirect,
+      code_challenge: challengeOf(v),
+      code_challenge_method: "S256",
+      state: "st-j",
+      scope: "mcp:read",
+    });
+    const decided = (
+      await app.inject({
+        method: "POST",
+        url: `/auth/oauth/requests/${consentId(String(a.headers.location))}/approve`,
+        headers: { cookie: memberCookie },
+        payload: { business: biz.publicId },
+      })
+    ).json() as { redirect_to: string };
+    const code = new URL(decided.redirect_to).searchParams.get("code")!;
+    const t = (
+      await token({
+        grant_type: "authorization_code",
+        code,
+        client_id: reg.client_id,
+        redirect_uri: redirect,
+        code_verifier: v,
+      })
+    ).json() as Record<string, string>;
+    return { client: reg.client_id, at: t.access_token!, rt: t.refresh_token! };
+  };
+  const readsBuyers = async (at: string) => {
+    const r = await mcp(at, "/mcp", "tools/call", {
+      name: "search_customers",
+      arguments: { query: `buyer-${uniq}` },
+    });
+    return (
+      r.statusCode === 200 && String(r.json().result?.content?.[0]?.text).includes(`buyer-${uniq}`)
+    );
+  };
+
+  // Downgrade: a custom role without customers:view reads no customers through the old grant.
+  const narrow = await member("admin", "narrow");
+  const cn = await connectAs(narrow.cookie);
+  ok("J1 a member's app reads customers while the member can", await readsBuyers(cn.at));
+  const role = await app.inject({
+    method: "POST",
+    url: "/v1/roles",
+    headers: { cookie, "idempotency-key": randomBytes(8).toString("hex") },
+    payload: { name: `J narrow ${uniq}`, permissions: ["mcp:use", "mcp:connect", "invoices:view"] },
+  });
+  const roleId = (role.json() as { id?: string }).id ?? "";
+  const moved = await app.inject({
+    method: "PATCH",
+    url: `/auth/members/${narrow.publicId}`,
+    headers: { cookie },
+    payload: { role: roleId },
+  });
+  ok(
+    "J2 the owner moves the member to a narrower role",
+    role.statusCode === 201 && moved.statusCode === 200,
+  );
+  ok("J3 …and the same token no longer reads customers", !(await readsBuyers(cn.at)));
+
+  // Removal: the token and its refresh both stop.
+  const leaver = await member("admin", "leaver");
+  const cl = await connectAs(leaver.cookie);
+  ok("J4 a leaver's app reads before removal", await readsBuyers(cl.at));
+  await app.inject({
+    method: "DELETE",
+    url: `/auth/members/${leaver.publicId}`,
+    headers: { cookie },
+  });
+  ok("J5 after removal the access token is refused", (await mcp(cl.at, "/mcp")).statusCode === 401);
+  const refreshed = await token({
+    grant_type: "refresh_token",
+    refresh_token: cl.rt,
+    client_id: cl.client,
+  });
+  ok("J6 …and refresh is refused", refreshed.statusCode === 400);
+
+  // A password change ends every grant the person approved.
+  const changer = await member("admin", "changer");
+  const cc = await connectAs(changer.cookie);
+  await changePassword({
+    userId: changer.userId,
+    currentPassword: PASSWORD,
+    newPassword: "Grant-Member-2026!y",
+  });
+  ok(
+    "J7 a password change ends the person's grants",
+    (await mcp(cc.at, "/mcp")).statusCode === 401,
+  );
+
+  // One message per request: a batch is metered once, so it is refused.
+  const batch = await app.inject({
+    method: "POST",
+    url: "/mcp",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      authorization: `Bearer ${(await connect()).tokens.access_token}`,
+    },
+    payload: [
+      { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
+      { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
+    ],
+  });
+  ok("J8 a JSON-RPC batch is refused (400)", batch.statusCode === 400);
 }
 
 await app.close();

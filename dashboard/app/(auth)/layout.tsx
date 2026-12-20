@@ -4,6 +4,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import { Providers } from "@/components/providers";
 import { SwRegister } from "@/components/app-install/sw-register";
+import { scriptNonce } from "@/lib/nonce";
 
 /**
  * Root layout for the four PUBLIC operator pages — sign in, forgot password, reset
@@ -62,14 +63,15 @@ export const viewport: Viewport = {
  */
 const inter = Inter({ subsets: ["latin"], display: "swap", variable: "--font-inter" });
 
-export default function AuthLayout({ children }: { children: ReactNode }) {
+export default async function AuthLayout({ children }: { children: ReactNode }) {
+  const nonce = await scriptNonce();
   return (
     <html lang="en" className={inter.variable} suppressHydrationWarning>
       <body className="bg-background font-sans text-foreground antialiased">
         {/* Theme + tooltips + the toaster these pages report errors through. NOT
             `forcedTheme` — unlike the storefront, this is our own surface and an operator's
             light/dark choice should survive being signed out. */}
-        <Providers>
+        <Providers nonce={nonce}>
           {/* An installed app whose session ended opens here; the worker gives it the offline page. */}
           <SwRegister />
           <main className="flex min-h-screen items-center justify-center px-4 py-10">

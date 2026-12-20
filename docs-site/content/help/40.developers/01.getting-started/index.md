@@ -1,5 +1,5 @@
 ---
-title: Getting started
+title: Getting started for developers
 description: "Where to begin with the Two Minute Billing API: what the engine does, how to run a subscription in test mode, and which page to read next for your use case."
 seo:
   title: "Get started with the billing API"

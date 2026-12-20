@@ -1,92 +1,61 @@
 <script setup lang="ts">
-/** Product: bring-your-own gateway, routing, backup cards, reconciliation, refunds and disputes. */
+/**
+ * Product: recurring payments on your own gateway accounts, routing, ACH, reconciliation.
+ * Brief: tmbilling-growth deliverables/product-payments (approved J0360). Backup cards and
+ * charge-on-card-add are told in full on /product/recovery; this page links there.
+ */
 import gatewayData from "../../../data/gateways.json";
-import MkIllustration from "~/components/marketing/MkIllustration.vue";
 import MkCta from "~/components/marketing/MkCta.vue";
 import MkFaq from "~/components/marketing/MkFaq.vue";
-import MkGatewayTable from "~/components/marketing/MkGatewayTable.vue";
-import MkPageBleed from "~/components/marketing/MkPageBleed.vue";
-import MkPageHero from "~/components/marketing/MkPageHero.vue";
-import MkPageTrust from "~/components/marketing/MkPageTrust.vue";
-import MkPageWhy from "~/components/marketing/MkPageWhy.vue";
-import MkPageZig from "~/components/marketing/MkPageZig.vue";
-import MkRelated from "~/components/marketing/MkRelated.vue";
+import MkFold from "~/components/marketing/MkFold.vue";
+import MkIllustration from "~/components/marketing/MkIllustration.vue";
+import MkKit from "~/components/marketing/MkKit.vue";
+import MkProductGateways from "~/components/marketing/MkProductGateways.vue";
+import MkProductHero from "~/components/marketing/MkProductHero.vue";
+import MkProductMove from "~/components/marketing/MkProductMove.vue";
+import MkProductPoints from "~/components/marketing/MkProductPoints.vue";
+import MkProductRow from "~/components/marketing/MkProductRow.vue";
+import MkProductShelf from "~/components/marketing/MkProductShelf.vue";
+import MkProductTrust from "~/components/marketing/MkProductTrust.vue";
+import MkProductWhy from "~/components/marketing/MkProductWhy.vue";
+import MkProse from "~/components/marketing/MkProse.vue";
 
 definePageMeta({ layout: "marketing", header: false, footer: false });
 
-const routes = [
-  { currency: "INR", gateway: "Razorpay", methods: "Cards · UPI · Net banking · e-mandate" },
-  { currency: "USD", gateway: "Stripe", methods: "Cards · Apple Pay · Google Pay" },
-  { currency: "EUR", gateway: "Stripe", methods: "Cards · Apple Pay · Google Pay" },
-  { currency: "USD", gateway: "PayPal", methods: "PayPal" },
-];
-
-const charge = [
-  {
-    icon: "i-lucide-layers",
-    title: "Backup cards in the same attempt",
-    body: "If the default card declines, the customer's backup cards are tried in turn, up to three cards in all.",
-  },
-  {
-    icon: "i-lucide-shield-check",
-    title: "Authentication on the page",
-    body: "When the bank asks for 3-D Secure, the customer completes it on the checkout or portal page.",
-  },
-  {
-    icon: "i-lucide-zap",
-    title: "Charge when a card is added",
-    body: "A customer who saves a working card pays what is owed at once, instead of at the next retry.",
-  },
-];
+const freeBand = await useFreeBand();
+const offers = await useCatalogOffers();
+const reason = computed(
+  () => `Free while you bill less than ${freeBand.value} a month. No credit card.`,
+);
+const count = gatewayData.gateways.length;
 
 const records = [
   {
-    icon: "i-lucide-clock-check",
     title: "Late settlements",
     body: "A payment the gateway confirms hours later is marked paid when the confirmation arrives.",
   },
   {
-    icon: "i-lucide-undo-2",
     title: "Reversals",
     body: "A payment that reverses reopens its invoice and puts it back in the retry queue.",
   },
   {
-    icon: "i-lucide-hand-coins",
     title: "Refunds",
     body: "Refund to the original payment method from a credit note, with the reason recorded.",
   },
   {
-    icon: "i-lucide-gavel",
     title: "Disputes",
     body: "Each chargeback shows the payment, the amount, the bank's reason and its stage.",
   },
-  {
-    icon: "i-lucide-terminal",
-    title: "Gateway logs",
-    body: "Every call to your gateway and what came back, failures included.",
-  },
-  {
-    icon: "i-lucide-flask-conical",
-    title: "A test gateway",
-    body: "Every test business has one, with cards that decline, time out or reverse on demand.",
-  },
 ];
 
-const why = [
+const yours = [
   {
-    figure: "0%",
-    label: "Of your revenue to us",
-    body: "Cloud plans are a flat monthly price. Your gateway charges its own fees, as it does today.",
+    title: "Your gateway's rates",
+    body: "You keep your gateway pricing and your relationship with the card networks.",
   },
   {
-    figure: "12",
-    label: "Gateways to select from",
-    body: "Several gateways side by side, each charging the currencies you route to it.",
-  },
-  {
-    figure: "3 cards",
-    label: "Tried in one attempt",
-    body: "The default card, then up to two backup cards, before a failed charge has to wait for a retry.",
+    title: "Your payouts",
+    body: "Money pays out to your bank on your gateway's schedule, never through us.",
   },
 ];
 
@@ -99,7 +68,7 @@ const routing = [
   {
     icon: "i-lucide-key-square",
     title: "Live keys for live businesses",
-    body: "A test business takes test credentials and a live one live credentials. A mismatch is refused up front.",
+    body: "A test business takes test credentials and a live one live credentials. A mismatch is refused.",
   },
   {
     icon: "i-lucide-lock",
@@ -128,7 +97,7 @@ const log = [
   },
   {
     icon: "i-lucide-hand-coins",
-    text: "Refund from credit note CN-0042",
+    text: "Refund from a credit note",
     result: "Refunded",
     tone: "ok",
   },
@@ -140,7 +109,27 @@ const log = [
   },
 ];
 
+const why = [
+  {
+    term: "Your rates and your payouts",
+    body: "We take no share of what you collect. Your gateway charges its own fees, as it does today.",
+  },
+  {
+    term: `${count} gateways to select from`,
+    body: "Several gateways side by side, each charging the currencies you route to it.",
+  },
+  {
+    term: "Up to three cards in one attempt",
+    body: "The default card, then up to two backup cards, before a failed charge waits for a retry.",
+  },
+];
+
 const faq = [
+  {
+    label: "Are you a payment gateway?",
+    content:
+      "No. Two Minute Billing is billing software. It tells your own gateway account when to charge, how much and which saved payment method to use. The gateway moves the money.",
+  },
   {
     label: "Do you hold my money?",
     content:
@@ -149,12 +138,17 @@ const faq = [
   {
     label: "Do you charge a fee per transaction?",
     content:
-      "No. Cloud plans are a flat monthly price. Your gateway charges its own fees, as it does today.",
+      "No. You pay a fixed monthly fee for Cloud. Your gateway charges its own fees, as it does today.",
+  },
+  {
+    label: "Which gateways support ACH bank debit?",
+    content:
+      "Stripe, Authorize.net (eCheck) and GoCardless take ACH debits for renewals. Square takes ACH only to pay an invoice now. The table of payment methods on this page has each gateway.",
   },
   {
     label: "Can I use two payment gateways in the same business?",
     content:
-      "Yes. Connect both, for example Stripe and Razorpay, and list the currencies and payment methods each one handles. Rupee charges go to Razorpay and the rest to Stripe, with no setting for the customer to select.",
+      "Yes. Connect both, for example Stripe and PayPal, and list the currencies and payment methods each one handles. Each charge goes to the account that handles it, with no setting for the customer to select.",
   },
   {
     label: "What if a customer pays in a currency no gateway handles?",
@@ -164,141 +158,180 @@ const faq = [
   {
     label: "Where are my gateway keys kept?",
     content:
-      "Encrypted at rest. The API accepts them but never returns them, and they are used only to charge, refund and save cards for you.",
+      "Encrypted at rest. The API accepts them but never returns them, and they are used only to charge, refund and save payment methods for you.",
+    link: { text: "save payment methods", to: "/help/guides/payment-methods" },
   },
 ];
 
 useMarketingSeo({
-  title: "Multi-gateway recurring payments",
+  title: "Recurring payment gateway routing",
   crumb: "Payments",
   parents: [{ name: "Product", path: "/product" }],
   description:
-    "Collect recurring payments through your own payment gateway accounts, routed by currency, with backup cards, records that match and no share of revenue.",
+    "Recurring payment processing through your own payment gateway accounts: routed by currency, with ACH bank debit, matching records and no revenue share.",
   og: {
-    headline: "Multi-gateway payments",
+    headline: "Recurring payments",
     title: "Recurring payments through the gateways you already own",
     description: "Your own gateway accounts, routed by currency.",
   },
   faq,
+  offers,
 });
+
+const points = [
+  "Every feature is available in live mode, even when you pay nothing.",
+  "Your own payment gateway account, so the money goes straight to you",
+  "Your monthly price varies by billing range. We never take a share of revenue.",
+];
+const topics = {
+  why: "your rates and payouts",
+  own: "your own gateway",
+  gateways: "the supported gateways",
+  routing: "payment routing",
+  ach: "ACH bank debit",
+  records: "refunds, disputes and reversals",
+  moving: "keeping your gateway when you move",
+  faq: "the payments questions",
+};
 </script>
 
 <template>
   <div>
-    <MkPageHero
-      eyebrow="Multi-gateway recurring payments"
-      title="Recurring payments through the gateway accounts you already own"
-      description="Two Minute Billing charges subscriptions through your own payment gateway accounts, several of them in one business. Money goes straight to your account at your rates, with no share of your revenue to us. We decide when to charge, which card to use, and what to do when a charge fails."
-      :secondary="{ label: 'Connect a gateway', to: '/help/guides/connect-a-payment-gateway' }"
+    <!-- 1. Hero -->
+    <MkProductHero
+      h1="Recurring payments through the gateway accounts you already own"
+      lede="Two Minute Billing processes recurring payments through your own payment gateway accounts, several of them in one business. Money goes straight to your account at your rates, with no share of your revenue to us. We decide when to charge and which card to use, and [what happens when a charge fails](/product/recovery)."
+      :reason="reason"
     >
+      <template #proof>
+        <p class="pay-honest">
+          <UIcon name="i-lucide-info" class="mt-0.5 size-4.5 shrink-0" />
+          <span>We are not a payment gateway, and we never hold your funds.</span>
+        </p>
+      </template>
       <MkIllustration
         name="IllPaymentsHero"
         :width="600"
         :height="460"
-        alt="A $249.00 renewal charge succeeds and lands in the business's own gateway account; Fernhill Analytics routes INR to Razorpay, USD and EUR to Stripe, and USD to PayPal."
+        alt="Example: a renewal charge lands in the business's own gateway account, each currency routed to its gateway."
         eager
       />
-    </MkPageHero>
+    </MkProductHero>
 
-    <MkPageWhy
-      kicker="Why it matters"
+    <!-- 2. Why it matters -->
+    <MkProductWhy
       title="Keep your gateway rates and your payouts"
-      description="Billing that takes a percentage grows its fee every time you grow. Here the money moves between your customer, your gateway and your bank, and nowhere else."
+      text="Billing that takes a percentage grows its fee every time you grow. Here the money moves between your customer, your gateway and your bank, and nowhere else. We charge a [fixed monthly fee](/pricing) instead."
       :items="why"
     />
 
-    <MkPageZig
+    <!-- 3. Bring your own gateway -->
+    <MkProductRow
+      name="own"
+      surface="plain"
+      job="reassure"
       kicker="Bring your own gateway"
       title="Recurring payments go straight to your own payment gateway account"
-      accent="your own payment gateway account"
-      description="You keep your gateway pricing, your payouts and your relationship with the card networks. We send the instructions; the money never passes through us."
-      :links="[{ label: 'Integrations', to: '/integrations' }]"
+      text="We send your gateway the instructions, and the money never passes through us. Each gateway has [a setup guide](/help/guides/connect-a-payment-gateway) for its keys and webhooks."
     >
-      <MkIllustration
-        name="IllMoneyFlow"
-        :width="600"
-        :height="420"
-        alt="Two Minute Billing sends one API call to your gateway (Stripe, PayPal, Razorpay or 8 more). A $79.00 card payment goes from your customer through your gateway to your bank. Two Minute Billing never holds the money."
-      />
-    </MkPageZig>
+      <MkProductPoints :items="yours" as="terms" one />
+      <template #visual>
+        <MkIllustration
+          name="IllMoneyFlow"
+          :width="600"
+          :height="420"
+          alt="Example: a card payment goes from your customer through your own gateway to your bank, never through us."
+        />
+      </template>
+    </MkProductRow>
 
-    <section class="py-10 lg:py-14" aria-labelledby="pay-gateways">
-      <div class="mx-auto max-w-(--ui-container) px-4 sm:px-6 lg:px-8">
-        <div class="max-w-3xl">
-          <p class="mk-kicker mb-4 w-fit">Supported gateways</p>
-          <h2 id="pay-gateways" class="mk-h2 text-highlighted">
-            {{ gatewayData.gateways.length }} payment gateways, on your own accounts
-          </h2>
-          <p class="mt-4 text-[1.0625rem] leading-relaxed text-pretty text-muted">
-            The payment methods each gateway gives your customers, and the wallets they can use to
-            pay an invoice now.
+    <!-- 4. Supported gateways: the page's own tool -->
+    <MkFold id="gateways" name="gateways" surface="tint" job="compare">
+      <UContainer>
+        <div class="pay-head">
+          <p class="mk-kicker">Supported gateways</p>
+          <h2 class="mk-h2 text-highlighted">{{ count }} payment gateways, on your own accounts</h2>
+          <p>
+            <MkProse
+              text="The payment methods each gateway gives your customers, and the wallets they can use to pay an invoice now. Filter by what your customers pay with; the [gateway integrations](/integrations) page has each one's setup."
+            />
           </p>
         </div>
-        <div class="mt-10">
-          <MkGatewayTable />
-        </div>
-      </div>
-    </section>
+        <MkProductGateways />
+      </UContainer>
+    </MkFold>
 
-    <MkPageZig
+    <!-- 5. Routing -->
+    <MkProductRow
+      :shot="{
+        src: '/product/gateways-2026-10-27',
+        alt: 'The payment gateways list: each connected account with its mode, its currencies and its status',
+        scale: 1.45,
+      }"
+      name="routing"
+      surface="plain"
+      job="show"
       flip
-      bleed
       kicker="Payment routing"
       title="Route each payment to a gateway account by currency and payment method"
-      accent="currency and payment method"
-      description="Run Razorpay for rupees and Stripe for everything else. The account is selected from the currency and the payment method, so customers never need to know."
-      :points="routing"
-      :links="[
-        { label: 'Connect a gateway', to: '/help/guides/connect-a-payment-gateway' },
-        { label: 'E-mandates for recurring INR', to: '/solutions/india' },
-      ]"
+      text="Run Stripe for cards and PayPal for PayPal buyers, or a local gateway for one currency. The account is selected from the currency and the payment method, so customers never need to know. Recurring rupees run on [e-mandates in India](/solutions/india)."
     >
-      <MkPageBleed
-        src="/product/gateways"
-        alt="The payment gateways list: each connected account with its mode, its currencies and its status"
-        :scale="1.45"
-      />
-    </MkPageZig>
+      <MkProductPoints :items="routing" />
+    </MkProductRow>
 
-    <MkPageZig
-      kicker="Fewer failed charges"
-      title="Fewer recurring payments fail in the first place"
-      accent="fail"
-      description="The cheapest failed payment is the one that never happens."
-      :points="charge"
-      :links="[{ label: 'Recovery', to: '/product/recovery' }]"
-      bleed
-    >
-      <MkPageBleed
-        src="/product/invoice-detail"
-        alt="An invoice in the dashboard, with its lines, tax, totals, addresses and the payments made against it"
-        :scale="1.45"
-      />
-    </MkPageZig>
+    <!-- 6. ACH bank debit -->
+    <MkFold id="ach" name="ach" surface="geo-grid" job="answer">
+      <UContainer>
+        <div class="pay-head">
+          <p class="mk-kicker">ACH and bank debit</p>
+          <h2 class="mk-h2 text-highlighted">ACH bank debit for US customers</h2>
+          <p>
+            <MkProse
+              text="A customer who pays by bank account gives an ACH debit authorization once, when they save the account, and each renewal debits it. The [payment methods guide](/help/guides/payment-methods) shows who shows the authorization on each gateway."
+            />
+          </p>
+        </div>
+        <ol class="pay-ach">
+          <li>
+            <b>The customer authorizes once</b>
+            <span
+              >On Authorize.net we show the authorization; on Stripe, Square and GoCardless the
+              gateway's own form shows it.</span
+            >
+          </li>
+          <li>
+            <b>Each renewal debits the account</b>
+            <span
+              >On or after the invoice date. A debit that differs from the last one is announced at
+              least 10 days before.</span
+            >
+          </li>
+          <li>
+            <b>The debit stays pending for some days</b>
+            <span
+              >The invoice shows the payment as processing until the bank collects, and we check
+              with the gateway on a schedule.</span
+            >
+          </li>
+        </ol>
+      </UContainer>
+    </MkFold>
 
-    <MkPageZig
-      flip
+    <!-- 7. Reconciliation -->
+    <MkProductRow
+      name="records"
+      surface="tint"
+      job="prove"
       kicker="Reconciliation"
       title="Refunds, disputes and reversals, recorded from your gateway"
-      accent="recorded"
-      description="Gateways confirm and reverse payments after the fact. Two Minute Billing listens, so you do not reconcile by hand."
-      :points="records"
-      :links="[
-        { label: 'Handle disputes', to: '/help/guides/handle-disputes' },
-        { label: 'Refunds and credit notes', to: '/product/invoicing' },
-      ]"
+      text="Gateways confirm and reverse payments after the fact. Two Minute Billing listens, so you do not reconcile by hand. Backup cards, which keep charges from failing at all, are on [failed payment recovery](/product/recovery)."
     >
-      <div class="mk-surface overflow-hidden" role="img" aria-labelledby="pay-log">
-        <span id="pay-log" class="sr-only"
-          >Gateway events kept in step: a payment confirmed hours later marks the invoice paid, a
-          reversal reopens it, a refund from a credit note is recorded, and a dispute waits for a
-          response.</span
-        >
-        <div aria-hidden="true">
-          <div class="flex items-center justify-between border-b border-default px-5 py-3.5">
-            <span class="text-sm font-semibold text-highlighted">From your gateway</span>
+      <template #visual>
+        <figure class="mk-surface overflow-hidden">
+          <figcaption class="pay-log-head">
+            <span>Example: from your gateway</span>
             <span class="text-xs text-muted">Kept in step</span>
-          </div>
+          </figcaption>
           <ul class="divide-y divide-default">
             <li v-for="l in log" :key="l.text" class="flex items-center gap-3 px-5 py-3">
               <UIcon :name="l.icon" class="size-4 shrink-0 text-primary" />
@@ -308,22 +341,123 @@ useMarketingSeo({
               }}</UBadge>
             </li>
           </ul>
-        </div>
-      </div>
-    </MkPageZig>
+        </figure>
+      </template>
+      <template #below>
+        <MkProductPoints :items="records" as="terms" wide class="mt-0!" />
+      </template>
+    </MkProductRow>
 
-    <MkPageTrust />
+    <!-- 8. Moving over -->
+    <MkProductMove
+      what="your customers, subscriptions and the references to their saved cards"
+      lead="Keep the gateway account you use today. Your customers' saved cards stay where they are, so the first renewal after the move charges them as before, with no new card form."
+    />
 
-    <MkFaq :items="faq" title="Recurring payments questions" />
+    <!-- 9. Trust -->
+    <MkProductTrust
+      lead="Card numbers never touch our servers or yours, and every payment, refund and reversal is a ledger entry. [Security and compliance](/security) has the detail."
+    />
 
-    <MkRelated />
+    <!-- 10. FAQ -->
+    <MkFaq
+      id="faq"
+      box
+      :items="faq"
+      title="Recurring payments questions"
+      data-fold="faq"
+      data-surface="plain"
+      data-job="answer"
+    />
 
+    <!-- 11. Close -->
     <MkCta
-      title="Connect a gateway in test mode"
-      accent="gateway"
-      description="Sign up free, collect an invoice with a test card, and read the exact call to the gateway in Logs."
-      shot="/product/gateways"
-      :secondary="{ label: 'See pricing', to: '/pricing' }"
+      place="close"
+      title="Collect your first payment on your own gateway"
+      accent="your own gateway"
+      description="Connect the gateway account you already use, add a plan and a customer, and the first renewal is charged there at your rates."
+      shot="/product/home-dashboard-2026-11-11"
+      data-fold="close"
+      data-surface="tint"
+      data-job="act"
+    />
+
+    <MkProductShelf />
+
+    <MkKit
+      title="Start billing on your own gateway"
+      :reason="reason"
+      :points="points"
+      :topics="topics"
     />
   </div>
 </template>
+
+<style scoped>
+.pay-honest {
+  display: flex;
+  gap: 0.5rem;
+  max-width: 36rem;
+  margin-top: 1.25rem;
+  padding: 0.75rem 1rem;
+  border-radius: 0.625rem;
+  background: var(--mk-plain-soft);
+  box-shadow: inset 0 0 0 1px var(--mk-plain-line);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  color: var(--mk-plain-text);
+}
+.pay-head {
+  display: grid;
+  gap: 0.75rem;
+  max-width: 48rem;
+  margin-bottom: 2.25rem;
+}
+.pay-head > p:not(.mk-kicker) {
+  font-size: 1.0625rem;
+  line-height: 1.65;
+  color: var(--ui-text-muted);
+}
+.pay-ach {
+  display: grid;
+  gap: 1.5rem;
+  counter-reset: ach;
+}
+@media (min-width: 1024px) {
+  .pay-ach {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.pay-ach li {
+  display: grid;
+  gap: 0.375rem;
+  padding-top: 1rem;
+  border-top: 2px solid var(--mk-plain-line);
+  counter-increment: ach;
+}
+.pay-ach li::before {
+  content: counter(ach, decimal-leading-zero);
+  font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.75rem;
+  color: var(--ui-text-dimmed);
+}
+.pay-ach b {
+  font-weight: 500;
+  color: var(--ui-text-highlighted);
+}
+.pay-ach span {
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  color: var(--ui-text-muted);
+}
+.pay-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.875rem 1.25rem;
+  border-bottom: 1px solid var(--ui-border);
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--ui-text-highlighted);
+}
+</style>

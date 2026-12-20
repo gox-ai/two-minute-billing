@@ -68,6 +68,31 @@ None.
   redirects, gateway form posts) open in a new tab with the Continue panel.
 
 ## Changelog
+- **2026-12-12** — `TMB.winback.open({ url })` (popup, default 480×720) and `.mount(el, { url })`
+  for a portal session with `action: "winback"`. The frame posts `winback {outcome: claimed |
+  checkout | declined}`; the popup closes at once on `declined`, 2 s after `claimed`. `embed.js`
+  changed IN PLACE, so `EMBED_SCRIPT_INTEGRITY` changed.
+- **2026-12-12** — `resolveFrameAncestor`: a preview portal session (0577) may be framed by the
+  origin the API stored on it (the dashboard's), without being on the business's list.
+- **2026-12-10** — `TMB.cancelFlow.open({ url })` (popup, default 520×720; ignores the link's
+  portal size) and `TMB.cancelFlow.mount(el, { url })` (inline) for a portal session with
+  `action: "cancel_flow"`. The frame posts `cancel_flow {outcome}`; the popup closes itself
+  (`closeOnDone: false` keeps it). `embed.js` changed IN PLACE, so `EMBED_SCRIPT_INTEGRITY`
+  changed: a site that pinned the old hash must paste the tag again.
+- **2026-12-09** — The overlay's close button stays while the checkout is busy (a provider sheet,
+  a bank page, a UPI app): the buyer can always leave. `embed.js` changed IN PLACE, so
+  `EMBED_SCRIPT_INTEGRITY` changed: a site that caches the hash (one we know of caches it for an
+  hour) must refresh it right after the deploy, or the browser refuses the script.
+- **2026-12-08** — `busy` message: while the checkout shows a payment authentication (a bank's
+  3-D Secure page, a provider sheet) the loader hides its close button, ignores Escape and lets the
+  panel take its full height. On a phone the button sat on the provider's own Cancel, and a tall
+  bank page was cut off in a panel sized to the payment step. Internal: not emitted to the page.
+- **2026-12-07** — The overlay takes the page's height: the loader reads the frame's `resize`
+  (already sent for inline mounts) into `--fit`, and the panel is `min(--fit, --h, 100%)`, so a short
+  portal no longer sits in a tall empty panel; a phone stays full screen and the new-tab notice gets
+  the full panel back. `embed.js` changed IN PLACE, so `EMBED_SCRIPT_INTEGRITY` changed: a site that
+  pinned the old hash must paste the tag again (a host that caches the hash falls back to a new tab
+  until its cache expires). Framed pages: 24px sides (16px on a phone), a wordmark beside its line.
 - **2026-12-02** — Pop-over size per business (0553): four optional ceilings on the embedding
   settings (same GET/PUT, partial update). `embed.js` is changed IN PLACE (no v2), so
   `EMBED_SCRIPT_INTEGRITY` changed; a site that pinned the old hash must paste the new tag. The

@@ -26,6 +26,7 @@
 
 import { resolveErrorId, type ResolvedErrorId } from "../platform/error-taxonomy";
 import type { ProviderKey } from "./types";
+import { withoutRequestId } from "../platform/gateway-text";
 
 export interface NormalizedDecline {
   code: string;
@@ -677,6 +678,23 @@ export function isStripeCardNotAccepted(e: {
   return e.type === "invalid_request_error" && e.param === "card" && !e.code && !e.decline_code;
 }
 
+/**
+ * A card-not-accepted refusal whose own text says the card is an India-issued American Express
+ * (Stripe India: "American Express cards issued in India aren't supported for businesses in
+ * India."). Matched on Stripe's words because nothing else in the error names the brand.
+ */
+export function isStripeIndiaAmexRefusal(e: {
+  type?: string | null;
+  code?: string | null;
+  decline_code?: string | null;
+  param?: string | null;
+  message?: string | null;
+}): boolean {
+  return (
+    isStripeCardNotAccepted(e) && /american express cards issued in india/i.test(e.message ?? "")
+  );
+}
+
 /** Our token for "the cardholder must authenticate this payment" (3DS, AFA). */
 export const AUTHENTICATION_REQUIRED_CODE = "authentication_required";
 
@@ -942,7 +960,7 @@ export function payerDeclineMessage(
   fallback: string,
 ): string {
   const internal = declineHiddenFromPayer(failure.code);
-  const message = failure.message?.trim() || null;
+  const message = withoutRequestId(failure.message?.trim() || null) || null;
   const ours =
     message != null &&
     (isPayerRuleSentence(message) ||

@@ -448,6 +448,9 @@ export async function activatePaidCreditGrants(
   // Every path that pays an invoice reaches here: a change held for it applies after commit.
   const { onInvoicePaid } = await import("@/modules/subscriptions/pending-change");
   await onInvoicePaid(tx, input.organizationId, input.invoiceId);
+  // A late payment of a dunning-exhausted invoice undoes the end action, after commit.
+  const { onDunningInvoicePaid } = await import("@/modules/subscriptions/dunning-undo");
+  await onDunningInvoicePaid(tx, input.organizationId, input.invoiceId);
   const paidAt = inv.paidAt ?? new Date();
   const flipped = await tx
     .update(creditGrants)

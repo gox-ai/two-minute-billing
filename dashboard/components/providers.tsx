@@ -13,8 +13,11 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 export function Providers({
   children,
   forcedTheme,
+  nonce,
 }: {
   children: React.ReactNode;
+  /** The response's script nonce, for next-themes' inline script (see `lib/nonce.ts`). */
+  nonce?: string;
   /**
    * Pin the theme for this tree and disable switching. The storefront passes
    * `light`: those pages are a MERCHANT's brand surface, and a merchant supplies
@@ -23,7 +26,7 @@ export function Providers({
   forcedTheme?: "light" | "dark";
 }) {
   return (
-    <ThemeProvider forcedTheme={forcedTheme}>
+    <ThemeProvider forcedTheme={forcedTheme} nonce={nonce}>
       <TooltipProvider>
         {children}
         {/* A banner: drops from the top edge, swipes or times out back up. */}

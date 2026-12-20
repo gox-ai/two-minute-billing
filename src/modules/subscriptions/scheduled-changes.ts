@@ -1,5 +1,5 @@
 import { changeCurrency } from "./currency-switch";
-import { and, eq, lte, sql } from "drizzle-orm";
+import { and, eq, inArray, lte, sql } from "drizzle-orm";
 import { systemDb, withTenant, type Tx } from "@/platform/db";
 import { notDeleted } from "./deleted-sql";
 import { publicId } from "@/platform/ids";
@@ -303,6 +303,7 @@ export async function scheduleChange(input: {
         .update(subscriptions)
         .set({
           cancelScheduledAt: input.effectiveAt,
+          dunningEndAction: null,
           cancelBookedAt: sql`coalesce(${subscriptions.cancelBookedAt}, ${stampNow(input.businessId).toISOString()}::timestamptz)`,
         })
         .where(eq(subscriptions.id, input.subscriptionId));
@@ -333,6 +334,24 @@ export async function listScheduledChanges(
       .where(eq(scheduledChanges.subscriptionId, subscriptionId))
       .orderBy(scheduledChanges.effectiveAt),
   );
+}
+
+/** `listScheduledChanges` for many subscriptions in one read, keyed by subscription id. */
+export async function listScheduledChangesFor(
+  organizationId: string,
+  subscriptionIds: string[],
+): Promise<Map<string, Row[]>> {
+  const out = new Map<string, Row[]>();
+  if (subscriptionIds.length === 0) return out;
+  const rows = await withTenant(organizationId, async (tx) =>
+    tx
+      .select()
+      .from(scheduledChanges)
+      .where(inArray(scheduledChanges.subscriptionId, subscriptionIds))
+      .orderBy(scheduledChanges.effectiveAt),
+  );
+  for (const r of rows) out.set(r.subscriptionId, [...(out.get(r.subscriptionId) ?? []), r]);
+  return out;
 }
 
 /** Cancel a still-pending scheduled change. Returns the updated row, or null. */

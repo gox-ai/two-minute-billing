@@ -11,7 +11,7 @@
 -- graphile_worker.add_job()), apply this file once, record the cut below in
 -- drizzle.__drizzle_migrations, then apply the migrations newer than the cut.
 --
--- baseline-cut: 0555_checkout_session_field_config 1796209200000
+-- baseline-cut: 0602_winback_email_days_check_flat 1796231880000
 --
 
 -- withTenant switches to this role; the grants below are what it may touch.
@@ -48,6 +48,20 @@ COMMENT ON SCHEMA "public" IS 'standard public schema';
 
 
 --
+-- Name: btree_gin; Type: EXTENSION; Schema: -; Owner: -
+--
+
+CREATE EXTENSION IF NOT EXISTS "btree_gin" WITH SCHEMA "public";
+
+
+--
+-- Name: EXTENSION "btree_gin"; Type: COMMENT; Schema: -; Owner: -
+--
+
+COMMENT ON EXTENSION "btree_gin" IS 'support for indexing common datatypes in GIN';
+
+
+--
 -- Name: btree_gist; Type: EXTENSION; Schema: -; Owner: -
 --
 
@@ -73,6 +87,28 @@ CREATE EXTENSION IF NOT EXISTS "pg_trgm" WITH SCHEMA "public";
 --
 
 COMMENT ON EXTENSION "pg_trgm" IS 'text similarity measurement and index searching based on trigrams';
+
+
+--
+-- Name: app_customer_search_ids("uuid", "text", integer); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION "public"."app_customer_search_ids"("p_business" "uuid", "p_pattern" "text", "p_limit" integer) RETURNS SETOF "uuid"
+    LANGUAGE "plpgsql" STABLE SECURITY DEFINER
+    SET "search_path" TO ''
+    AS $_$
+begin
+  return query execute
+    'select c.id from public.customers c
+      where c.organization_id = nullif(current_setting(''app.org_id'', true), '''')::uuid
+        and c.business_id = $1
+        and (coalesce(c.public_id, '''') || E''\x1f'' || coalesce(c.email, '''') || E''\x1f''
+          || coalesce(c.first_name, '''') || E''\x1f'' || coalesce(c.last_name, '''') || E''\x1f''
+          || coalesce(c.company, '''') || E''\x1f'' || coalesce(c.phone, '''')) ilike $2
+      limit $3'
+    using p_business, p_pattern, p_limit;
+end
+$_$;
 
 
 --
@@ -166,7 +202,8 @@ begin
       '_trace', case when p_trace is null then null else json_build_object('traceId', p_trace) end
     )),
     max_attempts => 5,
-    job_key => 'export_run:' || p_run::text
+    job_key => 'export_run:' || p_run::text,
+    priority => 10
   );
 end
 $$;
@@ -202,7 +239,8 @@ begin
       '_trace', case when p_trace is null then null else json_build_object('traceId', p_trace) end
     )),
     max_attempts => 5,
-    job_key => p_task || ':' || p_run::text
+    job_key => p_task || ':' || p_run::text,
+    priority => 10
   );
 end
 $$;
@@ -270,7 +308,8 @@ begin
       '_trace', case when p_trace is null then null else json_build_object('traceId', p_trace) end
     )),
     max_attempts => 5,
-    job_key => 'transfer_run:' || p_run::text
+    job_key => 'transfer_run:' || p_run::text,
+    priority => 10
   );
 end
 $$;
@@ -958,8 +997,8 @@ CREATE TABLE "public"."auth_tokens" (
     "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
     "purpose" "text" DEFAULT 'password_reset'::"text" NOT NULL,
     "payload" "text",
-    CONSTRAINT "auth_tokens_purpose_ck" CHECK (("purpose" = ANY (ARRAY['password_reset'::"text", 'invite'::"text", 'mfa_challenge'::"text", 'mfa_setup'::"text", 'signup'::"text", 'signup_invite'::"text"]))),
-    CONSTRAINT "auth_tokens_user_ck" CHECK ((("user_id" IS NOT NULL) OR ("purpose" = ANY (ARRAY['signup'::"text", 'signup_invite'::"text"]))))
+    CONSTRAINT "auth_tokens_purpose_ck" CHECK (("purpose" = ANY (ARRAY['password_reset'::"text", 'invite'::"text", 'mfa_challenge'::"text", 'mfa_setup'::"text", 'signup'::"text", 'signup_invite'::"text", 'google_one_tap'::"text"]))),
+    CONSTRAINT "auth_tokens_user_ck" CHECK ((("user_id" IS NOT NULL) OR ("purpose" = ANY (ARRAY['signup'::"text", 'signup_invite'::"text", 'google_one_tap'::"text"]))))
 );
 
 
@@ -968,6 +1007,18 @@ CREATE TABLE "public"."auth_tokens" (
 --
 
 COMMENT ON TABLE "public"."auth_tokens" IS 'Single-use, short-lived operator credentials — password resets and invites. SHA-256 only. Purpose is checked when spending, so the two kinds are not interchangeable. Operator identity, not tenant data, so no RLS.';
+
+
+--
+-- Name: business_setup_hidden; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."business_setup_hidden" (
+    "organization_id" "uuid" NOT NULL,
+    "business_id" "uuid" NOT NULL,
+    "user_id" "uuid" NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "public"."app_now"() NOT NULL
+);
 
 
 --
@@ -1070,7 +1121,10 @@ CREATE TABLE "public"."businesses" (
     "embed_checkout_max_height" integer,
     "embed_portal_max_width" integer,
     "embed_portal_max_height" integer,
+    "billing_models" "text"[],
+    "onboarding_tracks" "text"[],
     CONSTRAINT "businesses_billing_mode_ck" CHECK ((((("anchor_granularity" = 'instant'::"text") AND ("proration_granularity" = 'exact'::"text")) OR (("anchor_granularity" = 'instant'::"text") AND ("proration_granularity" = 'whole_day'::"text"))) OR (("anchor_granularity" = 'day'::"text") AND ("proration_granularity" = 'whole_day'::"text")))),
+    CONSTRAINT "businesses_billing_models_check" CHECK (("billing_models" <@ ARRAY['subscriptions'::"text", 'one_time'::"text", 'usage'::"text", 'credits'::"text"])),
     CONSTRAINT "businesses_brand_color_hex" CHECK ((("brand_color" IS NULL) OR ("brand_color" ~ '^#[0-9A-Fa-f]{6}$'::"text"))),
     CONSTRAINT "businesses_button_text_color_hex" CHECK ((("button_text_color" IS NULL) OR ("button_text_color" ~ '^#[0-9A-Fa-f]{6}$'::"text"))),
     CONSTRAINT "businesses_credit_config_ck" CHECK ((("credit_config" IS NULL) OR ("jsonb_typeof"("credit_config") = 'object'::"text"))),
@@ -1079,6 +1133,7 @@ CREATE TABLE "public"."businesses" (
     CONSTRAINT "businesses_live_business_ck" CHECK ((("live_business_id" IS NULL) OR ("livemode" = 'test'::"text"))),
     CONSTRAINT "businesses_mail_transport_ck" CHECK ((NOT ((NOT (("smtp_config" ->> 'enabled'::"text") IS DISTINCT FROM 'true'::"text")) AND (NOT (("ses_config" ->> 'enabled'::"text") IS DISTINCT FROM 'true'::"text"))))),
     CONSTRAINT "businesses_max_customer_coupon_codes_ck" CHECK ((("max_customer_coupon_codes" >= 1) AND ("max_customer_coupon_codes" <= 10))),
+    CONSTRAINT "businesses_onboarding_tracks_check" CHECK (("onboarding_tracks" <@ ARRAY['import'::"text", 'api'::"text"])),
     CONSTRAINT "businesses_ses_config_ck" CHECK ((("ses_config" IS NULL) OR ((("ses_config" ->> 'enabled'::"text") IS DISTINCT FROM 'true'::"text") OR ((COALESCE(("ses_config" ->> 'region'::"text"), ''::"text") <> ''::"text") AND (COALESCE(("ses_config" ->> 'accessKeyId'::"text"), ''::"text") <> ''::"text") AND ("ses_credentials_enc" IS NOT NULL))))),
     CONSTRAINT "businesses_smtp_config_ck" CHECK ((("smtp_config" IS NULL) OR ((("smtp_config" ->> 'enabled'::"text") IS DISTINCT FROM 'true'::"text") OR ((COALESCE(("smtp_config" ->> 'host'::"text"), ''::"text") <> ''::"text") AND (("smtp_config" ->> 'port'::"text") ~ '^[0-9]+$'::"text") AND ("smtp_credentials_enc" IS NOT NULL))))),
     CONSTRAINT "businesses_test_limits_nonneg" CHECK (((("test_customer_limit" IS NULL) OR ("test_customer_limit" >= 0)) AND (("test_subscription_limit" IS NULL) OR ("test_subscription_limit" >= 0)))),
@@ -1228,6 +1283,9 @@ CREATE TABLE "public"."checkout_sessions" (
     "embed_origin" "text",
     "details_started_at" timestamp with time zone,
     "field_config" "jsonb",
+    "auth_requested_at" timestamp with time zone,
+    "auth_request_count" integer DEFAULT 0 NOT NULL,
+    "auth_mode" "text",
     CONSTRAINT "checkout_sessions_device_class_ck" CHECK ((("device_class" IS NULL) OR ("device_class" = ANY (ARRAY['mobile'::"text", 'tablet'::"text", 'desktop'::"text"])))),
     CONSTRAINT "checkout_sessions_layout_ck" CHECK ((("layout" IS NULL) OR ("layout" = ANY (ARRAY['steps'::"text", 'one_page'::"text"])))),
     CONSTRAINT "checkout_sessions_mode_target_ck" CHECK (((("mode" = ANY (ARRAY['create'::"text", 'purchase'::"text"])) AND ("subscription_id" IS NULL)) OR (("mode" = 'change'::"text") AND ("subscription_id" IS NOT NULL))))
@@ -2466,6 +2524,22 @@ COMMENT ON TABLE "public"."email_templates" IS 'Sparse per-business overrides of
 
 
 --
+-- Name: email_unsubscribes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."email_unsubscribes" (
+    "id" "uuid" DEFAULT "public"."uuid_v7"() NOT NULL,
+    "organization_id" "uuid" NOT NULL,
+    "business_id" "uuid" NOT NULL,
+    "address" "text" NOT NULL,
+    "category" "text" DEFAULT 'offers'::"text" NOT NULL,
+    "source_email_id" "uuid",
+    "created_at" timestamp with time zone DEFAULT "public"."app_now"() NOT NULL,
+    CONSTRAINT "email_unsubscribes_category_ck" CHECK (("category" = 'offers'::"text"))
+);
+
+
+--
 -- Name: events; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2571,6 +2645,30 @@ CREATE TABLE "public"."features" (
     "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
     "meter_id" "uuid"
 );
+
+
+--
+-- Name: gateway_account_limits; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE UNLOGGED TABLE "public"."gateway_account_limits" (
+    "account_key" "text" NOT NULL,
+    "next_at" timestamp with time zone NOT NULL
+)
+WITH ("fillfactor"='50');
+
+
+--
+-- Name: gateway_account_slots; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE UNLOGGED TABLE "public"."gateway_account_slots" (
+    "account_key" "text" NOT NULL,
+    "slot" integer NOT NULL,
+    "holder" "text",
+    "expires_at" timestamp with time zone NOT NULL
+)
+WITH ("fillfactor"='50');
 
 
 --
@@ -2977,6 +3075,19 @@ CREATE TABLE "public"."integration_deliveries" (
     "duration_ms" integer,
     "last_error" "text",
     "created_at" timestamp with time zone DEFAULT "now"() NOT NULL
+);
+
+
+--
+-- Name: invoice_billed_revenue; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."invoice_billed_revenue" (
+    "invoice_id" "uuid" NOT NULL,
+    "organization_id" "uuid" NOT NULL,
+    "business_id" "uuid" NOT NULL,
+    "revenue_minor" bigint NOT NULL,
+    "computed_at" timestamp with time zone DEFAULT "now"() NOT NULL
 );
 
 
@@ -3594,6 +3705,8 @@ CREATE TABLE "public"."subscriptions" (
     "commitment_segments" "jsonb",
     "pause_source" "text",
     "reset_state" "jsonb",
+    "autopay_unavailable_brand" "text",
+    "dunning_end_action" "jsonb",
     CONSTRAINT "subscriptions_max_excess_payment_usage_ck" CHECK ((("max_excess_payment_usage_minor" IS NULL) OR ("max_excess_payment_usage_minor" >= 0))),
     CONSTRAINT "subscriptions_max_refundable_credits_usage_ck" CHECK ((("max_refundable_credits_usage_minor" IS NULL) OR ("max_refundable_credits_usage_minor" >= 0)))
 );
@@ -4370,7 +4483,8 @@ CREATE TABLE "public"."payment_methods" (
     "authorized_at" timestamp with time zone,
     "collect_open_invoices" boolean,
     "mandate_failure_code" "text",
-    "mandate_failure_text" "text"
+    "mandate_failure_text" "text",
+    "issued_in_india" boolean
 );
 
 
@@ -4558,6 +4672,8 @@ CREATE TABLE "public"."portal_sessions" (
     "redirect_url" "text",
     "forward_url" "text",
     "embed_origin" "text",
+    "retention" "jsonb",
+    "preview" boolean DEFAULT false NOT NULL,
     CONSTRAINT "portal_sessions_access_kind_ck" CHECK (("access_kind" = ANY (ARRAY['api'::"text", 'email'::"text"]))),
     CONSTRAINT "portal_sessions_status_ck" CHECK (("status" = ANY (ARRAY['created'::"text", 'logged_in'::"text", 'logged_out'::"text"])))
 );
@@ -4943,7 +5059,10 @@ CREATE TABLE "public"."reason_codes" (
     "enabled" boolean DEFAULT true NOT NULL,
     "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
     "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
-    "resource_version" bigint DEFAULT 1 NOT NULL
+    "resource_version" bigint DEFAULT 1 NOT NULL,
+    "category" "text",
+    "staff_only" boolean DEFAULT false NOT NULL,
+    "questions" "jsonb" DEFAULT '[]'::"jsonb" NOT NULL
 );
 
 
@@ -5115,6 +5234,24 @@ CREATE TABLE "public"."report_dashboards" (
 
 
 --
+-- Name: retention_comment_themes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."retention_comment_themes" (
+    "id" "uuid" DEFAULT "public"."uuid_v7"() NOT NULL,
+    "organization_id" "uuid" NOT NULL,
+    "business_id" "uuid" NOT NULL,
+    "start_day" "date" NOT NULL,
+    "end_day" "date" NOT NULL,
+    "comment_count" integer NOT NULL,
+    "themes" "jsonb" NOT NULL,
+    "model" "text" NOT NULL,
+    "created_by" "uuid",
+    "created_at" timestamp with time zone DEFAULT "public"."app_now"() NOT NULL
+);
+
+
+--
 -- Name: retention_defaults; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -5164,8 +5301,40 @@ CREATE TABLE "public"."retention_events" (
     "reason_code" "text",
     "offers_shown" boolean DEFAULT false NOT NULL,
     "created_at" timestamp with time zone DEFAULT "public"."app_now"() NOT NULL,
-    CONSTRAINT "retention_events_kind_check" CHECK (("kind" = ANY (ARRAY['offer_accepted'::"text", 'cancelled'::"text"]))),
+    "rule_id" "uuid",
+    "comment" "text",
+    "mrr_minor" bigint,
+    "discount_mrr_minor" bigint,
+    "currency" "text",
+    "variant" "text",
+    "competitor" "text",
+    "actor" "text" DEFAULT 'customer'::"text" NOT NULL,
+    "offers" "text"[],
+    "answers" "jsonb",
+    CONSTRAINT "retention_events_actor_check" CHECK (("actor" = ANY (ARRAY['customer'::"text", 'staff'::"text"]))),
+    CONSTRAINT "retention_events_kind_check" CHECK (("kind" = ANY (ARRAY['flow_started'::"text", 'offers_viewed'::"text", 'offer_accepted'::"text", 'cancelled'::"text"]))),
     CONSTRAINT "retention_events_offer_check" CHECK ((("offer" IS NULL) OR ("offer" = ANY (ARRAY['pause'::"text", 'downgrade'::"text", 'discount'::"text", 'contact'::"text"]))))
+);
+
+
+--
+-- Name: retention_rules; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."retention_rules" (
+    "id" "uuid" DEFAULT "public"."uuid_v7"() NOT NULL,
+    "public_id" "text" NOT NULL,
+    "organization_id" "uuid" NOT NULL,
+    "business_id" "uuid" NOT NULL,
+    "name" "text" NOT NULL,
+    "position" integer DEFAULT 0 NOT NULL,
+    "enabled" boolean DEFAULT true NOT NULL,
+    "conditions" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
+    "offers" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "public"."app_now"() NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "public"."app_now"() NOT NULL,
+    "resource_version" bigint DEFAULT 1 NOT NULL,
+    "experiment" "jsonb"
 );
 
 
@@ -5417,6 +5586,10 @@ CREATE TABLE "public"."storefront_visits" (
     "created_at" timestamp with time zone DEFAULT "public"."app_now"() NOT NULL,
     "updated_at" timestamp with time zone DEFAULT "public"."app_now"() NOT NULL,
     "resource_version" bigint DEFAULT 1 NOT NULL,
+    "field_focus" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
+    "field_errors" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
+    "last_field" "text",
+    "framed" boolean,
     CONSTRAINT "storefront_visits_device_ck" CHECK ((("device_category" IS NULL) OR ("device_category" = ANY (ARRAY['desktop'::"text", 'mobile'::"text", 'tablet'::"text"])))),
     CONSTRAINT "storefront_visits_session_ck" CHECK (((("surface" = 'checkout'::"text") AND ("checkout_session_id" IS NOT NULL) AND ("portal_session_id" IS NULL)) OR (("surface" = 'portal'::"text") AND ("portal_session_id" IS NOT NULL) AND ("checkout_session_id" IS NULL)))),
     CONSTRAINT "storefront_visits_surface_ck" CHECK (("surface" = ANY (ARRAY['checkout'::"text", 'portal'::"text"])))
@@ -6512,6 +6685,26 @@ CREATE TABLE "public"."usage_rollups_y2027m02" (
 
 
 --
+-- Name: usage_unique_days; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."usage_unique_days" (
+    "organization_id" "uuid" NOT NULL,
+    "business_id" "uuid" NOT NULL,
+    "customer_id" "uuid" NOT NULL,
+    "meter_id" "uuid" NOT NULL,
+    "day_start" timestamp with time zone NOT NULL,
+    "group_values" "text"[] DEFAULT '{}'::"text"[] NOT NULL,
+    "group_key" "text" NOT NULL,
+    "currency" "text" DEFAULT ''::"text" NOT NULL,
+    "key" "text" NOT NULL,
+    "event_count" bigint DEFAULT 0 NOT NULL,
+    "amount_sum" numeric DEFAULT 0 NOT NULL,
+    "cost_sum" numeric DEFAULT 0 NOT NULL
+);
+
+
+--
 -- Name: usage_widget_tokens; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -6710,6 +6903,74 @@ CREATE TABLE "public"."webhook_endpoints" (
     "description" "text",
     "livemode" "text" DEFAULT 'test'::"text" NOT NULL,
     CONSTRAINT "webhook_endpoints_livemode_ck" CHECK (("livemode" = ANY (ARRAY['test'::"text", 'live'::"text"])))
+);
+
+
+--
+-- Name: winback_email_checks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."winback_email_checks" (
+    "subscription_id" "uuid" NOT NULL,
+    "organization_id" "uuid" NOT NULL,
+    "business_id" "uuid" NOT NULL,
+    "outcome" "text" NOT NULL,
+    "checked_at" timestamp with time zone DEFAULT "public"."app_now"() NOT NULL,
+    CONSTRAINT "winback_email_checks_outcome_ck" CHECK (("outcome" = ANY (ARRAY['sent'::"text", 'done'::"text", 'not_due'::"text", 'no_offer'::"text"])))
+);
+
+
+--
+-- Name: winback_grants; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."winback_grants" (
+    "id" "uuid" DEFAULT "public"."uuid_v7"() NOT NULL,
+    "organization_id" "uuid" NOT NULL,
+    "business_id" "uuid" NOT NULL,
+    "customer_id" "uuid" NOT NULL,
+    "subscription_id" "uuid" NOT NULL,
+    "offer_id" "uuid",
+    "coupon" "text" NOT NULL,
+    "state" "text" NOT NULL,
+    "mrr_minor" bigint,
+    "currency" "text" NOT NULL,
+    "expires_at" timestamp with time zone NOT NULL,
+    "checkout_session" "text",
+    "claimed_at" timestamp with time zone,
+    "created_at" timestamp with time zone DEFAULT "public"."app_now"() NOT NULL,
+    "emailed_at" timestamp with time zone,
+    "emails_sent" integer DEFAULT 0 NOT NULL,
+    CONSTRAINT "winback_grants_state_check" CHECK (("state" = ANY (ARRAY['in_term'::"text", 'ended'::"text"])))
+);
+
+
+--
+-- Name: winback_offers; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."winback_offers" (
+    "id" "uuid" DEFAULT "public"."uuid_v7"() NOT NULL,
+    "public_id" "text" NOT NULL,
+    "organization_id" "uuid" NOT NULL,
+    "business_id" "uuid" NOT NULL,
+    "name" "text" NOT NULL,
+    "position" integer DEFAULT 0 NOT NULL,
+    "enabled" boolean DEFAULT true NOT NULL,
+    "conditions" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
+    "coupon" "text" NOT NULL,
+    "valid_days" integer DEFAULT 14 NOT NULL,
+    "wait_months" integer DEFAULT 12 NOT NULL,
+    "show_in_portal" boolean DEFAULT true NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "public"."app_now"() NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "public"."app_now"() NOT NULL,
+    "resource_version" bigint DEFAULT 1 NOT NULL,
+    "email_after_days" integer DEFAULT 14,
+    "email_days" integer[] DEFAULT '{1,3,5}'::integer[],
+    CONSTRAINT "winback_offers_email_after_days_ck" CHECK ((("email_after_days" IS NULL) OR (("email_after_days" >= 1) AND ("email_after_days" <= 90)))),
+    CONSTRAINT "winback_offers_email_days_ck" CHECK ((("email_days" IS NULL) OR (("cardinality"("email_days") >= 1) AND ("cardinality"("email_days") <= 5) AND (1 <= ALL ("email_days")) AND (90 >= ALL ("email_days"))))),
+    CONSTRAINT "winback_offers_valid_days_check" CHECK ((("valid_days" >= 3) AND ("valid_days" <= 90))),
+    CONSTRAINT "winback_offers_wait_months_check" CHECK ((("wait_months" >= 1) AND ("wait_months" <= 36)))
 );
 
 
@@ -6984,6 +7245,14 @@ ALTER TABLE ONLY "public"."audit_log_snapshots"
 
 ALTER TABLE ONLY "public"."audit_logs"
     ADD CONSTRAINT "audit_logs_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: business_setup_hidden business_setup_hidden_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."business_setup_hidden"
+    ADD CONSTRAINT "business_setup_hidden_pkey" PRIMARY KEY ("business_id", "user_id");
 
 
 --
@@ -7403,6 +7672,14 @@ ALTER TABLE ONLY "public"."email_templates"
 
 
 --
+-- Name: email_unsubscribes email_unsubscribes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."email_unsubscribes"
+    ADD CONSTRAINT "email_unsubscribes_pkey" PRIMARY KEY ("id");
+
+
+--
 -- Name: events events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -7440,6 +7717,22 @@ ALTER TABLE ONLY "public"."export_runs"
 
 ALTER TABLE ONLY "public"."features"
     ADD CONSTRAINT "features_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: gateway_account_limits gateway_account_limits_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."gateway_account_limits"
+    ADD CONSTRAINT "gateway_account_limits_pkey" PRIMARY KEY ("account_key");
+
+
+--
+-- Name: gateway_account_slots gateway_account_slots_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."gateway_account_slots"
+    ADD CONSTRAINT "gateway_account_slots_pkey" PRIMARY KEY ("account_key", "slot");
 
 
 --
@@ -7584,6 +7877,14 @@ ALTER TABLE ONLY "public"."integration_connections"
 
 ALTER TABLE ONLY "public"."integration_deliveries"
     ADD CONSTRAINT "integration_deliveries_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: invoice_billed_revenue invoice_billed_revenue_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."invoice_billed_revenue"
+    ADD CONSTRAINT "invoice_billed_revenue_pkey" PRIMARY KEY ("invoice_id");
 
 
 --
@@ -8179,6 +8480,14 @@ ALTER TABLE ONLY "public"."report_dashboards"
 
 
 --
+-- Name: retention_comment_themes retention_comment_themes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."retention_comment_themes"
+    ADD CONSTRAINT "retention_comment_themes_pkey" PRIMARY KEY ("id");
+
+
+--
 -- Name: retention_defaults retention_defaults_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -8192,6 +8501,14 @@ ALTER TABLE ONLY "public"."retention_defaults"
 
 ALTER TABLE ONLY "public"."retention_events"
     ADD CONSTRAINT "retention_events_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: retention_rules retention_rules_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."retention_rules"
+    ADD CONSTRAINT "retention_rules_pkey" PRIMARY KEY ("id");
 
 
 --
@@ -8659,6 +8976,14 @@ ALTER TABLE ONLY "public"."usage_rollups_y2027m02"
 
 
 --
+-- Name: usage_unique_days usage_unique_days_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."usage_unique_days"
+    ADD CONSTRAINT "usage_unique_days_pkey" PRIMARY KEY ("customer_id", "meter_id", "day_start", "group_key", "currency", "key");
+
+
+--
 -- Name: usage_widget_tokens usage_widget_tokens_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -8720,6 +9045,30 @@ ALTER TABLE ONLY "public"."webhook_deliveries"
 
 ALTER TABLE ONLY "public"."webhook_endpoints"
     ADD CONSTRAINT "webhook_endpoints_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: winback_email_checks winback_email_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."winback_email_checks"
+    ADD CONSTRAINT "winback_email_checks_pkey" PRIMARY KEY ("subscription_id");
+
+
+--
+-- Name: winback_grants winback_grants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."winback_grants"
+    ADD CONSTRAINT "winback_grants_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: winback_offers winback_offers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."winback_offers"
+    ADD CONSTRAINT "winback_offers_pkey" PRIMARY KEY ("id");
 
 
 --
@@ -9830,6 +10179,13 @@ CREATE INDEX "customer_usage_keys_match_pending_idx" ON "public"."customer_usage
 
 
 --
+-- Name: customers_biz_active_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "customers_biz_active_idx" ON "public"."customers" USING "btree" ("business_id", "active");
+
+
+--
 -- Name: customers_biz_public_id_uq; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -9841,13 +10197,6 @@ CREATE UNIQUE INDEX "customers_biz_public_id_uq" ON "public"."customers" USING "
 --
 
 CREATE INDEX "customers_business_created_idx" ON "public"."customers" USING "btree" ("business_id", "created_at" DESC, "public_id" DESC);
-
-
---
--- Name: customers_business_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX "customers_business_idx" ON "public"."customers" USING "btree" ("business_id");
 
 
 --
@@ -9872,10 +10221,10 @@ CREATE INDEX "customers_reporting_excluded_idx" ON "public"."customers" USING "b
 
 
 --
--- Name: customers_search_trgm_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: customers_search_biz_trgm_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX "customers_search_trgm_idx" ON "public"."customers" USING "gin" ("public_id" "public"."gin_trgm_ops", "email" "public"."gin_trgm_ops", "first_name" "public"."gin_trgm_ops", "last_name" "public"."gin_trgm_ops", "company" "public"."gin_trgm_ops", "phone" "public"."gin_trgm_ops");
+CREATE INDEX "customers_search_biz_trgm_idx" ON "public"."customers" USING "gin" ("business_id", (((((((((((COALESCE("public_id", ''::"text") || ''::"text") || COALESCE("email", ''::"text")) || ''::"text") || COALESCE("first_name", ''::"text")) || ''::"text") || COALESCE("last_name", ''::"text")) || ''::"text") || COALESCE("company", ''::"text")) || ''::"text") || COALESCE("phone", ''::"text"))) "public"."gin_trgm_ops");
 
 
 --
@@ -10152,6 +10501,27 @@ CREATE UNIQUE INDEX "email_templates_public_id_uq" ON "public"."email_templates"
 
 
 --
+-- Name: email_unsubscribes_business_address_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX "email_unsubscribes_business_address_uq" ON "public"."email_unsubscribes" USING "btree" ("business_id", "lower"("address"), "category");
+
+
+--
+-- Name: email_unsubscribes_org_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "email_unsubscribes_org_idx" ON "public"."email_unsubscribes" USING "btree" ("organization_id");
+
+
+--
+-- Name: events_biz_resource_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "events_biz_resource_idx" ON "public"."events" USING "btree" ("business_id", "resource_id");
+
+
+--
 -- Name: events_biz_type_created_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -10184,13 +10554,6 @@ CREATE INDEX "events_resource_idx" ON "public"."events" USING "btree" ("resource
 --
 
 CREATE INDEX "events_trace_idx" ON "public"."events" USING "btree" ("trace_id") WHERE ("trace_id" IS NOT NULL);
-
-
---
--- Name: events_type_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX "events_type_idx" ON "public"."events" USING "btree" ("type");
 
 
 --
@@ -10516,6 +10879,13 @@ CREATE INDEX "integration_deliveries_status_idx" ON "public"."integration_delive
 
 
 --
+-- Name: invoice_billed_revenue_business_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "invoice_billed_revenue_business_idx" ON "public"."invoice_billed_revenue" USING "btree" ("business_id");
+
+
+--
 -- Name: invoice_line_discounts_coupon_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -10534,13 +10904,6 @@ CREATE INDEX "invoice_line_discounts_invoice_idx" ON "public"."invoice_line_disc
 --
 
 CREATE INDEX "invoice_line_discounts_line_idx" ON "public"."invoice_line_discounts" USING "btree" ("invoice_line_item_id", "scope");
-
-
---
--- Name: invoice_line_items_invoice_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX "invoice_line_items_invoice_idx" ON "public"."invoice_line_items" USING "btree" ("invoice_id");
 
 
 --
@@ -10572,10 +10935,31 @@ CREATE INDEX "invoices_business_created_idx" ON "public"."invoices" USING "btree
 
 
 --
+-- Name: invoices_business_currency_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "invoices_business_currency_idx" ON "public"."invoices" USING "btree" ("business_id", "currency", "created_at") INCLUDE ("customer_id");
+
+
+--
 -- Name: invoices_business_number_uq; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE UNIQUE INDEX "invoices_business_number_uq" ON "public"."invoices" USING "btree" ("business_id", "number") WHERE ("number" IS NOT NULL);
+
+
+--
+-- Name: invoices_business_owed_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "invoices_business_owed_idx" ON "public"."invoices" USING "btree" ("business_id") WHERE (("status" = ANY (ARRAY['posted'::"text", 'payment_due'::"text", 'not_paid'::"text"])) AND (NOT "written_off"));
+
+
+--
+-- Name: invoices_business_paid_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "invoices_business_paid_at_idx" ON "public"."invoices" USING "btree" ("business_id", "paid_at") WHERE ("paid_at" IS NOT NULL);
 
 
 --
@@ -10625,6 +11009,13 @@ CREATE UNIQUE INDEX "invoices_opens_period_uq" ON "public"."invoices" USING "btr
 --
 
 CREATE UNIQUE INDEX "invoices_origin_token_uq" ON "public"."invoices" USING "btree" ("business_id", "origin_token") WHERE ("origin_token" IS NOT NULL);
+
+
+--
+-- Name: invoices_parked_dunning_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "invoices_parked_dunning_idx" ON "public"."invoices" USING "btree" ("dunning_parked_at") WHERE (("status" = 'payment_due'::"text") AND ("dunning_status" = 'parked'::"text") AND ("next_attempt_at" IS NULL));
 
 
 --
@@ -10681,6 +11072,13 @@ CREATE INDEX "invoices_voided_at_idx" ON "public"."invoices" USING "btree" ("bus
 --
 
 CREATE INDEX "job_runs_started_idx" ON "public"."job_runs" USING "btree" ("started_at");
+
+
+--
+-- Name: ledger_business_account_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "ledger_business_account_created_idx" ON "public"."ledger_entries" USING "btree" ("business_id", "account", "created_at");
 
 
 --
@@ -11104,6 +11502,13 @@ CREATE UNIQUE INDEX "notification_queue_dedupe_uq" ON "public"."notification_que
 
 
 --
+-- Name: notification_queue_pending_business_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "notification_queue_pending_business_idx" ON "public"."notification_queue" USING "btree" ("business_id", "next_attempt_at", "id") WHERE ("status" = 'pending'::"text");
+
+
+--
 -- Name: notification_queue_pending_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -11377,10 +11782,10 @@ CREATE UNIQUE INDEX "payment_method_authorizations_public_id_uq" ON "public"."pa
 
 
 --
--- Name: payment_methods_customer_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: payment_methods_expiry_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX "payment_methods_customer_idx" ON "public"."payment_methods" USING "btree" ("customer_id");
+CREATE INDEX "payment_methods_expiry_idx" ON "public"."payment_methods" USING "btree" ("exp_year", "exp_month") INCLUDE ("customer_id");
 
 
 --
@@ -11465,6 +11870,20 @@ CREATE INDEX "payment_requests_expiry_idx" ON "public"."payment_requests" USING 
 --
 
 CREATE UNIQUE INDEX "payment_requests_public_id_uq" ON "public"."payment_requests" USING "btree" ("public_id");
+
+
+--
+-- Name: payments_business_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "payments_business_created_idx" ON "public"."payments" USING "btree" ("business_id", "created_at") INCLUDE ("customer_id", "currency");
+
+
+--
+-- Name: payments_business_currency_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "payments_business_currency_idx" ON "public"."payments" USING "btree" ("business_id", "currency", "created_at") INCLUDE ("customer_id");
 
 
 --
@@ -11689,13 +12108,6 @@ CREATE INDEX "promotional_credit_movements_customer_idx" ON "public"."promotiona
 --
 
 CREATE UNIQUE INDEX "promotional_credit_movements_txn_uq" ON "public"."promotional_credit_movements" USING "btree" ("ledger_transaction_id");
-
-
---
--- Name: provider_customers_customer_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX "provider_customers_customer_idx" ON "public"."provider_customers" USING "btree" ("customer_id");
 
 
 --
@@ -11944,6 +12356,13 @@ CREATE INDEX "report_dashboards_scope_idx" ON "public"."report_dashboards" USING
 
 
 --
+-- Name: retention_comment_themes_lookup_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "retention_comment_themes_lookup_idx" ON "public"."retention_comment_themes" USING "btree" ("business_id", "start_day", "end_day", "created_at");
+
+
+--
 -- Name: retention_events_business_created_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -11951,10 +12370,38 @@ CREATE INDEX "retention_events_business_created_idx" ON "public"."retention_even
 
 
 --
+-- Name: retention_events_comment_trgm_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "retention_events_comment_trgm_idx" ON "public"."retention_events" USING "gin" ("comment" "public"."gin_trgm_ops") WHERE ("comment" IS NOT NULL);
+
+
+--
 -- Name: retention_events_customer_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX "retention_events_customer_idx" ON "public"."retention_events" USING "btree" ("customer_id", "kind");
+
+
+--
+-- Name: retention_events_sub_kind_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "retention_events_sub_kind_idx" ON "public"."retention_events" USING "btree" ("subscription_id", "kind", "created_at");
+
+
+--
+-- Name: retention_rules_business_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "retention_rules_business_idx" ON "public"."retention_rules" USING "btree" ("business_id", "position");
+
+
+--
+-- Name: retention_rules_public_id_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX "retention_rules_public_id_uq" ON "public"."retention_rules" USING "btree" ("public_id");
 
 
 --
@@ -12154,6 +12601,13 @@ CREATE UNIQUE INDEX "subscription_entitlements_sub_feature_uq" ON "public"."subs
 
 
 --
+-- Name: subscription_items_business_sub_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "subscription_items_business_sub_idx" ON "public"."subscription_items" USING "btree" ("business_id", "subscription_id", "id") INCLUDE ("price_id");
+
+
+--
 -- Name: subscription_items_mandatory_uq; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -12207,6 +12661,13 @@ CREATE UNIQUE INDEX "subscription_pending_changes_live_uq" ON "public"."subscrip
 --
 
 CREATE UNIQUE INDEX "subscription_pending_changes_public_id_uq" ON "public"."subscription_pending_changes" USING "btree" ("public_id");
+
+
+--
+-- Name: subscriptions_biz_public_id_lower_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "subscriptions_biz_public_id_lower_idx" ON "public"."subscriptions" USING "btree" ("business_id", "lower"("public_id"));
 
 
 --
@@ -12270,6 +12731,13 @@ CREATE INDEX "subscriptions_deleted_idx" ON "public"."subscriptions" USING "btre
 --
 
 CREATE INDEX "subscriptions_due_idx" ON "public"."subscriptions" USING "btree" ("status", "current_period_end");
+
+
+--
+-- Name: subscriptions_dunning_end_action_invoice_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "subscriptions_dunning_end_action_invoice_idx" ON "public"."subscriptions" USING "btree" ((("dunning_end_action" ->> 'invoice_id'::"text"))) WHERE ("dunning_end_action" IS NOT NULL);
 
 
 --
@@ -12497,13 +12965,6 @@ CREATE INDEX "transactions_business_created_idx" ON "public"."transactions" USIN
 
 
 --
--- Name: transactions_business_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX "transactions_business_idx" ON "public"."transactions" USING "btree" ("business_id");
-
-
---
 -- Name: transactions_business_occurred_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -12549,14 +13010,14 @@ CREATE INDEX "transactions_lost_answer_ref_idx" ON "public"."transactions" USING
 -- Name: transactions_payment_attempt_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX "transactions_payment_attempt_idx" ON "public"."transactions" USING "btree" ("payment_attempt_id");
+CREATE INDEX "transactions_payment_attempt_idx" ON "public"."transactions" USING "btree" ("payment_attempt_id") WHERE ("payment_attempt_id" IS NOT NULL);
 
 
 --
 -- Name: transactions_payment_intent_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX "transactions_payment_intent_idx" ON "public"."transactions" USING "btree" ("payment_intent_id");
+CREATE INDEX "transactions_payment_intent_idx" ON "public"."transactions" USING "btree" ("payment_intent_id") WHERE ("payment_intent_id" IS NOT NULL);
 
 
 --
@@ -12571,6 +13032,13 @@ CREATE INDEX "transactions_payment_request_idx" ON "public"."transactions" USING
 --
 
 CREATE UNIQUE INDEX "transactions_public_id_uq" ON "public"."transactions" USING "btree" ("public_id");
+
+
+--
+-- Name: transactions_subscription_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "transactions_subscription_idx" ON "public"."transactions" USING "btree" ("subscription_id") WHERE ("subscription_id" IS NOT NULL);
 
 
 --
@@ -12763,6 +13231,13 @@ CREATE INDEX "usage_events_business_key_idx" ON ONLY "public"."usage_events" USI
 
 
 --
+-- Name: usage_events_customer_event_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "usage_events_customer_event_id_idx" ON ONLY "public"."usage_events" USING "btree" ("business_id", "customer_id", "event_name", "id");
+
+
+--
 -- Name: usage_events_customer_event_time_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -12812,6 +13287,13 @@ CREATE INDEX "usage_events_y2026m10_business_id_key_idx" ON "public"."usage_even
 
 
 --
+-- Name: usage_events_y2026m10_tail_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "usage_events_y2026m10_tail_idx" ON "public"."usage_events_y2026m10" USING "btree" ("business_id", "customer_id", "event_name", "id");
+
+
+--
 -- Name: usage_events_y2026m11_business_id_customer_id_event_name_ti_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -12837,6 +13319,13 @@ CREATE INDEX "usage_events_y2026m11_business_id_customer_key_idx" ON "public"."u
 --
 
 CREATE INDEX "usage_events_y2026m11_business_id_key_idx" ON "public"."usage_events_y2026m11" USING "btree" ("business_id", "key");
+
+
+--
+-- Name: usage_events_y2026m11_tail_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "usage_events_y2026m11_tail_idx" ON "public"."usage_events_y2026m11" USING "btree" ("business_id", "customer_id", "event_name", "id");
 
 
 --
@@ -12868,6 +13357,13 @@ CREATE INDEX "usage_events_y2026m12_business_id_key_idx" ON "public"."usage_even
 
 
 --
+-- Name: usage_events_y2026m12_tail_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "usage_events_y2026m12_tail_idx" ON "public"."usage_events_y2026m12" USING "btree" ("business_id", "customer_id", "event_name", "id");
+
+
+--
 -- Name: usage_events_y2027m01_business_id_customer_id_event_name_ti_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -12896,6 +13392,13 @@ CREATE INDEX "usage_events_y2027m01_business_id_key_idx" ON "public"."usage_even
 
 
 --
+-- Name: usage_events_y2027m01_tail_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "usage_events_y2027m01_tail_idx" ON "public"."usage_events_y2027m01" USING "btree" ("business_id", "customer_id", "event_name", "id");
+
+
+--
 -- Name: usage_events_y2027m02_business_id_customer_id_event_name_ti_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -12921,6 +13424,13 @@ CREATE INDEX "usage_events_y2027m02_business_id_customer_key_idx" ON "public"."u
 --
 
 CREATE INDEX "usage_events_y2027m02_business_id_key_idx" ON "public"."usage_events_y2027m02" USING "btree" ("business_id", "key");
+
+
+--
+-- Name: usage_events_y2027m02_tail_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "usage_events_y2027m02_tail_idx" ON "public"."usage_events_y2027m02" USING "btree" ("business_id", "customer_id", "event_name", "id");
 
 
 --
@@ -12977,6 +13487,104 @@ CREATE INDEX "usage_records_item_time_idx" ON "public"."usage_records" USING "bt
 --
 
 CREATE UNIQUE INDEX "usage_records_public_id_uq" ON "public"."usage_records" USING "btree" ("public_id");
+
+
+--
+-- Name: usage_rollups_business_bucket_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "usage_rollups_business_bucket_idx" ON ONLY "public"."usage_rollups" USING "btree" ("business_id", "bucket_start") INCLUDE ("customer_id", "meter_id");
+
+
+--
+-- Name: usage_rollups_business_customer_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "usage_rollups_business_customer_idx" ON ONLY "public"."usage_rollups" USING "btree" ("business_id", "customer_id", "bucket_start");
+
+
+--
+-- Name: usage_rollups_y2026m10_biz_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "usage_rollups_y2026m10_biz_idx" ON "public"."usage_rollups_y2026m10" USING "btree" ("business_id", "bucket_start") INCLUDE ("customer_id", "meter_id");
+
+
+--
+-- Name: usage_rollups_y2026m10_cust_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "usage_rollups_y2026m10_cust_idx" ON "public"."usage_rollups_y2026m10" USING "btree" ("business_id", "customer_id", "bucket_start");
+
+
+--
+-- Name: usage_rollups_y2026m11_biz_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "usage_rollups_y2026m11_biz_idx" ON "public"."usage_rollups_y2026m11" USING "btree" ("business_id", "bucket_start") INCLUDE ("customer_id", "meter_id");
+
+
+--
+-- Name: usage_rollups_y2026m11_cust_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "usage_rollups_y2026m11_cust_idx" ON "public"."usage_rollups_y2026m11" USING "btree" ("business_id", "customer_id", "bucket_start");
+
+
+--
+-- Name: usage_rollups_y2026m12_biz_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "usage_rollups_y2026m12_biz_idx" ON "public"."usage_rollups_y2026m12" USING "btree" ("business_id", "bucket_start") INCLUDE ("customer_id", "meter_id");
+
+
+--
+-- Name: usage_rollups_y2026m12_cust_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "usage_rollups_y2026m12_cust_idx" ON "public"."usage_rollups_y2026m12" USING "btree" ("business_id", "customer_id", "bucket_start");
+
+
+--
+-- Name: usage_rollups_y2027m01_biz_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "usage_rollups_y2027m01_biz_idx" ON "public"."usage_rollups_y2027m01" USING "btree" ("business_id", "bucket_start") INCLUDE ("customer_id", "meter_id");
+
+
+--
+-- Name: usage_rollups_y2027m01_cust_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "usage_rollups_y2027m01_cust_idx" ON "public"."usage_rollups_y2027m01" USING "btree" ("business_id", "customer_id", "bucket_start");
+
+
+--
+-- Name: usage_rollups_y2027m02_biz_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "usage_rollups_y2027m02_biz_idx" ON "public"."usage_rollups_y2027m02" USING "btree" ("business_id", "bucket_start") INCLUDE ("customer_id", "meter_id");
+
+
+--
+-- Name: usage_rollups_y2027m02_cust_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "usage_rollups_y2027m02_cust_idx" ON "public"."usage_rollups_y2027m02" USING "btree" ("business_id", "customer_id", "bucket_start");
+
+
+--
+-- Name: usage_unique_days_business_day_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "usage_unique_days_business_day_idx" ON "public"."usage_unique_days" USING "btree" ("business_id", "day_start");
+
+
+--
+-- Name: usage_unique_days_day_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "usage_unique_days_day_idx" ON "public"."usage_unique_days" USING "btree" ("day_start");
 
 
 --
@@ -13099,6 +13707,13 @@ CREATE INDEX "webhook_deliveries_org_idx" ON "public"."webhook_deliveries" USING
 
 
 --
+-- Name: webhook_deliveries_pending_biz_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "webhook_deliveries_pending_biz_idx" ON "public"."webhook_deliveries" USING "btree" ("business_id", "next_attempt_at", "id") WHERE ("status" = 'pending'::"text");
+
+
+--
 -- Name: webhook_deliveries_status_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -13117,6 +13732,41 @@ CREATE INDEX "webhook_endpoints_org_idx" ON "public"."webhook_endpoints" USING "
 --
 
 CREATE UNIQUE INDEX "webhook_endpoints_public_id_uq" ON "public"."webhook_endpoints" USING "btree" ("public_id");
+
+
+--
+-- Name: winback_grants_business_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "winback_grants_business_idx" ON "public"."winback_grants" USING "btree" ("business_id", "created_at");
+
+
+--
+-- Name: winback_grants_checkout_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "winback_grants_checkout_idx" ON "public"."winback_grants" USING "btree" ("checkout_session") WHERE ("checkout_session" IS NOT NULL);
+
+
+--
+-- Name: winback_grants_customer_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "winback_grants_customer_idx" ON "public"."winback_grants" USING "btree" ("customer_id", "created_at");
+
+
+--
+-- Name: winback_offers_business_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "winback_offers_business_idx" ON "public"."winback_offers" USING "btree" ("business_id", "position");
+
+
+--
+-- Name: winback_offers_public_id_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX "winback_offers_public_id_uq" ON "public"."winback_offers" USING "btree" ("public_id");
 
 
 --
@@ -13176,6 +13826,13 @@ ALTER INDEX "public"."usage_events_pkey" ATTACH PARTITION "public"."usage_events
 
 
 --
+-- Name: usage_events_y2026m10_tail_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX "public"."usage_events_customer_event_id_idx" ATTACH PARTITION "public"."usage_events_y2026m10_tail_idx";
+
+
+--
 -- Name: usage_events_y2026m11_business_id_customer_id_event_name_ti_idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
@@ -13208,6 +13865,13 @@ ALTER INDEX "public"."usage_events_business_key_idx" ATTACH PARTITION "public"."
 --
 
 ALTER INDEX "public"."usage_events_pkey" ATTACH PARTITION "public"."usage_events_y2026m11_pkey";
+
+
+--
+-- Name: usage_events_y2026m11_tail_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX "public"."usage_events_customer_event_id_idx" ATTACH PARTITION "public"."usage_events_y2026m11_tail_idx";
 
 
 --
@@ -13246,6 +13910,13 @@ ALTER INDEX "public"."usage_events_pkey" ATTACH PARTITION "public"."usage_events
 
 
 --
+-- Name: usage_events_y2026m12_tail_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX "public"."usage_events_customer_event_id_idx" ATTACH PARTITION "public"."usage_events_y2026m12_tail_idx";
+
+
+--
 -- Name: usage_events_y2027m01_business_id_customer_id_event_name_ti_idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
@@ -13278,6 +13949,13 @@ ALTER INDEX "public"."usage_events_business_key_idx" ATTACH PARTITION "public"."
 --
 
 ALTER INDEX "public"."usage_events_pkey" ATTACH PARTITION "public"."usage_events_y2027m01_pkey";
+
+
+--
+-- Name: usage_events_y2027m01_tail_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX "public"."usage_events_customer_event_id_idx" ATTACH PARTITION "public"."usage_events_y2027m01_tail_idx";
 
 
 --
@@ -13316,10 +13994,45 @@ ALTER INDEX "public"."usage_events_pkey" ATTACH PARTITION "public"."usage_events
 
 
 --
+-- Name: usage_events_y2027m02_tail_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX "public"."usage_events_customer_event_id_idx" ATTACH PARTITION "public"."usage_events_y2027m02_tail_idx";
+
+
+--
+-- Name: usage_rollups_y2026m10_biz_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX "public"."usage_rollups_business_bucket_idx" ATTACH PARTITION "public"."usage_rollups_y2026m10_biz_idx";
+
+
+--
+-- Name: usage_rollups_y2026m10_cust_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX "public"."usage_rollups_business_customer_idx" ATTACH PARTITION "public"."usage_rollups_y2026m10_cust_idx";
+
+
+--
 -- Name: usage_rollups_y2026m10_pkey; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
 ALTER INDEX "public"."usage_rollups_pkey" ATTACH PARTITION "public"."usage_rollups_y2026m10_pkey";
+
+
+--
+-- Name: usage_rollups_y2026m11_biz_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX "public"."usage_rollups_business_bucket_idx" ATTACH PARTITION "public"."usage_rollups_y2026m11_biz_idx";
+
+
+--
+-- Name: usage_rollups_y2026m11_cust_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX "public"."usage_rollups_business_customer_idx" ATTACH PARTITION "public"."usage_rollups_y2026m11_cust_idx";
 
 
 --
@@ -13330,6 +14043,20 @@ ALTER INDEX "public"."usage_rollups_pkey" ATTACH PARTITION "public"."usage_rollu
 
 
 --
+-- Name: usage_rollups_y2026m12_biz_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX "public"."usage_rollups_business_bucket_idx" ATTACH PARTITION "public"."usage_rollups_y2026m12_biz_idx";
+
+
+--
+-- Name: usage_rollups_y2026m12_cust_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX "public"."usage_rollups_business_customer_idx" ATTACH PARTITION "public"."usage_rollups_y2026m12_cust_idx";
+
+
+--
 -- Name: usage_rollups_y2026m12_pkey; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
@@ -13337,10 +14064,38 @@ ALTER INDEX "public"."usage_rollups_pkey" ATTACH PARTITION "public"."usage_rollu
 
 
 --
+-- Name: usage_rollups_y2027m01_biz_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX "public"."usage_rollups_business_bucket_idx" ATTACH PARTITION "public"."usage_rollups_y2027m01_biz_idx";
+
+
+--
+-- Name: usage_rollups_y2027m01_cust_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX "public"."usage_rollups_business_customer_idx" ATTACH PARTITION "public"."usage_rollups_y2027m01_cust_idx";
+
+
+--
 -- Name: usage_rollups_y2027m01_pkey; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
 ALTER INDEX "public"."usage_rollups_pkey" ATTACH PARTITION "public"."usage_rollups_y2027m01_pkey";
+
+
+--
+-- Name: usage_rollups_y2027m02_biz_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX "public"."usage_rollups_business_bucket_idx" ATTACH PARTITION "public"."usage_rollups_y2027m02_biz_idx";
+
+
+--
+-- Name: usage_rollups_y2027m02_cust_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX "public"."usage_rollups_business_customer_idx" ATTACH PARTITION "public"."usage_rollups_y2027m02_cust_idx";
 
 
 --
@@ -13645,6 +14400,13 @@ CREATE TRIGGER "bump_row_version" BEFORE UPDATE ON "public"."report_dashboards" 
 
 
 --
+-- Name: retention_rules bump_row_version; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER "bump_row_version" BEFORE UPDATE ON "public"."retention_rules" FOR EACH ROW EXECUTE FUNCTION "public"."bump_row_version"();
+
+
+--
 -- Name: spend_limit_tiers bump_row_version; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -13754,6 +14516,13 @@ CREATE TRIGGER "bump_row_version" BEFORE UPDATE ON "public"."usage_alerts" FOR E
 --
 
 CREATE TRIGGER "bump_row_version" BEFORE UPDATE ON "public"."usage_invoice_thresholds" FOR EACH ROW EXECUTE FUNCTION "public"."bump_row_version"();
+
+
+--
+-- Name: winback_offers bump_row_version; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER "bump_row_version" BEFORE UPDATE ON "public"."winback_offers" FOR EACH ROW EXECUTE FUNCTION "public"."bump_row_version"();
 
 
 --
@@ -14132,6 +14901,22 @@ ALTER TABLE ONLY "public"."audit_logs"
 
 ALTER TABLE ONLY "public"."audit_logs"
     ADD CONSTRAINT "audit_logs_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: business_setup_hidden business_setup_hidden_business_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."business_setup_hidden"
+    ADD CONSTRAINT "business_setup_hidden_business_id_fkey" FOREIGN KEY ("business_id") REFERENCES "public"."businesses"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: business_setup_hidden business_setup_hidden_organization_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."business_setup_hidden"
+    ADD CONSTRAINT "business_setup_hidden_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE CASCADE;
 
 
 --
@@ -15439,6 +16224,30 @@ ALTER TABLE ONLY "public"."email_templates"
 
 
 --
+-- Name: email_unsubscribes email_unsubscribes_business_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."email_unsubscribes"
+    ADD CONSTRAINT "email_unsubscribes_business_id_fkey" FOREIGN KEY ("business_id") REFERENCES "public"."businesses"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: email_unsubscribes email_unsubscribes_organization_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."email_unsubscribes"
+    ADD CONSTRAINT "email_unsubscribes_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: email_unsubscribes email_unsubscribes_source_email_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."email_unsubscribes"
+    ADD CONSTRAINT "email_unsubscribes_source_email_id_fkey" FOREIGN KEY ("source_email_id") REFERENCES "public"."email_messages"("id") ON DELETE SET NULL;
+
+
+--
 -- Name: events events_organization_id_organizations_id_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -15844,6 +16653,30 @@ ALTER TABLE ONLY "public"."integration_deliveries"
 
 ALTER TABLE ONLY "public"."integration_deliveries"
     ADD CONSTRAINT "integration_deliveries_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: invoice_billed_revenue invoice_billed_revenue_business_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."invoice_billed_revenue"
+    ADD CONSTRAINT "invoice_billed_revenue_business_id_fkey" FOREIGN KEY ("business_id") REFERENCES "public"."businesses"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: invoice_billed_revenue invoice_billed_revenue_invoice_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."invoice_billed_revenue"
+    ADD CONSTRAINT "invoice_billed_revenue_invoice_id_fkey" FOREIGN KEY ("invoice_id") REFERENCES "public"."invoices"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: invoice_billed_revenue invoice_billed_revenue_organization_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."invoice_billed_revenue"
+    ADD CONSTRAINT "invoice_billed_revenue_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE CASCADE;
 
 
 --
@@ -17087,6 +17920,22 @@ ALTER TABLE ONLY "public"."report_dashboards"
 
 
 --
+-- Name: retention_comment_themes retention_comment_themes_business_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."retention_comment_themes"
+    ADD CONSTRAINT "retention_comment_themes_business_id_fkey" FOREIGN KEY ("business_id") REFERENCES "public"."businesses"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: retention_comment_themes retention_comment_themes_organization_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."retention_comment_themes"
+    ADD CONSTRAINT "retention_comment_themes_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE CASCADE;
+
+
+--
 -- Name: retention_events retention_events_business_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -17116,6 +17965,22 @@ ALTER TABLE ONLY "public"."retention_events"
 
 ALTER TABLE ONLY "public"."retention_events"
     ADD CONSTRAINT "retention_events_subscription_id_fkey" FOREIGN KEY ("subscription_id") REFERENCES "public"."subscriptions"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: retention_rules retention_rules_business_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."retention_rules"
+    ADD CONSTRAINT "retention_rules_business_id_fkey" FOREIGN KEY ("business_id") REFERENCES "public"."businesses"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: retention_rules retention_rules_organization_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."retention_rules"
+    ADD CONSTRAINT "retention_rules_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE CASCADE;
 
 
 --
@@ -18183,6 +19048,86 @@ ALTER TABLE ONLY "public"."webhook_endpoints"
 
 
 --
+-- Name: winback_email_checks winback_email_checks_business_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."winback_email_checks"
+    ADD CONSTRAINT "winback_email_checks_business_id_fkey" FOREIGN KEY ("business_id") REFERENCES "public"."businesses"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: winback_email_checks winback_email_checks_organization_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."winback_email_checks"
+    ADD CONSTRAINT "winback_email_checks_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: winback_email_checks winback_email_checks_subscription_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."winback_email_checks"
+    ADD CONSTRAINT "winback_email_checks_subscription_id_fkey" FOREIGN KEY ("subscription_id") REFERENCES "public"."subscriptions"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: winback_grants winback_grants_business_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."winback_grants"
+    ADD CONSTRAINT "winback_grants_business_id_fkey" FOREIGN KEY ("business_id") REFERENCES "public"."businesses"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: winback_grants winback_grants_customer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."winback_grants"
+    ADD CONSTRAINT "winback_grants_customer_id_fkey" FOREIGN KEY ("customer_id") REFERENCES "public"."customers"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: winback_grants winback_grants_offer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."winback_grants"
+    ADD CONSTRAINT "winback_grants_offer_id_fkey" FOREIGN KEY ("offer_id") REFERENCES "public"."winback_offers"("id") ON DELETE SET NULL;
+
+
+--
+-- Name: winback_grants winback_grants_organization_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."winback_grants"
+    ADD CONSTRAINT "winback_grants_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: winback_grants winback_grants_subscription_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."winback_grants"
+    ADD CONSTRAINT "winback_grants_subscription_id_fkey" FOREIGN KEY ("subscription_id") REFERENCES "public"."subscriptions"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: winback_offers winback_offers_business_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."winback_offers"
+    ADD CONSTRAINT "winback_offers_business_id_fkey" FOREIGN KEY ("business_id") REFERENCES "public"."businesses"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: winback_offers winback_offers_organization_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."winback_offers"
+    ADD CONSTRAINT "winback_offers_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE CASCADE;
+
+
+--
 -- Name: api_keys; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -18292,6 +19237,12 @@ CREATE POLICY "business_isolation" ON "public"."tmtest_outbound" USING (("busine
    FROM "public"."businesses"))) WITH CHECK (("business_id" IN ( SELECT "businesses"."id"
    FROM "public"."businesses")));
 
+
+--
+-- Name: business_setup_hidden; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE "public"."business_setup_hidden" ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: businesses; Type: ROW SECURITY; Schema: public; Owner: -
@@ -18571,6 +19522,12 @@ ALTER TABLE "public"."email_suppressions" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "public"."email_templates" ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: email_unsubscribes; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE "public"."email_unsubscribes" ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: events; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -18707,6 +19664,12 @@ ALTER TABLE "public"."integration_connections" ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE "public"."integration_deliveries" ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: invoice_billed_revenue; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE "public"."invoice_billed_revenue" ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: invoice_line_discounts; Type: ROW SECURITY; Schema: public; Owner: -
@@ -18998,6 +19961,13 @@ CREATE POLICY "org_isolation" ON "public"."audit_log_snapshots" USING (("organiz
 --
 
 CREATE POLICY "org_isolation" ON "public"."audit_logs" USING (("organization_id" = ("current_setting"('app.org_id'::"text", true))::"uuid")) WITH CHECK (("organization_id" = ("current_setting"('app.org_id'::"text", true))::"uuid"));
+
+
+--
+-- Name: business_setup_hidden org_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "org_isolation" ON "public"."business_setup_hidden" USING (("organization_id" = ("current_setting"('app.org_id'::"text", true))::"uuid")) WITH CHECK (("organization_id" = ("current_setting"('app.org_id'::"text", true))::"uuid"));
 
 
 --
@@ -19309,6 +20279,13 @@ CREATE POLICY "org_isolation" ON "public"."email_templates" USING (("organizatio
 
 
 --
+-- Name: email_unsubscribes org_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "org_isolation" ON "public"."email_unsubscribes" USING (("organization_id" = ("current_setting"('app.org_id'::"text", true))::"uuid")) WITH CHECK (("organization_id" = ("current_setting"('app.org_id'::"text", true))::"uuid"));
+
+
+--
 -- Name: events org_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
@@ -19460,6 +20437,13 @@ CREATE POLICY "org_isolation" ON "public"."integration_connections" USING (("org
 --
 
 CREATE POLICY "org_isolation" ON "public"."integration_deliveries" USING (("organization_id" = ("current_setting"('app.org_id'::"text", true))::"uuid")) WITH CHECK (("organization_id" = ("current_setting"('app.org_id'::"text", true))::"uuid"));
+
+
+--
+-- Name: invoice_billed_revenue org_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "org_isolation" ON "public"."invoice_billed_revenue" USING (("organization_id" = ("current_setting"('app.org_id'::"text", true))::"uuid")) WITH CHECK (("organization_id" = ("current_setting"('app.org_id'::"text", true))::"uuid"));
 
 
 --
@@ -19834,10 +20818,24 @@ CREATE POLICY "org_isolation" ON "public"."report_dashboards" USING (("organizat
 
 
 --
+-- Name: retention_comment_themes org_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "org_isolation" ON "public"."retention_comment_themes" USING (("organization_id" = ("current_setting"('app.org_id'::"text", true))::"uuid")) WITH CHECK (("organization_id" = ("current_setting"('app.org_id'::"text", true))::"uuid"));
+
+
+--
 -- Name: retention_events org_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
 CREATE POLICY "org_isolation" ON "public"."retention_events" USING (("organization_id" = ("current_setting"('app.org_id'::"text", true))::"uuid")) WITH CHECK (("organization_id" = ("current_setting"('app.org_id'::"text", true))::"uuid"));
+
+
+--
+-- Name: retention_rules org_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "org_isolation" ON "public"."retention_rules" USING (("organization_id" = ("current_setting"('app.org_id'::"text", true))::"uuid")) WITH CHECK (("organization_id" = ("current_setting"('app.org_id'::"text", true))::"uuid"));
 
 
 --
@@ -20100,6 +21098,13 @@ CREATE POLICY "org_isolation" ON "public"."usage_rollups" USING (("organization_
 
 
 --
+-- Name: usage_unique_days org_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "org_isolation" ON "public"."usage_unique_days" USING (("organization_id" = ("current_setting"('app.org_id'::"text", true))::"uuid")) WITH CHECK (("organization_id" = ("current_setting"('app.org_id'::"text", true))::"uuid"));
+
+
+--
 -- Name: usage_widget_tokens org_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
@@ -20125,6 +21130,27 @@ CREATE POLICY "org_isolation" ON "public"."webhook_deliveries" USING (("organiza
 --
 
 CREATE POLICY "org_isolation" ON "public"."webhook_endpoints" USING (("organization_id" = ("current_setting"('app.org_id'::"text", true))::"uuid")) WITH CHECK (("organization_id" = ("current_setting"('app.org_id'::"text", true))::"uuid"));
+
+
+--
+-- Name: winback_email_checks org_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "org_isolation" ON "public"."winback_email_checks" USING (("organization_id" = ("current_setting"('app.org_id'::"text", true))::"uuid")) WITH CHECK (("organization_id" = ("current_setting"('app.org_id'::"text", true))::"uuid"));
+
+
+--
+-- Name: winback_grants org_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "org_isolation" ON "public"."winback_grants" USING (("organization_id" = ("current_setting"('app.org_id'::"text", true))::"uuid")) WITH CHECK (("organization_id" = ("current_setting"('app.org_id'::"text", true))::"uuid"));
+
+
+--
+-- Name: winback_offers org_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "org_isolation" ON "public"."winback_offers" USING (("organization_id" = ("current_setting"('app.org_id'::"text", true))::"uuid")) WITH CHECK (("organization_id" = ("current_setting"('app.org_id'::"text", true))::"uuid"));
 
 
 --
@@ -20308,10 +21334,22 @@ ALTER TABLE "public"."report_dashboard_tiles" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "public"."report_dashboards" ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: retention_comment_themes; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE "public"."retention_comment_themes" ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: retention_events; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
 ALTER TABLE "public"."retention_events" ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: retention_rules; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE "public"."retention_rules" ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: roles; Type: ROW SECURITY; Schema: public; Owner: -
@@ -20561,6 +21599,12 @@ ALTER TABLE "public"."usage_rollup_state" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "public"."usage_rollups" ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: usage_unique_days; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE "public"."usage_unique_days" ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: usage_widget_tokens; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -20597,10 +21641,36 @@ ALTER TABLE "public"."webhook_deliveries" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "public"."webhook_endpoints" ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: winback_email_checks; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE "public"."winback_email_checks" ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: winback_grants; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE "public"."winback_grants" ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: winback_offers; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE "public"."winback_offers" ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: SCHEMA "public"; Type: ACL; Schema: -; Owner: -
 --
 
 GRANT USAGE ON SCHEMA "public" TO "tmbilling_app";
+
+
+--
+-- Name: FUNCTION "app_customer_search_ids"("p_business" "uuid", "p_pattern" "text", "p_limit" integer); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION "public"."app_customer_search_ids"("p_business" "uuid", "p_pattern" "text", "p_limit" integer) FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."app_customer_search_ids"("p_business" "uuid", "p_pattern" "text", "p_limit" integer) TO "tmbilling_app";
 
 
 --
@@ -20769,6 +21839,13 @@ GRANT SELECT,INSERT,DELETE ON TABLE "public"."audit_log_snapshots" TO "tmbilling
 --
 
 GRANT SELECT,INSERT ON TABLE "public"."audit_logs" TO "tmbilling_app";
+
+
+--
+-- Name: TABLE "business_setup_hidden"; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE "public"."business_setup_hidden" TO "tmbilling_app";
 
 
 --
@@ -21080,6 +22157,13 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE "public"."email_templates" TO "tmbill
 
 
 --
+-- Name: TABLE "email_unsubscribes"; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE "public"."email_unsubscribes" TO "tmbilling_app";
+
+
+--
 -- Name: TABLE "events"; Type: ACL; Schema: public; Owner: -
 --
 
@@ -21238,6 +22322,13 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE "public"."integration_connections" TO
 --
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE "public"."integration_deliveries" TO "tmbilling_app";
+
+
+--
+-- Name: TABLE "invoice_billed_revenue"; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE "public"."invoice_billed_revenue" TO "tmbilling_app";
 
 
 --
@@ -21668,10 +22759,24 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE "public"."report_dashboards" TO "tmbi
 
 
 --
+-- Name: TABLE "retention_comment_themes"; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE ON TABLE "public"."retention_comment_themes" TO "tmbilling_app";
+
+
+--
 -- Name: TABLE "retention_events"; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT,INSERT ON TABLE "public"."retention_events" TO "tmbilling_app";
+
+
+--
+-- Name: TABLE "retention_rules"; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE "public"."retention_rules" TO "tmbilling_app";
 
 
 --
@@ -21962,6 +23067,13 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE "public"."usage_rollups" TO "tmbillin
 
 
 --
+-- Name: TABLE "usage_unique_days"; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE "public"."usage_unique_days" TO "tmbilling_app";
+
+
+--
 -- Name: TABLE "usage_widget_tokens"; Type: ACL; Schema: public; Owner: -
 --
 
@@ -22001,6 +23113,27 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE "public"."webhook_deliveries" TO "tmb
 --
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE "public"."webhook_endpoints" TO "tmbilling_app";
+
+
+--
+-- Name: TABLE "winback_email_checks"; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE "public"."winback_email_checks" TO "tmbilling_app";
+
+
+--
+-- Name: TABLE "winback_grants"; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE "public"."winback_grants" TO "tmbilling_app";
+
+
+--
+-- Name: TABLE "winback_offers"; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE "public"."winback_offers" TO "tmbilling_app";
 
 
 --

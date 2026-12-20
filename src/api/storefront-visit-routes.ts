@@ -15,6 +15,10 @@ export const STOREFRONT_VISIT_RATE_PER_SESSION = 60;
 const BODY_LIMIT = 2048;
 
 const utm = z.string().trim().max(200).nullish();
+/** Field name → count. Unknown names are dropped by the service, not refused. */
+const fieldCounts = z
+  .record(z.string().max(40), z.number().finite().min(0))
+  .refine((s) => Object.keys(s).length <= 40, "Too many fields.");
 export const storefrontVisitBody = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("entry"),
@@ -23,12 +27,18 @@ export const storefrontVisitBody = z.discriminatedUnion("kind", [
     utm_medium: utm,
     utm_campaign: utm,
   }),
-  z.object({ kind: z.literal("view") }),
+  z.object({ kind: z.literal("view"), framed: z.boolean().optional() }),
   z.object({
     kind: z.literal("engage"),
     steps: z
       .record(z.string().max(16), z.number().finite().min(0))
       .refine((s) => Object.keys(s).length <= 8, "Too many steps."),
+  }),
+  z.object({
+    kind: z.literal("fields"),
+    focus: fieldCounts,
+    errors: fieldCounts,
+    last: z.string().max(40).nullish(),
   }),
   z.object({ kind: z.literal("pdf") }),
 ]);

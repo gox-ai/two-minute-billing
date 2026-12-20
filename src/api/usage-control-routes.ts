@@ -126,7 +126,7 @@ export async function standingAt(
   businessId: string,
 ): Promise<{ now: Date; tz: string; cache: RateCache }> {
   return {
-    now: await businessWallClock(businessId),
+    now: await businessWallClock(businessId, tx),
     tz: await businessTimeZone(tx, businessId),
     cache: newRateCache(),
   };

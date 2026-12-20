@@ -4,7 +4,7 @@ import { syncMeterBilling } from "./meter-billing";
 import { and, asc, desc, eq, gt, inArray, sql, type Column, type SQL } from "drizzle-orm";
 import { notDeleted } from "./deleted-sql";
 import { currentEventContext } from "@/platform/event-context";
-import { withTenant, type Tx } from "@/platform/db";
+import { withTenant, withTenantReads, type Tx } from "@/platform/db";
 import { assertTestBusinessRoom } from "@/modules/tenancy/test-limits";
 import { effectivePatch } from "@/platform/effective-patch";
 import {
@@ -616,6 +616,7 @@ async function scopeDiscountsToItems(
     productPublicId: string | null;
     pricePublicId: string | null;
   }>,
+  pre?: Parameters<typeof import("@/modules/coupons/service").couponItemIndexes>[4],
 ): Promise<ActiveDiscountForMrr[]> {
   const scopedIds = [
     ...new Set(
@@ -626,7 +627,7 @@ async function scopeDiscountsToItems(
   ];
   if (scopedIds.length === 0) return discounts;
   const { couponItemIndexes } = await import("@/modules/coupons/service");
-  const byCoupon = await couponItemIndexes(tx, businessId, scopedIds, items);
+  const byCoupon = await couponItemIndexes(tx, businessId, scopedIds, items, pre);
   return discounts.map((d) =>
     d.applyOn === "each_specified_item" && d.couponId
       ? { ...d, itemIndexes: byCoupon.get(d.couponId) ?? [] }
@@ -978,6 +979,21 @@ export async function recurringAmountsForSubs(
     ownDiscounts.set(r.subscriptionId, list);
   }
   const discounts = await mergeCustomerDiscounts(tx, { subscriptionIds: ids }, ownDiscounts);
+  // Item constraints of every item-scoped coupon on the page, in one read (chunked).
+  const scopedIds = [
+    ...new Set(
+      [...discounts.values()]
+        .flat()
+        .filter((d) => d.applyOn === "each_specified_item" && d.couponId)
+        .map((d) => d.couponId!),
+    ),
+  ];
+  const constraints = [];
+  if (scopedIds.length) {
+    const { couponConstraintRows } = await import("@/modules/coupons/service");
+    for (let i = 0; i < scopedIds.length; i += 5000)
+      constraints.push(...(await couponConstraintRows(tx, scopedIds.slice(i, i + 5000))));
+  }
   for (const s of subs) {
     if (s.status === "cancelled") continue;
     const scope = itemScope.get(s.id) ?? [];
@@ -991,6 +1007,14 @@ export async function recurringAmountsForSubs(
             productPublicId: r.productPublicId,
             pricePublicId: r.price.publicId,
           })),
+          {
+            constraints,
+            prices: scope.map((r) => ({
+              id: r.price.publicId,
+              interval: r.price.interval,
+              count: r.price.intervalCount,
+            })),
+          },
         )
       : (discounts.get(s.id) ?? []);
     out.set(
@@ -1250,6 +1274,8 @@ export async function createSubscription(input: {
   billingAnchor?: Date;
   /** CP-1/CP-4 commercial fields. */
   autoCollection?: "on" | "off";
+  /** With `autoCollection: "off"`: the card brand that cannot pay automatically (amex). */
+  autopayUnavailableBrand?: string;
   /** E2/INV-1: renew into a `pending` invoice (null = inherit business default). */
   createPendingInvoices?: boolean;
   /** Bill metered usage every month inside a longer term. Undefined = the plan price's. */
@@ -1692,6 +1718,8 @@ export async function createSubscription(input: {
         remainingBillingCycles,
         // Commercial fields
         autoCollection: input.autoCollection ?? null,
+        autopayUnavailableBrand:
+          input.autoCollection === "off" ? (input.autopayUnavailableBrand ?? null) : null,
         createPendingInvoices: input.createPendingInvoices ?? null,
         billUsageMonthly,
         ...subPeriodFields(
@@ -1906,69 +1934,72 @@ export async function createSubscription(input: {
    */
   try {
     const { mandateShortfallFor, estimateRenewal } = await import("./estimate");
-    const est = await estimateRenewal({
-      organizationId: input.organizationId,
-      businessId: input.businessId,
-      subscriptionId: created.subscription.id,
+    // Both only read (a renewal estimate is a preview): one transaction where enabled.
+    const shortfall = await withTenantReads(input.organizationId, async () => {
+      const est = await estimateRenewal({
+        organizationId: input.organizationId,
+        businessId: input.businessId,
+        subscriptionId: created.subscription.id,
+      });
+      return est
+        ? mandateShortfallFor(
+            input.organizationId,
+            input.businessId,
+            created.subscription,
+            BigInt(est.total_minor),
+          )
+        : null;
     });
-    if (est) {
-      const shortfall = await mandateShortfallFor(
-        input.organizationId,
-        input.businessId,
-        created.subscription,
-        BigInt(est.total_minor),
-      );
-      if (shortfall) {
-        // Its OWN short transaction: the create has already committed, and `emitEvent`
-        // writes the event row plus its outbox entry, which must be atomic with each
-        // other but no longer with the subscription.
-        await withTenant(input.organizationId, (tx) =>
-          emitEvent(tx, {
-            organizationId: input.organizationId,
-            businessId: input.businessId,
-            type: "payment_source_mandate_insufficient",
-            /**
-             * `{ payment_source: <resource> }` plus a SIBLING `mandate_shortfall`.
-             *
-             * ⚠️ The facts go in the sibling, NOT inside `payment_source`, and that is
-             * load-bearing: `emitEvent` runs `buildEventContent`, which REPLACES
-             * `data[resourceType]` with a full snapshot loaded from the
-             * database. Anything the caller put inside that key is overwritten — measured,
-             * by asserting on it and reading NaN. Top-level siblings survive, because the
-             * builder starts from the caller's data and only swaps the resource key.
-             *
-             * It is also the better shape: the card is the RESOURCE, the shortfall is the
-             * REASON, and the reason is not a property of the card — the same card is fine
-             * for a smaller subscription.
-             *
-             * No `resource_version`: the instrument did not change, the subscription
-             * attached to it did, so quoting one would imply a write that never happened.
-             */
-            data: buildEventData(
-              "payment_source_mandate_insufficient",
-              { id: shortfall.payment_method },
-              null,
-              {
-                mandate_shortfall: {
-                  mandate_ceiling_minor: shortfall.ceiling_minor,
-                  next_amount_minor: shortfall.amount_minor,
-                  currency: shortfall.currency,
-                  rail: shortfall.rail,
-                  reauthorized_ceiling_minor: shortfall.reauthorized_ceiling_minor,
-                  subscription: created.subscription.publicId,
-                },
+    if (shortfall) {
+      // Its OWN short transaction: the create has already committed, and `emitEvent`
+      // writes the event row plus its outbox entry, which must be atomic with each
+      // other but no longer with the subscription.
+      await withTenant(input.organizationId, (tx) =>
+        emitEvent(tx, {
+          organizationId: input.organizationId,
+          businessId: input.businessId,
+          type: "payment_source_mandate_insufficient",
+          /**
+           * `{ payment_source: <resource> }` plus a SIBLING `mandate_shortfall`.
+           *
+           * ⚠️ The facts go in the sibling, NOT inside `payment_source`, and that is
+           * load-bearing: `emitEvent` runs `buildEventContent`, which REPLACES
+           * `data[resourceType]` with a full snapshot loaded from the
+           * database. Anything the caller put inside that key is overwritten — measured,
+           * by asserting on it and reading NaN. Top-level siblings survive, because the
+           * builder starts from the caller's data and only swaps the resource key.
+           *
+           * It is also the better shape: the card is the RESOURCE, the shortfall is the
+           * REASON, and the reason is not a property of the card — the same card is fine
+           * for a smaller subscription.
+           *
+           * No `resource_version`: the instrument did not change, the subscription
+           * attached to it did, so quoting one would imply a write that never happened.
+           */
+          data: buildEventData(
+            "payment_source_mandate_insufficient",
+            { id: shortfall.payment_method },
+            null,
+            {
+              mandate_shortfall: {
+                mandate_ceiling_minor: shortfall.ceiling_minor,
+                next_amount_minor: shortfall.amount_minor,
+                currency: shortfall.currency,
+                rail: shortfall.rail,
+                reauthorized_ceiling_minor: shortfall.reauthorized_ceiling_minor,
+                subscription: created.subscription.publicId,
               },
-            ),
-          }),
-        );
-        log.warn("subscription created with a mandate that cannot carry its renewal", {
-          event: "mandate_insufficient_at_create",
-          subscription: created.subscription.publicId,
-          paymentMethod: shortfall.payment_method,
-          ceilingMinor: shortfall.ceiling_minor,
-          nextAmountMinor: shortfall.amount_minor,
-        });
-      }
+            },
+          ),
+        }),
+      );
+      log.warn("subscription created with a mandate that cannot carry its renewal", {
+        event: "mandate_insufficient_at_create",
+        subscription: created.subscription.publicId,
+        paymentMethod: shortfall.payment_method,
+        ceilingMinor: shortfall.ceiling_minor,
+        nextAmountMinor: shortfall.amount_minor,
+      });
     }
   } catch (e) {
     log.warn("mandate shortfall check failed after subscription create", {
@@ -2925,7 +2956,12 @@ export async function updateSubscriptionSettings(input: {
     if (input.netTermDays !== undefined) patch.netTermDays = input.netTermDays;
     if (input.defaultPaymentMethodId !== undefined)
       patch.defaultPaymentMethodId = input.defaultPaymentMethodId;
-    if (input.autoCollection !== undefined) patch.autoCollection = input.autoCollection;
+    if (input.autoCollection !== undefined) {
+      patch.autoCollection = input.autoCollection;
+      patch.dunningEndAction = null;
+      // Any explicit choice replaces the "card cannot autopay" reason.
+      patch.autopayUnavailableBrand = null;
+    }
     if (input.maxRefundableCreditsUsageMinor !== undefined)
       patch.maxRefundableCreditsUsageMinor = input.maxRefundableCreditsUsageMinor;
     if (input.maxExcessPaymentUsageMinor !== undefined)
@@ -3158,6 +3194,7 @@ export async function cancelSubscription(input: {
       ? // CMRR drops a booked stop from the moment it is booked; an earlier booking stands.
         {
           cancelAtPeriodEnd: true,
+          dunningEndAction: null,
           cancelBookedAt: sql`coalesce(${subscriptions.cancelBookedAt}, ${input.now.toISOString()}::timestamptz)`,
         }
       : // A terminal cancel supersedes any PENDING cancellation, so both ways of holding one
@@ -3185,6 +3222,7 @@ export async function cancelSubscription(input: {
           status: "cancelled",
           canceledAt: cancelInstant,
           cancelAtPeriodEnd: false,
+          dunningEndAction: null,
           cancelScheduledAt: null,
           cancelBookedAt: before ? frozenStopBooking(before, cancelInstant) : null,
           ...(dayAnchored && hasOpenTerm ? { currentPeriodEnd: cancelInstant } : {}),
@@ -4003,7 +4041,7 @@ export async function pauseSubscription(input: {
     }
     const [s] = await tx
       .update(subscriptions)
-      .set({ status: "paused", pauseSource: input.source ?? "operator" })
+      .set({ status: "paused", pauseSource: input.source ?? "operator", dunningEndAction: null })
       .where(eq(subscriptions.id, input.subscriptionId))
       .returning();
     // A paused subscription earns nothing, so its cached MRR goes to 0 — the rule lives
@@ -4049,6 +4087,32 @@ export async function pauseSubscription(input: {
  * floored when day-anchored, else `now` unchanged. Used by the reactivate/resume paths
  * (createSubscription + cancel already align directly).
  */
+/**
+ * The cycle a reactivation that keeps the stored items bills on: the first recurring item's
+ * snapshot cadence. A cadence-aligned add-on's snapshot carries the plan's cycle, so any
+ * recurring row gives the same answer.
+ */
+export async function keptItemsCycle(
+  tx: Tx,
+  subscriptionId: string,
+): Promise<{ interval: Interval; intervalCount: number }> {
+  const itemRows = await tx
+    .select({ item: subscriptionItems, price: prices })
+    .from(subscriptionItems)
+    .innerJoin(prices, eq(subscriptionItems.priceId, prices.id))
+    .where(eq(subscriptionItems.subscriptionId, subscriptionId));
+  const rec = itemRows.find(
+    (r) =>
+      (r.item.priceSnapshot as { type?: string } | null)?.type === "recurring" ||
+      r.price.type === "recurring",
+  );
+  const snap = rec?.item.priceSnapshot as { interval?: string; intervalCount?: number } | null;
+  return {
+    interval: (snap?.interval ?? rec?.price.interval ?? "month") as Interval,
+    intervalCount: snap?.intervalCount ?? rec?.price.intervalCount ?? 1,
+  };
+}
+
 async function alignedTermStart(tx: Tx, businessId: string, now: Date): Promise<Date> {
   return alignTermStart(now, await billingModeFor(tx, businessId));
 }
@@ -4111,6 +4175,7 @@ export async function reactivateSubscription(input: {
         .update(subscriptions)
         .set({
           cancelAtPeriodEnd: false,
+          dunningEndAction: null,
           cancelScheduledAt: null,
           cancelBookedAt: null,
           remainingBillingCycles: null,
@@ -4137,20 +4202,8 @@ export async function reactivateSubscription(input: {
       return { subscription: updated!, billable: false };
     }
 
-    // Already cancelled → new term from now. Cadence from the first recurring item.
-    const itemRows = await tx
-      .select({ item: subscriptionItems, price: prices })
-      .from(subscriptionItems)
-      .innerJoin(prices, eq(subscriptionItems.priceId, prices.id))
-      .where(eq(subscriptionItems.subscriptionId, sub.id));
-    const rec = itemRows.find(
-      (r) =>
-        (r.item.priceSnapshot as { type?: string } | null)?.type === "recurring" ||
-        r.price.type === "recurring",
-    );
-    const snap = rec?.item.priceSnapshot as { interval?: string; intervalCount?: number } | null;
-    const interval = (snap?.interval ?? rec?.price.interval ?? "month") as Interval;
-    const intervalCount = snap?.intervalCount ?? rec?.price.intervalCount ?? 1;
+    // Already cancelled → new term from now, on the kept items' cadence.
+    const { interval, intervalCount } = await keptItemsCycle(tx, sub.id);
     const termStart = await alignedTermStart(tx, input.businessId, input.now);
     const reMode = await billingModeFor(tx, input.businessId);
     // The new term anchors on its own start, as `reactivateSubscriptionWithOptions` does.
@@ -4188,6 +4241,7 @@ export async function reactivateSubscription(input: {
         billingAnchorDay: reactivatedAnchorDay,
         canceledAt: null,
         cancelAtPeriodEnd: false,
+        dunningEndAction: null,
         cancelScheduledAt: null,
         cancelBookedAt: null,
         // Reset the cancellation state fully (review fix): a cycle-exhausted sub
@@ -4269,6 +4323,7 @@ export async function reactivateSubscriptionInTerm(input: {
         status: "active",
         canceledAt: null,
         cancelAtPeriodEnd: false,
+        dunningEndAction: null,
         cancelScheduledAt: null,
         cancelBookedAt: null,
         remainingBillingCycles: input.billingCycles ?? null,
@@ -4558,19 +4613,7 @@ export async function reactivateSubscriptionWithOptions(input: {
       interval = (rec.price.interval ?? "month") as Interval;
       intervalCount = rec.price.intervalCount ?? 1;
     } else {
-      const itemRows = await tx
-        .select({ item: subscriptionItems, price: prices })
-        .from(subscriptionItems)
-        .innerJoin(prices, eq(subscriptionItems.priceId, prices.id))
-        .where(eq(subscriptionItems.subscriptionId, sub.id));
-      const rec = itemRows.find(
-        (r) =>
-          (r.item.priceSnapshot as { type?: string } | null)?.type === "recurring" ||
-          r.price.type === "recurring",
-      );
-      const snap = rec?.item.priceSnapshot as { interval?: string; intervalCount?: number } | null;
-      interval = (snap?.interval ?? rec?.price.interval ?? "month") as Interval;
-      intervalCount = snap?.intervalCount ?? rec?.price.intervalCount ?? 1;
+      ({ interval, intervalCount } = await keptItemsCycle(tx, sub.id));
     }
 
     const isTrial = !!input.trialEnd;
@@ -4642,6 +4685,7 @@ export async function reactivateSubscriptionWithOptions(input: {
         activatedAt: isTrial ? null : now,
         canceledAt: null,
         cancelAtPeriodEnd: false,
+        dunningEndAction: null,
         cancelScheduledAt: null,
         cancelBookedAt: null,
         remainingBillingCycles: input.billingCycles ?? null,
@@ -4755,8 +4799,12 @@ export async function removeScheduledCancellation(input: {
       .update(subscriptions)
       .set({
         cancelAtPeriodEnd: false,
+        dunningEndAction: null,
         cancelScheduledAt: null,
         cancelBookedAt: null,
+        // An active subscription with no pending cancel carries no cancel reason.
+        cancelReason: null,
+        cancelReasonCode: null,
         remainingBillingCycles: input.billingCycles ?? null,
       })
       .where(eq(subscriptions.id, sub.id))
@@ -5075,7 +5123,7 @@ export async function resumeSubscriptionWithOptions(input: {
     const before = await subscriptionSnapshot(tx, sub);
     const [s] = await tx
       .update(subscriptions)
-      .set({ status: "active", ...term, ...termFields })
+      .set({ status: "active", dunningEndAction: null, ...term, ...termFields })
       // Only from paused: of two concurrent resumes, the loser updates nothing and bills nothing.
       .where(and(eq(subscriptions.id, sub.id), eq(subscriptions.status, "paused")))
       .returning();

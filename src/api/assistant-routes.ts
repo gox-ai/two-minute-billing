@@ -10,17 +10,12 @@ import { permissionsOf } from "@/modules/auth/service";
 import { getBusinessById, getBusinessByPublicId } from "@/modules/tenancy/service";
 import { buildModel, DEFAULT_MODELS, platformConfigured } from "@/modules/assistant/llm";
 import { FORCEABLE_TOOLS, runTurn } from "@/modules/assistant/run";
-import {
-  ActionError,
-  cancelAction,
-  confirmAction,
-  editAction,
-} from "@/modules/assistant/actions";
+import { ActionError, cancelAction, confirmAction, editAction } from "@/modules/assistant/actions";
 import { callRoute } from "@/modules/assistant-tools/route-call";
-import { TOOLS } from "@/modules/assistant-tools/catalog";
 import { ImageUploadError, validateImageUpload } from "@/platform/image-upload";
 import {
   ATTACHMENT_MAX_BYTES,
+  AttachmentQuotaError,
   ATTACHMENT_TYPES,
   createAttachment,
   createConversation,
@@ -40,7 +35,8 @@ import {
   getSettings,
   listMessages,
   feedbackAlertFacts,
-  memberLimitReached,
+  settleTurn,
+  startTurn,
   memberName,
   capReached,
   monthUsage,
@@ -50,7 +46,7 @@ import {
 } from "@/modules/assistant/service";
 import { refusedByOrgTwoFactor, requireMemberPermission } from "./auth-routes";
 import { parseRequest } from "./strict-params";
-import { badRequest } from "./helpers";
+import { badRequest, refusedByRateLimit } from "./helpers";
 import { createLogger } from "@/platform/logger";
 import { isCloud } from "@/platform/edition";
 import { formatMoney } from "@/platform/currency";
@@ -69,6 +65,9 @@ import {
   serializeForMember,
   supportOffered,
 } from "@/modules/assistant/support";
+
+/** Screenshot uploads: per member and per organization, in a ten-minute window. */
+const ATTACHMENT_UPLOADS = { perMember: 20, perOrganization: 200, windowMs: 10 * 60_000 };
 
 const log = createLogger("assistant.routes");
 
@@ -324,9 +323,6 @@ export async function registerAssistantRoutes(app: FastifyInstance) {
       const hit = await getSharedConversation(m.organizationId, (req.params as { id: string }).id);
       if (!hit || (parsed.data.business && parsed.data.business !== hit.business))
         return bad(reply, "We could not find this conversation.", 404);
-      const perms = permissionsOf(m);
-      const readerMaySee = (tool: string) =>
-        TOOLS.find((t) => t.name === tool)?.perms.every((k) => perms.has(k)) ?? false;
       const messages = await listMessages(m.organizationId, hit.row.id);
       return {
         object: "assistant_shared_conversation",
@@ -335,7 +331,7 @@ export async function registerAssistantRoutes(app: FastifyInstance) {
         business: hit.business,
         owner: { name: hit.ownerName ?? null },
         shared_at: hit.row.sharedAt,
-        messages: messages.map((x) => serializeSharedMessage(x, readerMaySee)),
+        messages: messages.map((x) => serializeSharedMessage(x)),
       };
     },
   );
@@ -368,107 +364,115 @@ export async function registerAssistantRoutes(app: FastifyInstance) {
       const biz = await getBusinessByPublicId(m.organizationId, body.business);
       if (!biz || biz.status !== "active")
         return bad(reply, "We could not find that business.", 404);
-      const limited = await memberLimitReached(m.organizationId, m.userId);
-      if (limited) {
+      const turn = await startTurn(m.organizationId, m.userId);
+      if ("limited" in turn) {
         return reply
           .code(429)
-          .header("retry-after", String(limited.retryAfterSeconds))
-          .send({ error: { type: "rate_limit_error", message: limited.message } });
+          .header("retry-after", String(turn.limited.retryAfterSeconds))
+          .send({ error: { type: "rate_limit_error", message: turn.limited.message } });
       }
-      let conversation = body.conversation
-        ? await getConversation(m.organizationId, m.userId, body.conversation)
-        : null;
-      if (body.conversation && (!conversation || conversation.businessId !== biz.id)) {
-        return bad(reply, "We could not find this conversation.", 404);
-      }
-      // A new message brings an archived conversation back to the list.
-      if (conversation?.archivedAt)
-        conversation = await unarchiveConversation(m.organizationId, conversation.id);
-      conversation ??= await createConversation({
-        organizationId: m.organizationId,
-        businessId: biz.id,
-        userId: m.userId,
-        title: body.content.split("\n")[0]!,
-      });
-      const token = sessionTokenFromHeaders(req.headers as Record<string, unknown>);
-      const attachments = await takeAttachments({
-        organizationId: m.organizationId,
-        businessId: biz.id,
-        userId: m.userId,
-        conversationId: conversation.id,
-        ids: body.attachments ?? [],
-      });
-      if (attachments.length !== (body.attachments?.length ?? 0))
-        return bad(reply, "We could not find an attached screenshot. Attach it again.", 404);
-
-      reply.hijack();
-      const res = reply.raw;
-      res.writeHead(200, {
-        "content-type": "text/event-stream; charset=utf-8",
-        "cache-control": "no-store",
-        connection: "keep-alive",
-        "x-accel-buffering": "no",
-      });
-      const send = (e: unknown) => res.write(`data: ${JSON.stringify(e)}\n\n`);
-      const abort = new AbortController();
-      let finished = false;
-      req.raw.on("close", () => {
-        if (!finished) abort.abort();
-      });
-      const ping = setInterval(() => {
-        if (!res.writableEnded) res.write(": ping\n\n");
-      }, PING_MS);
-      send({
-        type: "conversation",
-        conversation: serializeConversation(conversation, biz.publicId),
-      });
       try {
-        for await (const event of runTurn({
-          app,
-          organizationId: m.organizationId,
-          member: {
-            userId: m.userId,
-            name: await memberName(m.userId),
-            permissions: permissionsOf(m),
-          },
-          business: {
-            id: biz.publicId,
-            name: biz.name,
-            livemode: biz.livemode as "test" | "live",
-            currency: biz.defaultCurrency,
-            timezone: biz.timezone ?? null,
-          },
-          conversation,
-          content: body.content,
-          page: body.page ?? null,
-          businessRowId: biz.id,
-          forceTool: body.tool,
-          mentions: body.mentions,
-          attachments: attachments.map((a) => ({
-            publicId: a.publicId,
-            name: a.name,
-            contentType: a.contentType,
-            size: a.size,
-            data: a.data,
-          })),
-          cookie: `tmb_session=${token ?? ""}`,
-          userAgent:
-            typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : null,
-          signal: abort.signal,
-        })) {
-          send(event);
+        let conversation = body.conversation
+          ? await getConversation(m.organizationId, m.userId, body.conversation)
+          : null;
+        if (body.conversation && (!conversation || conversation.businessId !== biz.id)) {
+          return bad(reply, "We could not find this conversation.", 404);
         }
-      } catch (e) {
-        log.error(e, { event: "assistant_stream_failed" });
-        send({
-          type: "error",
-          code: "failed",
-          message: "We could not get an answer. Try again in a minute.",
+        // A new message brings an archived conversation back to the list.
+        if (conversation?.archivedAt)
+          conversation = await unarchiveConversation(m.organizationId, conversation.id);
+        conversation ??= await createConversation({
+          organizationId: m.organizationId,
+          businessId: biz.id,
+          userId: m.userId,
+          title: body.content.split("\n")[0]!,
         });
+        const token = sessionTokenFromHeaders(req.headers as Record<string, unknown>);
+        const attachments = await takeAttachments({
+          organizationId: m.organizationId,
+          businessId: biz.id,
+          userId: m.userId,
+          conversationId: conversation.id,
+          ids: body.attachments ?? [],
+        });
+        if (attachments.length !== (body.attachments?.length ?? 0))
+          return bad(reply, "We could not find an attached screenshot. Attach it again.", 404);
+
+        reply.hijack();
+        const res = reply.raw;
+        res.writeHead(200, {
+          "content-type": "text/event-stream; charset=utf-8",
+          "cache-control": "no-store",
+          connection: "keep-alive",
+          "x-accel-buffering": "no",
+        });
+        const send = (e: unknown) => res.write(`data: ${JSON.stringify(e)}\n\n`);
+        const abort = new AbortController();
+        let finished = false;
+        req.raw.on("close", () => {
+          if (!finished) abort.abort();
+        });
+        const ping = setInterval(() => {
+          if (!res.writableEnded) res.write(": ping\n\n");
+        }, PING_MS);
+        send({
+          type: "conversation",
+          conversation: serializeConversation(conversation, biz.publicId),
+        });
+        try {
+          for await (const event of runTurn({
+            app,
+            organizationId: m.organizationId,
+            member: {
+              userId: m.userId,
+              name: await memberName(m.userId),
+              permissions: permissionsOf(m),
+            },
+            business: {
+              id: biz.publicId,
+              name: biz.name,
+              livemode: biz.livemode as "test" | "live",
+              currency: biz.defaultCurrency,
+              timezone: biz.timezone ?? null,
+            },
+            conversation,
+            content: body.content,
+            page: body.page ?? null,
+            businessRowId: biz.id,
+            forceTool: body.tool,
+            mentions: body.mentions,
+            attachments: attachments.map((a) => ({
+              publicId: a.publicId,
+              name: a.name,
+              contentType: a.contentType,
+              size: a.size,
+              data: a.data,
+            })),
+            cookie: `tmb_session=${token ?? ""}`,
+            userAgent:
+              typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : null,
+            signal: abort.signal,
+            turnId: turn.turnId,
+          })) {
+            send(event);
+          }
+        } catch (e) {
+          log.error(e, { event: "assistant_stream_failed" });
+          send({
+            type: "error",
+            code: "failed",
+            message: "We could not get an answer. Try again in a minute.",
+          });
+        } finally {
+          clearInterval(ping);
+          finished = true;
+          res.end();
+        }
       } finally {
-        clearInterval(ping);
-        finished = true;
-        res.end();
+        // Ended before runTurn recorded it (a 404 below, a refusal, a closed panel).
+        await settleTurn(m.organizationId, turn.turnId).catch((e) =>
+          log.error(e, { event: "assistant_usage_record_failed" }),
+        );
       }
     },
   );
@@ -585,7 +589,8 @@ export async function registerAssistantRoutes(app: FastifyInstance) {
     },
   );
 
-  // Screenshots only, checked by their bytes; kept with the conversation (≤ 90 days).
+  // Screenshots only, checked by their bytes; kept with the conversation (≤ 90 days), or a day
+  // when never sent.
   app.post(
     "/auth/assistant/attachments",
     {
@@ -596,6 +601,26 @@ export async function registerAssistantRoutes(app: FastifyInstance) {
     async (req, reply) => {
       const m = req.member!;
       if (await refusedByOrgTwoFactor(m, reply)) return;
+      if (
+        await refusedByRateLimit(
+          req,
+          reply,
+          {
+            scope: "assistant_attachment",
+            keys: [
+              { kind: "user", value: m.userId, limit: ATTACHMENT_UPLOADS.perMember },
+              {
+                kind: "organization",
+                value: m.organizationId,
+                limit: ATTACHMENT_UPLOADS.perOrganization,
+              },
+            ],
+            windowMs: ATTACHMENT_UPLOADS.windowMs,
+          },
+          "We could not attach this screenshot. You attached many screenshots in a short time. Wait a few minutes, then try again.",
+        )
+      )
+        return;
       const parsed = parseRequest(attachmentBody, req.body ?? {});
       if (!parsed.success) return badRequest(reply, parsed.error);
       const biz = await getBusinessByPublicId(m.organizationId, parsed.data.business);
@@ -613,15 +638,20 @@ export async function registerAssistantRoutes(app: FastifyInstance) {
         if (e instanceof ImageUploadError) return bad(reply, e.message);
         throw e;
       }
-      const row = await createAttachment({
-        organizationId: m.organizationId,
-        businessId: biz.id,
-        userId: m.userId,
-        name: parsed.data.name,
-        contentType,
-        data,
-      });
-      return { object: "assistant_attachment", ...row };
+      try {
+        const row = await createAttachment({
+          organizationId: m.organizationId,
+          businessId: biz.id,
+          userId: m.userId,
+          name: parsed.data.name,
+          contentType,
+          data,
+        });
+        return { object: "assistant_attachment", ...row };
+      } catch (e) {
+        if (e instanceof AttachmentQuotaError) return bad(reply, e.message, 429);
+        throw e;
+      }
     },
   );
 

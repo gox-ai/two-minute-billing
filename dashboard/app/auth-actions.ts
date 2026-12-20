@@ -9,7 +9,7 @@ import { revalidatePath } from "next/cache";
 import { requirePermission, requireUser } from "@/lib/session";
 import { LIMITS } from "@/lib/limits";
 import { forwardedFor } from "@/lib/forwarded-for";
-import { isStepUpRequired } from "@/lib/step-up";
+import { getStepUpProps, isStepUpRequired } from "@/lib/step-up";
 import {
   INVITE_COOKIE,
   MFA_CODES_COOKIE,
@@ -55,12 +55,15 @@ async function authPost(
   if (res.ok)
     return { ok: true, token: tokenFromSetCookie(res.headers.get("set-cookie")) ?? undefined };
   let error = "The request failed.";
+  let type: string | undefined;
   try {
-    error = ((await res.json()) as { error?: { message?: string } }).error?.message ?? error;
+    const e = ((await res.json()) as { error?: { message?: string; type?: string } }).error;
+    error = e?.message ?? error;
+    type = e?.type;
   } catch {
     /* ignore */
   }
-  return { ok: false, error };
+  return { ok: false, error, ...(type === "step_up_required" ? { code: type } : {}) };
 }
 
 /**
@@ -312,11 +315,15 @@ export async function inviteAction(
   });
   if (!res.ok) {
     let msg = "We could not send the invite.";
+    let type: string | undefined;
     try {
-      msg = ((await res.json()) as { error?: { message?: string } }).error?.message ?? msg;
+      const e = ((await res.json()) as { error?: { message?: string; type?: string } }).error;
+      msg = e?.message ?? msg;
+      type = e?.type;
     } catch {
       /* */
     }
+    if (type === "step_up_required") return actionError(msg, { code: "step_up_required" });
     // "already a member of this organization" is about the address they typed, so it
     // belongs on that field rather than in a toast that leaves them hunting for it.
     return actionError(msg, /already a member/i.test(msg) ? { errors: { email: msg } } : undefined);
@@ -792,7 +799,7 @@ export async function disableMfaAction(): Promise<ActionResult> {
 async function memberWrite(
   path: string,
   init: { method: "PATCH" | "DELETE" | "POST"; body?: unknown },
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; code?: "step_up_required" }> {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token) redirect(await signInUrl());
   /**
@@ -820,12 +827,15 @@ async function memberWrite(
     return { ok: true };
   }
   let error = "The request failed.";
+  let type: string | undefined;
   try {
-    error = ((await res.json()) as { error?: { message?: string } }).error?.message ?? error;
+    const e = ((await res.json()) as { error?: { message?: string; type?: string } }).error;
+    error = e?.message ?? error;
+    type = e?.type;
   } catch {
     /* ignore */
   }
-  return { ok: false, error };
+  return { ok: false, error, ...(type === "step_up_required" ? { code: type } : {}) };
 }
 
 export async function changeMemberRoleAction(id: string, role: string) {
@@ -898,4 +908,9 @@ export async function markProductTourSeenAction(): Promise<void> {
   } catch {
     /* one more offer is the whole cost */
   }
+}
+
+/** What the step-up dialog asks for, loaded when a refused action first needs it. */
+export async function stepUpPropsAction() {
+  return getStepUpProps();
 }

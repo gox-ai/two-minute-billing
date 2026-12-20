@@ -60,9 +60,10 @@ function toggle() {
       >
         <source :src="`/product/loops/${name}.mp4`" type="video/mp4" />
       </video>
+      <!-- An opaque fill: the poster behind it can be light or dark. -->
       <button
         type="button"
-        class="absolute right-3 bottom-3 grid size-8 place-items-center rounded-full bg-black/55 text-white backdrop-blur transition hover:bg-black/70"
+        class="absolute right-3 bottom-3 grid size-8 place-items-center rounded-full bg-(--mk-ink-900) text-(--mk-white) ring-1 ring-white/30 transition hover:bg-(--mk-ink-700) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--ui-primary)"
         :aria-label="playing ? 'Pause video' : 'Play video'"
         @click="toggle"
       >

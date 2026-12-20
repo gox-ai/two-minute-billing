@@ -45,7 +45,12 @@ const primary = computed(() => props.primary ?? { label: "Start for free", to: s
           class="mt-8 flex flex-wrap items-center gap-3"
           :class="slots.default ? '' : 'justify-center'"
         >
-          <UButton :to="primary.to" size="xl" :trailing-icon="primary.icon">
+          <UButton
+            :to="primary.to"
+            size="xl"
+            :trailing-icon="primary.icon"
+            :data-skald-cta="primary.to === signUp ? 'hero_signup' : undefined"
+          >
             {{ primary.label }}
           </UButton>
           <UButton

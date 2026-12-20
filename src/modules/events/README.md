@@ -140,3 +140,6 @@ None — this module *defines* the taxonomy; `webhooks.emitEvent` writes the row
   requested_at, expires_at, reason? }`; `reason` is `expired`, `replaced`, `cancelled`, `voided`
   or `moved`.
 - **2026-11-21** — Event `source` gains `portal` (every `/portal/v1` route, not only subscription actions), `checkout` (every `/checkout/v1` route), `webhook` (inbound gateway and SES notifications, inline and queued; actor = the gateway key) and `mcp` (OAuth access token). Set once in `eventContextHook` (`initialContextFor`, by route family), not per route. `currentChannel()` still returns `api` for all four, so stored invoice and credit-note channels do not change. Existing rows keep `api`; no backfill.
+- **2026-12-09** — 0594 adds `events_biz_resource_idx (business_id, resource_id)`. The customer
+  timeline (`ownedByCustomer`) probed `events_resource_idx` without its leading `resource_type`:
+  2.3 s count + 0.7 s page → about 1 ms each on the 1M book. Gate: `verify:events` EV-T.

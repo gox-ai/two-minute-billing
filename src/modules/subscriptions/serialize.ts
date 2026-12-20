@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { withTenant, type Tx } from "@/platform/db";
+import { requestMemo } from "@/platform/request-memo";
 import type { PriceSnapshot } from "@/modules/catalog/pricing";
 import { flattenForApi } from "@/modules/custom-fields/service";
 import type { RenewalSkipView } from "@/modules/subscriptions/renewal-skips";
@@ -29,7 +30,20 @@ import {
  */
 async function loadActiveDiscount(tx: Tx, subscriptionId: string) {
   const [disc] = await tx
-    .select({ ac: appliedCoupons, c: coupons })
+    .select({
+      ac: {
+        publicId: appliedCoupons.publicId,
+        status: appliedCoupons.status,
+        remainingPeriods: appliedCoupons.remainingPeriods,
+        manualKind: appliedCoupons.manualKind,
+        manualPercentOffBps: appliedCoupons.manualPercentOffBps,
+        manualAmountOffMinor: appliedCoupons.manualAmountOffMinor,
+        manualCurrency: appliedCoupons.manualCurrency,
+        manualNote: appliedCoupons.manualNote,
+      },
+      // `id` is never null on a joined row, so `c` is null exactly when no coupon joined.
+      c: { id: coupons.id, code: coupons.code },
+    })
     .from(appliedCoupons)
     .leftJoin(coupons, eq(appliedCoupons.couponId, coupons.id))
     .where(
@@ -449,6 +463,7 @@ export function serializeSubscription(
     remaining_billing_cycles: s.remainingBillingCycles,
     // Commercial (CP-1/CP-4)
     auto_collection: s.autoCollection,
+    autopay_unavailable_brand: s.autopayUnavailableBrand ?? null,
     create_pending_invoices: s.createPendingInvoices,
     // Monthly usage billing inside the term (null sub-period when off).
     bill_usage_monthly: s.billUsageMonthly,
@@ -573,14 +588,34 @@ export async function loadSubscriptionSnapshot(
     .limit(1);
   if (!s) return null;
 
-  const [cus] = await tx
-    .select({ publicId: customers.publicId })
-    .from(customers)
-    .where(eq(customers.id, s.customerId))
-    .limit(1);
+  // A customer's public id never changes.
+  const [cus] = await requestMemo(`customer-public-id:${s.customerId}`, () =>
+    tx
+      .select({ publicId: customers.publicId })
+      .from(customers)
+      .where(eq(customers.id, s.customerId))
+      .limit(1),
+  );
 
+  // Only what the view reads: a full row of three tables costs more to build than to run.
   const itemRows = await tx
-    .select({ item: subscriptionItems, price: prices, product: products })
+    .select({
+      item: {
+        publicId: subscriptionItems.publicId,
+        priceSnapshot: subscriptionItems.priceSnapshot,
+        quantity: subscriptionItems.quantity,
+        freeQuantity: subscriptionItems.freeQuantity,
+        billingCycles: subscriptionItems.billingCycles,
+      },
+      price: {
+        publicId: prices.publicId,
+        model: prices.model,
+        type: prices.type,
+        interval: prices.interval,
+        amountMinor: prices.amountMinor,
+      },
+      product: { publicId: products.publicId, name: products.name, kind: products.kind },
+    })
     .from(subscriptionItems)
     .innerJoin(prices, eq(subscriptionItems.priceId, prices.id))
     .innerJoin(products, eq(prices.productId, products.id))
@@ -619,11 +654,13 @@ export async function loadSubscriptionSnapshot(
   // Event snapshots must carry the SAME term-end convention as the REST response for
   // the same subscription — a webhook consumer and an API poller comparing the two
   // would otherwise see boundaries 1ms apart.
-  const [biz] = await tx
-    .select({ anchorGranularity: businesses.anchorGranularity, timezone: businesses.timezone })
-    .from(businesses)
-    .where(eq(businesses.id, businessId))
-    .limit(1);
+  const [biz] = await requestMemo(`business-term:${businessId}`, () =>
+    tx
+      .select({ anchorGranularity: businesses.anchorGranularity, timezone: businesses.timezone })
+      .from(businesses)
+      .where(eq(businesses.id, businessId))
+      .limit(1),
+  );
 
   return serializeSubscription(s, biz ?? { anchorGranularity: "instant", timezone: null }, {
     customer: cus?.publicId ?? null,

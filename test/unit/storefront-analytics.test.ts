@@ -7,7 +7,13 @@ import {
   referrerHostOf,
   trackingRefused,
 } from "@/modules/storefront-analytics/privacy";
-import { clampSteps, MAX_STEP_MS_PER_BEACON } from "@/modules/storefront-analytics/steps";
+import {
+  clampFieldCounts,
+  clampSteps,
+  isCheckoutField,
+  MAX_FIELD_COUNT_PER_BEACON,
+  MAX_STEP_MS_PER_BEACON,
+} from "@/modules/storefront-analytics/steps";
 
 const UA = {
   chromeWin:
@@ -137,6 +143,25 @@ describe("privacy rules", () => {
     });
     expect(clampSteps("portal", { invoices: 1e12, plan: -4 })).toEqual({
       invoices: MAX_STEP_MS_PER_BEACON,
+    });
+  });
+});
+
+describe("checkout fields", () => {
+  it("accepts form names, shipping address names and the card frame only", () => {
+    expect(isCheckoutField("email")).toBe(true);
+    expect(isCheckoutField("ship_postal_code")).toBe(true);
+    expect(isCheckoutField("card")).toBe(true);
+    expect(isCheckoutField("ship_email")).toBe(false);
+    expect(isCheckoutField("ship_card")).toBe(false);
+    expect(isCheckoutField("test_card")).toBe(false);
+    expect(isCheckoutField("name@example.com")).toBe(false);
+  });
+
+  it("drops unknown names and caps each count", () => {
+    expect(clampFieldCounts({ phone: 2.4, city: 0, bogus: 3, email: 1e9, line1: -1 })).toEqual({
+      phone: 2,
+      email: MAX_FIELD_COUNT_PER_BEACON,
     });
   });
 });

@@ -6,7 +6,13 @@ import { ActionForm } from "@/components/form/action-form";
 import { SubmitButton } from "@/components/form/submit-button";
 import { Chip } from "@/components/patterns/chip";
 import { SettingsCard, SettingsPage } from "@/components/settings/settings-layout";
-import { getSesSettings, listSuppressions, type EmailSuppression } from "@/lib/api/emails";
+import {
+  getSesSettings,
+  listSuppressions,
+  listUnsubscribes,
+  type EmailSuppression,
+} from "@/lib/api/emails";
+import { fmtDate } from "@/lib/format-date";
 import { removeSuppressionAction } from "../../actions";
 
 export const dynamic = "force-dynamic";
@@ -42,7 +48,12 @@ export default async function EmailSuppressionSettings({
   if (!b)
     return <ErrorState title="Not found" description={`We could not find the business ${biz}.`} />;
 
-  const [{ data: rows }, ses] = await Promise.all([listSuppressions(biz), getSesSettings(biz)]);
+  const [{ data: rows }, ses, { data: unsubs }] = await Promise.all([
+    listSuppressions(biz),
+    getSesSettings(biz),
+    listUnsubscribes(biz),
+  ]);
+  const tz = b.timezone ?? null;
 
   return (
     <SettingsPage
@@ -105,6 +116,31 @@ export default async function EmailSuppressionSettings({
                   Remove
                 </SubmitButton>
               </ActionForm>
+            </div>
+          ))
+        )}
+      </SettingsCard>
+      {/* Read only: the customer's own choice. Billing mail still reaches these addresses. */}
+      <SettingsCard
+        title="Unsubscribed from offers"
+        meta={
+          unsubs.length === 0
+            ? "None"
+            : `${unsubs.length} ${unsubs.length === 1 ? "address gets" : "addresses get"} no offers`
+        }
+      >
+        {unsubs.length === 0 ? (
+          <EmptyState
+            title="No address unsubscribed from offers"
+            description="A customer shows here after they select the unsubscribe link in an offer email. They still get invoices and receipts."
+          />
+        ) : (
+          unsubs.map((u) => (
+            <div key={u.address} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3">
+              <div className="min-w-0 flex-1 basis-56 truncate text-sm font-medium">
+                {u.address}
+              </div>
+              <div className="text-xs text-muted-foreground">{fmtDate(u.created_at, tz)}</div>
             </div>
           ))
         )}

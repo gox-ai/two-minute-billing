@@ -3,8 +3,8 @@
 </script>
 
 <template>
-  <aside class="mk-in-short" aria-label="In short">
-    <p class="mk-in-short-title">In short</p>
+  <aside class="mk-in-short" aria-label="Key takeaways">
+    <p class="mk-in-short-title">Key takeaways</p>
     <slot />
   </aside>
 </template>

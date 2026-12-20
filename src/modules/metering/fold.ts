@@ -3,18 +3,20 @@ import { systemDb, withTenant, type Tx } from "@/platform/db";
 import { scanBusinessFilter } from "@/platform/clock";
 import { createLogger } from "@/platform/logger";
 import { usageRollupState } from "@db/schema";
-import { upsertRollups } from "./rollup-sql";
+import { upsertRollups, upsertUniqueDays } from "./rollup-sql";
 import { foldBackstop } from "@/modules/usage-controls/dirty";
 import {
   countsAsUsage,
   bucketOf,
   countsTowardJoined,
+  dayOf,
   groupValuesOf,
   pgTextArray,
   rowsOf,
   uuidFloor,
   uuidFloorSql,
   uuidMs,
+  uniqueKeyOf,
   valueOf,
 } from "./usage-sql";
 
@@ -68,6 +70,46 @@ function hitsSql(
       and ${extra}`;
 }
 
+/** Unique meters (not recurring) joined to events `e`, for `usage_unique_days`. */
+function uniqueHitsSql(
+  businessId: string,
+  extra: SQL,
+  meterFilter: SQL = sql`true`,
+  backfill = false,
+): SQL {
+  return sql`
+    select e.organization_id, e.business_id, e.customer_id, m.id as meter_id,
+      ${dayOf(sql`e."timestamp"`)} as day, ${groupValuesOf("e", sql`m.group_by`)} as gv,
+      coalesce(e.currency, '') as cur,
+      ${uniqueKeyOf(sql`(e.properties ->> m.unique_property)`)} as key, e.amount, e.cost
+    from usage_events e
+    join meters m on m.business_id = e.business_id and m.event_name = e.event_name
+    where e.business_id = ${businessId} and e.customer_id is not null and ${countsAsUsage("e")}
+      and not m.recurring and m.aggregation = 'unique'
+      and m.folded_from is not null
+      ${backfill ? sql`` : sql`and e.id >= ${uuidFloorSql(sql`m.folded_from`)}`}
+      and ${meterFilter}
+      and ${countsTowardJoined("e", "m")}
+      and ${extra}`;
+}
+
+/** Fold the events `extra` selects into rollups and unique days. Returns the rollups' customers. */
+async function foldHits(
+  tx: Tx,
+  businessId: string,
+  extra: SQL,
+  meterFilter?: SQL,
+  backfill = false,
+): Promise<string[]> {
+  const customers = await upsertRollups(
+    tx,
+    businessId,
+    hitsSql(businessId, extra, meterFilter, backfill),
+  );
+  await upsertUniqueDays(tx, uniqueHitsSql(businessId, extra, meterFilter, backfill));
+  return customers;
+}
+
 async function dbNowMs(tx: Tx): Promise<number> {
   const [r] = rowsOf<{ ms: string }>(
     await tx.execute(sql`select floor(extract(epoch from clock_timestamp()) * 1000)::bigint as ms`),
@@ -102,13 +144,10 @@ async function matchPendingKeys(
   const behind = matched.map((m) => m.id).filter((id) => uuidMs(id) < watermarkMs);
   let customers: string[] = [];
   if (behind.length)
-    customers = await upsertRollups(
+    customers = await foldHits(
       tx,
       businessId,
-      hitsSql(
-        businessId,
-        sql`e.id = any(${`{${behind.join(",")}}`}::uuid[]) and e.id < ${uuidFloor(watermarkMs)}::uuid`,
-      ),
+      sql`e.id = any(${`{${behind.join(",")}}`}::uuid[]) and e.id < ${uuidFloor(watermarkMs)}::uuid`,
     );
   await tx.execute(sql`update customer_usage_keys set match_pending = false
     where business_id = ${businessId} and match_pending and key = any(${keys}::text[])`);
@@ -133,13 +172,10 @@ export async function foldEventsBehindWatermark(
   const watermarkMs = new Date(state.watermark).getTime();
   const behind = eventIds.filter((id) => uuidMs(id) < watermarkMs);
   if (!behind.length) return;
-  await upsertRollups(
+  await foldHits(
     tx,
     businessId,
-    hitsSql(
-      businessId,
-      sql`e.id = any(${`{${behind.join(",")}}`}::uuid[]) and e.id < ${uuidFloor(watermarkMs)}::uuid`,
-    ),
+    sql`e.id = any(${`{${behind.join(",")}}`}::uuid[]) and e.id < ${uuidFloor(watermarkMs)}::uuid`,
   );
 }
 
@@ -201,10 +237,10 @@ export async function foldBusinessStep(input: {
       where e.business_id = ${input.businessId} and e.customer_id is null
         and e.id >= ${lo}::uuid and e.id < ${hi}::uuid
         and k.business_id = ${input.businessId} and k.key = e.customer_key`);
-    const customers = await upsertRollups(
+    const customers = await foldHits(
       tx,
       input.businessId,
-      hitsSql(input.businessId, sql`e.id >= ${lo}::uuid and e.id < ${hi}::uuid`),
+      sql`e.id >= ${lo}::uuid and e.id < ${hi}::uuid`,
     );
     const [counted] = rowsOf<{ n: number }>(
       await tx.execute(sql`select count(*)::int as n from usage_events
@@ -256,15 +292,12 @@ export async function backfillMeterStep(input: {
         order by id desc offset ${chunk - 1} limit 1`),
     );
     const loMs = cut && uuidMs(cut.id) < ffMs ? uuidMs(cut.id) : 0;
-    await upsertRollups(
+    await foldHits(
       tx,
       input.businessId,
-      hitsSql(
-        input.businessId,
-        sql`e.id >= ${uuidFloor(loMs)}::uuid and e.id < ${uuidFloor(ffMs)}::uuid`,
-        sql`m.id = ${input.meterId}`,
-        true,
-      ),
+      sql`e.id >= ${uuidFloor(loMs)}::uuid and e.id < ${uuidFloor(ffMs)}::uuid`,
+      sql`m.id = ${input.meterId}`,
+      true,
     );
     const done = loMs === 0;
     await tx.execute(sql`update meters
@@ -275,12 +308,12 @@ export async function backfillMeterStep(input: {
   });
 }
 
-/** Rollable meters still waiting for their backfill. */
+/** Folded meters (rollups and unique days) still waiting for their backfill. */
 async function metersToBackfill(businessId: string): Promise<string[]> {
   const rows = rowsOf<{ id: string }>(
     await systemDb.execute(sql`select id from meters
       where business_id = ${businessId} and backfilled_at is null
-        and not recurring and aggregation in ('sum', 'count', 'min', 'max', 'avg', 'last')
+        and not recurring and aggregation in ('sum', 'count', 'min', 'max', 'avg', 'last', 'unique')
       order by created_at`),
   );
   return rows.map((r) => r.id);

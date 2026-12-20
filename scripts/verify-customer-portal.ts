@@ -36,7 +36,12 @@ import {
   buyerRequestRejections,
   paymentMethodAuthorizations,
   events,
+  subscriptions as subscriptionsT,
+  subscriptionItems as subscriptionItemsT,
+  appliedCoupons as appliedCouponsT,
 } from "@db/schema";
+import { listScheduledChanges } from "@/modules/subscriptions/scheduled-changes";
+import { renewalSkipViews } from "@/modules/subscriptions/renewal-skips";
 import { createPortalSession } from "@/modules/customer-portal/service";
 import { recordExcessPayment } from "@/modules/customers/balances";
 import {
@@ -2914,6 +2919,68 @@ ok("audit: consumed_at marks the link spent", Boolean(audited?.consumedAt));
       two?.discounts?.length === 3 &&
       two.coupon_codes_left === 0,
   );
+  {
+    // The list reads items, discounts, scheduled changes and skips once per page: each row
+    // must equal what a read for that subscription alone gives.
+    const list = await http("/portal/v1/subscriptions", { token: cpnTok });
+    const rows = (list.json.data ?? []) as Array<{
+      id: string;
+      items: Array<{ name: string; quantity: number; amount_minor: number | null }>;
+      discount: { id: string } | null;
+      discounts: Array<{ id: string; coupon: string | null; source: string; removable: boolean }>;
+      next_payment: { at: string | null } | null;
+      plan_change: { scheduled: { id: string } | null };
+    }>;
+    const mismatches: string[] = [];
+    for (const r of rows) {
+      const own = await withTenant(orgId, async (tx) => {
+        const [sub] = await tx
+          .select()
+          .from(subscriptionsT)
+          .where(eq(subscriptionsT.publicId, r.id))
+          .limit(1);
+        const items = await tx
+          .select({ q: subscriptionItemsT.quantity })
+          .from(subscriptionItemsT)
+          .where(eq(subscriptionItemsT.subscriptionId, sub!.id));
+        const discounts = await tx
+          .select({ id: appliedCouponsT.publicId })
+          .from(appliedCouponsT)
+          .where(
+            and(eq(appliedCouponsT.subscriptionId, sub!.id), eq(appliedCouponsT.status, "active")),
+          )
+          .orderBy(appliedCouponsT.createdAt, appliedCouponsT.id);
+        return { sub: sub!, items, discounts };
+      });
+      const changes = await listScheduledChanges(orgId, own.sub.id);
+      const views = await renewalSkipViews(orgId, [own.sub]);
+      const at =
+        own.sub.status === "in_trial"
+          ? own.sub.trialEnd
+          : (views.get(own.sub.id)?.nextBillingAt ?? own.sub.currentPeriodEnd);
+      const sched = changes.find((c) => c.type === "change" && c.status === "scheduled");
+      if (
+        JSON.stringify(r.items.map((i) => i.quantity)) !== JSON.stringify(own.items.map((i) => i.q))
+      )
+        mismatches.push(`${r.id} items`);
+      if (
+        JSON.stringify(r.discounts.map((d) => d.id)) !==
+        JSON.stringify(own.discounts.map((d) => d.id))
+      )
+        mismatches.push(`${r.id} discounts`);
+      if ((r.discount?.id ?? null) !== (own.discounts[0]?.id ?? null))
+        mismatches.push(`${r.id} discount`);
+      if (r.next_payment && r.next_payment.at !== (at ? at.toISOString() : null))
+        mismatches.push(`${r.id} next_payment.at`);
+      if ((r.plan_change.scheduled?.id ?? null) !== (sched?.publicId ?? null))
+        mismatches.push(`${r.id} plan_change`);
+    }
+    if (mismatches.length) console.log("portal list vs per-subscription reads:", mismatches);
+    ok(
+      "portal list: per-page reads equal per-subscription reads (items, discounts, next charge)",
+      rows.length >= 1 && rows.some((r) => r.discounts.length === 3) && mismatches.length === 0,
+    );
+  }
   const overCap = await apply("PORTALCPN-C");
   ok(
     "0495: cap 2: a third buyer code is refused with the cap message",

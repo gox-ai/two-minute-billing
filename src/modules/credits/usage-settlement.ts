@@ -17,6 +17,7 @@
 import { and, eq, inArray, isNull, lte, sql } from "drizzle-orm";
 import { scanBusinessFilter, stampNow } from "@/platform/clock";
 import { systemDb, withTenant, type Tx } from "@/platform/db";
+import { snapshotMemo } from "@/platform/snapshot-memo";
 import { publicId } from "@/platform/ids";
 import { createLogger } from "@/platform/logger";
 import { lockCustomerBalances } from "@/modules/customers/balances-read";
@@ -590,6 +591,26 @@ export async function grantsLeftAfterSettlement(
 export async function unitBalanceView(
   tx: Tx,
   input: { customerId: string; unitId: string; now: Date },
+): Promise<UnitBalanceView> {
+  return snapshotMemo(
+    `unitBalanceView:${input.customerId}:${input.unitId}:${input.now.toISOString()}`,
+    () => readUnitBalanceView(tx, input),
+  );
+}
+
+export interface UnitBalanceView {
+  offered: bigint;
+  held: bigint;
+  unsettled: bigint;
+  beforeHolds: bigint;
+  openHolds: number;
+  /** `offered` before the floor at 0: negative when the balance is below zero (0530). */
+  raw: bigint;
+}
+
+async function readUnitBalanceView(
+  tx: Tx,
+  input: { customerId: string; unitId: string; now: Date },
 ): Promise<{
   offered: bigint;
   held: bigint;
@@ -599,23 +620,23 @@ export async function unitBalanceView(
   /** `offered` before the floor at 0: negative when the balance is below zero (0530). */
   raw: bigint;
 }> {
-  const [row] = await tx
-    .select({
-      steps: creditUnitBalances.availableSteps,
-      pinned: creditUnitBalances.pinnedSteps,
-    })
-    .from(creditUnitBalances)
-    .where(
-      and(
-        eq(creditUnitBalances.customerId, input.customerId),
-        eq(creditUnitBalances.unitId, input.unitId),
-      ),
-    )
-    .limit(1);
-  let steps = row?.steps ?? 0n;
-  // The holds are read, not the row's sum: a hold whose time is up no longer counts.
-  const [h] = rowsOf<{ held: string; n: number; unsettled: string }>(
-    await tx.execute(sql`
+  // Three reads that do not wait on each other: sent together.
+  const [[row], holdRows, due] = await Promise.all([
+    tx
+      .select({
+        steps: creditUnitBalances.availableSteps,
+        pinned: creditUnitBalances.pinnedSteps,
+      })
+      .from(creditUnitBalances)
+      .where(
+        and(
+          eq(creditUnitBalances.customerId, input.customerId),
+          eq(creditUnitBalances.unitId, input.unitId),
+        ),
+      )
+      .limit(1),
+    // The holds are read, not the row's sum: a hold whose time is up no longer counts.
+    tx.execute(sql`
       select coalesce(sum(remaining_units), 0)::text as held, count(*)::int as n,
         (select coalesce(sum(c.units), 0) from credit_usage_events c
           where c.customer_id = ${input.customerId} and c.unit_id = ${input.unitId}
@@ -623,13 +644,20 @@ export async function unitBalanceView(
       from credit_holds
       where customer_id = ${input.customerId} and unit_id = ${input.unitId}
         and status = 'held' and expires_at > ${input.now.toISOString()}::timestamptz`),
-  );
-  const held = BigInt(h?.held ?? "0");
-  const due = rowsOf<{ id: string; out_of_balance: boolean }>(
-    await tx.execute(sql`
+    tx.execute(sql`
       select g.id, g.out_of_balance from credit_grants g
       where ${dueGrants(input.customerId, input.unitId, input.now)}`),
+  ]).then(
+    ([r, hs, d]) =>
+      [
+        r,
+        rowsOf<{ held: string; n: number; unsettled: string }>(hs),
+        rowsOf<{ id: string; out_of_balance: boolean }>(d),
+      ] as const,
   );
+  let steps = row?.steps ?? 0n;
+  const [h] = holdRows;
+  const held = BigInt(h?.held ?? "0");
   let ending = 0n;
   if (due.length) {
     const starting = due.filter((d) => d.out_of_balance).map((d) => d.id);
@@ -1290,6 +1318,16 @@ export async function coveredCreditUsage(
   );
 }
 
+/** Whether the customer ever drew usage on credits. Without it, no information lines. */
+export async function hasCreditUsage(tx: Tx, customerId: string): Promise<boolean> {
+  const [any] = rowsOf<{ x: number }>(
+    await tx.execute(
+      sql`select 1 as x from credit_usage_events where customer_id = ${customerId} limit 1`,
+    ),
+  );
+  return !!any;
+}
+
 /**
  * The information lines of a period invoice: per meter, the usage that credits paid since the
  * subscription's last such line, up to the period boundary. Zero amount, kind `credit_usage`.
@@ -1305,14 +1343,11 @@ export async function insertCreditUsageLines(
     subscriptionStart: Date;
     invoiceId: string;
     periodStart: Date;
+    /** `hasCreditUsage`, when the caller already asked it in this transaction. */
+    anyUsage?: boolean;
   },
 ): Promise<number> {
-  const [any] = rowsOf<{ x: number }>(
-    await tx.execute(
-      sql`select 1 as x from credit_usage_events where customer_id = ${input.customerId} limit 1`,
-    ),
-  );
-  if (!any) return 0;
+  if (!(input.anyUsage ?? (await hasCreditUsage(tx, input.customerId)))) return 0;
   if ((await primarySubscriptionId(tx, input.customerId)) !== input.subscriptionId) return 0;
   const from = await creditLinesFrom(tx, { ...input, excludeInvoiceId: input.invoiceId });
   if (from.getTime() >= input.periodStart.getTime()) return 0;

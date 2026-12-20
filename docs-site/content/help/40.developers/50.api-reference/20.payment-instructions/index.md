@@ -1,5 +1,5 @@
 ---
-title: "Payment Instructions"
+title: "Payment Instructions API"
 description: "How to pay you without a card."
 seo:
   title: "Payment Instructions API reference"

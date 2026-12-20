@@ -18,6 +18,7 @@ import {
   prices,
   products,
   refunds,
+  retentionEvents,
   subscriptionItems,
   subscriptions,
   transactions,
@@ -91,6 +92,16 @@ function billingCycle(period: number | null, unit: string | null): string | null
       | null;
   return `every ${n} ${unit}s`;
 }
+
+/** The cancel reason the portal stores when the customer wrote nothing. */
+const PORTAL_CANCEL_ATTRIBUTION = "Cancelled by the customer from the self-serve portal";
+
+const RETENTION_OFFER: Record<string, string> = {
+  pause: "Took the pause offer",
+  downgrade: "Took the cheaper plan offer",
+  discount: "Took the discount offer",
+  contact: "Asked to talk to you",
+};
 
 const PORTAL_CHANGE: Record<string, string> = {
   subscription_changed: "Changed the subscription",
@@ -270,7 +281,50 @@ export async function loadFacts(
           : input.kind === "cancellation_scheduled"
             ? iso(s.cancelScheduledAt ?? s.currentPeriodEnd)
             : iso(s.currentPeriodEnd);
-      if (input.kind === "customer_portal_change" && ev) f.reason = PORTAL_CHANGE[ev.type] ?? null;
+      if (input.kind === "customer_portal_change" && ev) {
+        f.reason = PORTAL_CHANGE[ev.type] ?? null;
+        // A portal cancel: say why, in the customer's words when they gave some.
+        if (ev.type === "subscription_canceled" || ev.type === "subscription_cancel_scheduled") {
+          // The product they leave for, from the cancel flow's own record of this cancel.
+          const [left] = await tx
+            .select({ competitor: retentionEvents.competitor })
+            .from(retentionEvents)
+            .where(
+              and(eq(retentionEvents.subscriptionId, s.id), eq(retentionEvents.kind, "cancelled")),
+            )
+            .orderBy(desc(retentionEvents.createdAt))
+            .limit(1);
+          const why = [
+            s.cancelReasonCode ? `Reason: ${humanize(s.cancelReasonCode)}` : null,
+            left?.competitor ? `Leaving for: ${left.competitor}` : null,
+            s.cancelReason && s.cancelReason !== PORTAL_CANCEL_ATTRIBUTION
+              ? `They wrote: "${s.cancelReason}"`
+              : null,
+          ].filter(Boolean);
+          if (why.length) f.reason = [f.reason, ...why].filter(Boolean).join(". ");
+        }
+      }
+      if (input.kind === "cancellation_saved" && ev) {
+        const r = (
+          ev.data as { retention?: { offer?: string; reason_code?: string | null; by?: string } }
+        ).retention;
+        f.reason = [
+          r?.offer ? (RETENTION_OFFER[r.offer] ?? null) : null,
+          r?.by === "staff" ? "Your team applied it" : null,
+          r?.reason_code ? `Reason: ${humanize(r.reason_code)}` : null,
+        ]
+          .filter(Boolean)
+          .join(". ");
+      }
+      if (input.kind === "winback_claimed" && ev) {
+        const w = (ev.data as { winback?: { state?: string; coupon?: string } }).winback;
+        f.reason = [
+          w?.state === "ended" ? "They restarted the plan" : "They kept the plan",
+          w?.coupon ? `Coupon: ${w.coupon}` : null,
+        ]
+          .filter(Boolean)
+          .join(". ");
+      }
       f.record = { type: "subscription", id: s.publicId };
       f.url = `${b}/subscriptions/${s.publicId}`;
       subscriptionPublicId = null;

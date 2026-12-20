@@ -18,7 +18,11 @@ import {
   type TransferJob,
   type TransferSection,
 } from "@/modules/transfer/service";
-import { createSampleData, deleteSampleData } from "@/modules/transfer/sample-data";
+import {
+  SampleDataInUseError,
+  createSampleData,
+  deleteSampleData,
+} from "@/modules/transfer/sample-data";
 import {
   applyTransferPlan,
   cancelTransferRun,
@@ -643,8 +647,14 @@ export async function registerTransferRoutes(app: FastifyInstance): Promise<void
       if (!biz) return;
       if (biz.livemode !== "test")
         return badRequest(reply, "sample_data is only available on test businesses");
-      const summary = await createSampleData(req.organization!.id, biz.id);
-      return reply.code(201).send({ object: "sample_data", ...summary });
+      try {
+        const summary = await createSampleData(req.organization!.id, biz.id);
+        return reply.code(201).send({ object: "sample_data", ...summary });
+      } catch (e) {
+        if (e instanceof SampleDataInUseError)
+          return conflict(reply, e.message, "sample_data_in_use");
+        throw e;
+      }
     },
   );
   app.delete(
@@ -658,8 +668,14 @@ export async function registerTransferRoutes(app: FastifyInstance): Promise<void
       if (!biz) return;
       if (biz.livemode !== "test")
         return badRequest(reply, "sample_data is only available on test businesses");
-      const summary = await deleteSampleData(req.organization!.id, biz.id);
-      return { object: "sample_data", deleted: true, ...summary };
+      try {
+        const summary = await deleteSampleData(req.organization!.id, biz.id);
+        return { object: "sample_data", deleted: true, ...summary };
+      } catch (e) {
+        if (e instanceof SampleDataInUseError)
+          return conflict(reply, e.message, "sample_data_in_use");
+        throw e;
+      }
     },
   );
 }

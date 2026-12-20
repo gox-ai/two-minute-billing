@@ -11,6 +11,7 @@ import {
   checkoutBeginSetup,
   checkoutComplete,
   checkoutGateways,
+  checkoutCardCheck,
   checkoutListPaymentMethods,
   checkoutInvoiceState,
   type CheckoutPaymentMethod,
@@ -132,6 +133,17 @@ export async function checkoutGatewaysAction(
   if (!res.ok || !res.data)
     return { ok: false, error: res.error ?? "We could not load the payment options." };
   return { ok: true, gateways: res.data };
+}
+
+/** The brand of a card the setup refused, when the checkout takes that brand once (amex). */
+export async function checkoutCardCheckAction(
+  session: string,
+  paymentId: string,
+): Promise<string | null> {
+  const token = await checkoutAuth(session);
+  if (!token) return null;
+  const res = await checkoutCardCheck(token, paymentId);
+  return res.ok ? (res.data?.pay_once_brand ?? null) : null;
 }
 
 /**

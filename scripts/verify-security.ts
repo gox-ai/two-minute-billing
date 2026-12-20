@@ -276,13 +276,26 @@ const BASELINE = [
     "§C2 every storefront route (checkout, portal, buy, pricing) has its own CSP",
     storefront.length === 4 && storefrontCsp.every((v) => v.length > 0),
   );
+  // Only checkout and the portal take a payment, so only they run 3DS (pentest C-M2).
+  const issuerOn = (v: string) =>
+    directive(v, "frame-src").includes("https:") && directive(v, "form-action").includes("https:");
+  const sourceOf = (i: number) => (storefront[i] as { source?: string }).source ?? "";
   ok(
-    "§C2 the storefront CSP allows https: in frame-src and form-action (issuer 3DS pages)",
+    "§C2 checkout and portal allow https: in frame-src and form-action (issuer 3DS pages)",
+    storefrontCsp.every((v, i) => !/^\/(checkout|portal)\//.test(sourceOf(i)) || issuerOn(v)),
+  );
+  ok(
+    "§C2 buy and pricing do not: they take no payment",
     storefrontCsp.every(
-      (v) =>
-        directive(v, "frame-src").includes("https:") &&
-        directive(v, "form-action").includes("https:"),
+      (v, i) =>
+        !/^\/(buy|pricing)\//.test(sourceOf(i)) ||
+        (!directive(v, "frame-src").includes("https:") &&
+          !directive(v, "form-action").includes("https:")),
     ),
+  );
+  ok(
+    "§C2 no storefront route and no operator fallback names Google's tag hosts",
+    [value, ...storefrontCsp].every((v) => !v.includes("googletagmanager.com")),
   );
   ok(
     "§C2 the operator dashboard CSP does not allow https: in frame-src or form-action",
@@ -344,8 +357,29 @@ const BASELINE = [
 {
   const policyPath = "../dashboard/lib/csp-policy.mjs";
   const policy = (await import(policyPath)) as {
-    buildCsp: (o: { storefront: boolean; frameAncestor?: string | null }) => string;
+    buildCsp: (o: {
+      storefront: boolean;
+      frameAncestor?: string | null;
+      nonce?: string | null;
+      analytics?: boolean;
+    }) => string;
   };
+  // C-M2: operator pages run script by nonce only; Google's tag only on sign-up.
+  const nonced = policy.buildCsp({ storefront: false, nonce: "abc123" });
+  const scriptSrc = (/script-src ([^;]*)/.exec(nonced)?.[1] ?? "").split(/\s+/);
+  ok(
+    "§C3 an operator page's script-src is its nonce and 'strict-dynamic', never 'unsafe-inline'",
+    scriptSrc.includes("'nonce-abc123'") &&
+      scriptSrc.includes("'strict-dynamic'") &&
+      !scriptSrc.includes("'unsafe-inline'"),
+  );
+  ok(
+    "§C3 Google's tag hosts only where analytics is on (sign-up)",
+    !nonced.includes("googletagmanager.com") &&
+      policy
+        .buildCsp({ storefront: false, nonce: "abc123", analytics: true })
+        .includes("googletagmanager.com"),
+  );
   const embedPath = "../dashboard/lib/storefront-embed.ts";
   const embed = (await import(embedPath)) as { embedCredential: (u: URL) => string | null };
   const base = policy.buildCsp({ storefront: true });

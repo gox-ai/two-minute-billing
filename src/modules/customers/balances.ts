@@ -387,6 +387,20 @@ export async function setPromotionalCredits(
     if (delta !== 0n) {
       const grant = delta > 0n;
       const amount = grant ? delta : -delta;
+      // Raising the balance gives free credit: the same per-grant limit as an add.
+      const { checkGrantLimit, recordLargeGrant } = await import("@/modules/credits/grant-limits");
+      const alert = grant
+        ? await checkGrantLimit(
+            tx,
+            {
+              businessId: input.businessId,
+              currency,
+              amountMinor: amount,
+              kind: "promotional_credit",
+            },
+            (m) => new BalanceError(m),
+          )
+        : null;
       const { transactionId } = await postEntries(
         {
           organizationId: input.organizationId,
@@ -439,6 +453,17 @@ export async function setPromotionalCredits(
         reference: input.reference,
       });
       movementId = transactionId;
+      if (alert)
+        await recordLargeGrant(tx, {
+          organizationId: input.organizationId,
+          businessId: input.businessId,
+          customerId: input.customer.id,
+          kind: "promotional_credit",
+          reference: transactionId,
+          amountMinor: amount,
+          currency,
+          alertAboveMinor: alert.alertAboveMinor,
+        });
       await emitEvent(tx, {
         organizationId: input.organizationId,
         businessId: input.businessId,

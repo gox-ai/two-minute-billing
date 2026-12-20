@@ -95,6 +95,13 @@ attempt's span by it (`webhooks/event-span.ts`).
   future work).
 
 ## Changelog
+- **2026-12-10** — A `payment` consume with no save that pays a subscription invoice calls
+  `payEachInvoiceAfterOneTimeCard` (best effort, after booking). Test gateway: credential
+  `one_time_card_brand` makes `paymentCardBrand` report that brand.
+- **2026-12-09** — `upiQr` on `createPaymentIntent` (buyer-picks `payment`, no save) reaches the
+  adapter as `CreateIntentInput.upiQr`. `closeOpenPaymentIntent` asks the adapter to close an open
+  intent that holds nothing (a replaced UPI QR), reading the gateway id off the current attempt;
+  nothing is booked and the row expires as usual.
 - **2026-11-22** — List and detail return `initiated_by`: what created the intent, from its creation event (one query per page).
 
 - **2026-11-21** — The RazorPay sheet now reports EVERY `payment.failed` (with its `source` and

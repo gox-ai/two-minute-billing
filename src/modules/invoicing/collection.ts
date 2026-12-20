@@ -16,6 +16,8 @@
 
 import { methodTypeOf } from "@/modules/payments/method-type";
 import { paceGatewayCharge } from "@/modules/gateway/charge-pace";
+import { acquireGatewaySlot } from "@/modules/gateway/account-limit";
+import { config } from "@/platform/config";
 import { TERMINATE } from "@/modules/subscriptions/decline-policy";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { and, desc, eq, isNull, ne, or } from "drizzle-orm";
@@ -429,6 +431,8 @@ export interface ChargeAttempt {
    * (`preDebitGate`). Nothing reached the gateway; the caller defers, books nothing.
    */
   deferredUntil?: Date;
+  /** The deferral is the gateway account's shared limit (`deferWhenBusy`), not a notice. */
+  gatewayBusy?: true;
 }
 
 /** What a charge whose answer was lost is found by later (`transactions` 0396). */
@@ -1001,6 +1005,11 @@ export async function chargeWithMethod(input: {
   initiator?: ChargeInitiator;
   /** `ChargeInput.invoiceDueDate`: the due day in the business's timezone. Absent = now. */
   invoiceDueDate?: string | null;
+  /**
+   * No slot on the gateway account's shared limit soon: return `deferredUntil` (nothing booked)
+   * instead of waiting long and charging past the limit. For callers that collect again later.
+   */
+  deferWhenBusy?: boolean;
 }): Promise<ChargeAttempt> {
   const { pm, contact } = input;
   const { adapter, account } = await resolveChargeAdapter({
@@ -1098,14 +1107,40 @@ export async function chargeWithMethod(input: {
    * named in the log, where the sweep that reads `gateway_request_logs` can be joined to
    * it, and the error goes on up unchanged.
    */
-  await input.beforeGatewayCall?.();
-  // A name or address saved after the card reaches the gateway before it is charged.
-  await syncProviderCustomerBeforeCharge({
-    organizationId: input.organizationId,
-    customerId: pm.customerId,
-    providerCustomerId: pm.providerCustomerId,
-    provider: adapter,
-  });
+  // The account's shared limit, waited for BEFORE the attempt is booked: a crash while waiting
+  // leaves nothing behind. Held through the customer sync, which is a gateway call too.
+  const target = {
+    key: account?.id ?? adapter.key,
+    gatewayKey: account?.gatewayKey ?? adapter.key,
+    publicId: account?.publicId ?? null,
+  };
+  const slot = input.deferWhenBusy
+    ? await acquireGatewaySlot(target, { defer: true })
+    : await acquireGatewaySlot(target);
+  if (!slot) {
+    const ms = config.GATEWAY_ACCOUNT_DEFER_MS;
+    return {
+      result: { status: "pending", providerChargeId: "" },
+      account,
+      gatewayKey: target.gatewayKey,
+      // Jittered, so a deferred cohort does not return all at once.
+      deferredUntil: new Date(Date.now() + ms + Math.round(Math.random() * ms * 0.5)),
+      gatewayBusy: true,
+    };
+  }
+  try {
+    await input.beforeGatewayCall?.();
+    // A name or address saved after the card reaches the gateway before it is charged.
+    await syncProviderCustomerBeforeCharge({
+      organizationId: input.organizationId,
+      customerId: pm.customerId,
+      providerCustomerId: pm.providerCustomerId,
+      provider: adapter,
+    });
+  } catch (e) {
+    await slot.release();
+    throw e;
+  }
   let result: ChargeResult;
   await paceGatewayCharge(account?.id ?? adapter.key);
   try {
@@ -1144,6 +1179,8 @@ export async function chargeWithMethod(input: {
       });
     }
     throw e;
+  } finally {
+    await slot.release();
   }
 
   // Too early, not declined: the notice stays good and the debit waits for it.

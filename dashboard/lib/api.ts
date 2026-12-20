@@ -7,6 +7,8 @@ import type { CreatedThrough } from "@/lib/created-through";
 // See `authHeaders` below for what the key used to do and why removing it was a fix
 // rather than a simplification.
 
+import type { BillingModelId } from "./billing-models";
+import type { OnboardingTrack } from "./setup-answers";
 import type { AllowanceReset } from "./reset";
 import type { BillingRulesConfig, PaymentApplication } from "@/lib/billing-rules";
 
@@ -179,6 +181,9 @@ export interface Business {
   /** On a live business: its test mode. Null until test mode is first opened. */
   test_business_id?: string | null;
   default_currency: string | null;
+  /** How the business bills (0575); null = not answered. Selects the setup steps only. */
+  billing_models?: BillingModelId[] | null;
+  onboarding_tracks?: OnboardingTrack[] | null;
   currencies?: string[] | null;
   exchange_rates?: Record<string, number> | null;
   /** The same rates WITH provenance — prefer this over `exchange_rates` for display. */
@@ -241,6 +246,8 @@ export interface Business {
     final_action?: {
       invoice: "not_paid" | "void" | "write_off" | "reverse";
       subscription: FinalSubscriptionAction;
+      // After the end action ran, a late payment of the invoice undoes it (`restore`) or not (`keep`).
+      on_late_payment?: "restore" | "keep";
     };
     // 2.48: a schedule per payment method kind; an absent kind uses `retries`.
     retries_by_method?: Partial<
@@ -392,6 +399,7 @@ export interface Business {
     allow_remove_payment_method?: boolean;
     /** Buyer-initiated cancellation. Defaults OFF and `end_of_term`. */
     allow_cancel_subscription?: boolean;
+    cancel_in_portal?: boolean;
     cancel_timing?: "immediately" | "end_of_term";
     allow_pause_resume?: boolean;
     allow_reactivate?: boolean;
@@ -407,6 +415,7 @@ export interface Business {
     portal_link_error_html?: string | null;
     /** One-time purchases: keep the buyer's payment method. Default `ask`. */
     one_time_save_payment_method?: "never" | "always" | "ask";
+    cards_without_autopay?: "pay_each_invoice" | "refuse";
     portal_save_new_method?: "offer" | "always" | "never";
     /** Per currency: the order of method rows in the portal, and the account a NEW method of
      * each kind goes to. Absent = automatic. */
@@ -420,6 +429,10 @@ export interface Business {
     /** Hosted checkout layout. Default `steps`; new businesses `one_page`. */
     checkout_layout?: "steps" | "one_page";
     payment_form_early?: boolean;
+    /** UPI app buttons on phones (INR purchases through Razorpay). Default FALSE. */
+    upi_app_buttons?: boolean;
+    /** A UPI QR on computers (INR purchases through Razorpay). Default FALSE. */
+    upi_qr_on_computers?: boolean;
     /** Apple Pay / Google Pay above the form. Default FALSE. */
     wallets_first?: boolean;
     /** Buyer agrees to the recurring charge. Default FALSE. */
@@ -451,6 +464,15 @@ export interface Business {
     retention_coupon?: string | null;
     retention_contact_url?: string | null;
     retention_offer_once?: boolean;
+    cancel_show_lost_benefits?: boolean;
+    /** Products the competitor reason asks about. Max 20, 60 characters each. */
+    cancel_competitors?: string[];
+    /** Titles of the cancel flow steps. Null = the built-in text. */
+    cancel_copy?: {
+      reason_title: string | null;
+      offers_title: string | null;
+      confirm_title: string | null;
+    } | null;
     portal_email_code?: boolean;
     portal_link_hours?: number | null;
     portal_email_link_days?: number | null;
@@ -996,6 +1018,8 @@ export interface Subscription {
    */
   default_payment_method?: string | null;
   auto_collection?: "on" | "off" | null;
+  /** Why `auto_collection` is off: the card brand that cannot pay automatically (`amex`). */
+  autopay_unavailable_brand?: string | null;
   net_term_days?: number | null;
   po_number?: string | null;
   invoice_notes?: string | null;

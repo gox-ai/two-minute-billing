@@ -458,6 +458,20 @@ export function listSuppressions(biz: string) {
   );
 }
 
+/** An address that unsubscribed from offers. Read only: only the customer can change it. */
+export interface EmailUnsubscribe {
+  object: "email_unsubscribe";
+  address: string;
+  category: "offers";
+  created_at: string;
+}
+
+export function listUnsubscribes(biz: string) {
+  return apiGet<{ object: "list"; data: EmailUnsubscribe[] }>(
+    `/v1/businesses/${biz}/emails/unsubscribes`,
+  );
+}
+
 /** Lift a suppression. Reversible on purpose — a mailbox full in March may be fine in June. */
 export function deleteSuppression(biz: string, address: string) {
   return apiWrite(

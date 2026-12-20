@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, lte, ne, sql } from "drizzle-orm";
 import { trackedHtmlFor } from "./tracking-service";
 import { notDeleted } from "@/modules/subscriptions/deleted-sql";
 import { systemDb, type Tx } from "@/platform/db";
+import { requestMemo } from "@/platform/request-memo";
 import { scanBusinessFilterNullable, fairShareFor } from "@/platform/clock";
 import { runBounded } from "@/platform/concurrency";
 import { registerEventRefresher, registerEventSink, type EventRow } from "@/modules/events/emit";
@@ -37,6 +38,7 @@ import {
 // document it refers to can never name two different days for one instant.
 import { formatDateInTz } from "@/modules/invoicing/document";
 import { accountHolderName } from "@/modules/customers/names";
+import { isPromotional, isUnsubscribed, unsubscribeHeaders } from "./unsubscribe";
 import { MailerSendError, type MailAttachment } from "@/providers/mailer";
 import { resolveMailer } from "./mailer-resolver";
 import {
@@ -1338,11 +1340,22 @@ export async function enqueueEmails(tx: Tx, event: EventRow): Promise<void> {
    */
   if ((event.data as Record<string, unknown> | null)?.suppress_email === true) return;
 
-  const [biz] = await tx
-    .select()
-    .from(businesses)
-    .where(eq(businesses.id, event.businessId))
-    .limit(1);
+  const businessId = event.businessId;
+  const [biz] = await requestMemo(`email-business:${businessId}`, () =>
+    tx
+      .select({
+        emailConfig: businesses.emailConfig,
+        name: businesses.name,
+        timezone: businesses.timezone,
+        logoUrl: businesses.logoUrl,
+        iconUrl: businesses.iconUrl,
+        brandColor: businesses.brandColor,
+        buttonTextColor: businesses.buttonTextColor,
+      })
+      .from(businesses)
+      .where(eq(businesses.id, businessId))
+      .limit(1),
+  );
   if (!biz) return;
   const cfg = resolveEmailConfig(biz);
   // An automatic top-up's invoice is the run's own business: its decline reaches the customer
@@ -1806,6 +1819,25 @@ export async function deliverPendingEmails(now: Date): Promise<{
         return;
       }
 
+      // An offer to an address that unsubscribed from offers: skipped. Billing mail is not.
+      if (
+        row.businessId &&
+        isPromotional(row.type) &&
+        (await isUnsubscribed(row.businessId, row.toAddress))
+      ) {
+        await systemDb
+          .update(emailMessages)
+          .set({
+            status: "skipped",
+            lastError: "The customer unsubscribed from offers.",
+            lastAttemptAt: now,
+            nextAttemptAt: null,
+          })
+          .where(eq(emailMessages.id, row.id));
+        suppressed++;
+        return;
+      }
+
       // A test business never mails a real customer: skipped, with the reason on the row.
       if (!(await testModeAllows(biz, row.toAddress))) {
         await systemDb
@@ -1882,6 +1914,7 @@ export async function deliverPendingEmails(now: Date): Promise<{
           text: row.bodyText,
           idempotencyKey: row.publicId,
           ...(attachments.length ? { attachments } : {}),
+          ...(isPromotional(row.type) ? { headers: unsubscribeHeaders(row.id) } : {}),
         });
         // `transport` is written together with `sent` and never separately: a row saying
         // sent with no transport would be the same unfalsifiable delivery claim this

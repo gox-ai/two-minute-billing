@@ -29,3 +29,14 @@ export const apiStatusSql = sql`(CASE
     THEN 'non_renewing'
     ELSE ${subscriptions.status}
   END)`;
+
+/**
+ * `apiStatusSql = 'active'`, written so the planner can estimate it and use the
+ * (business_id, status, …) indexes. Through the CASE it guessed 0.5% of rows and chose
+ * per-row nested loops on a 300,000-subscription business. Same truth table: a NULL
+ * flag falls to the ELSE branch, hence `IS NOT TRUE`.
+ */
+export const apiStatusIsActiveSql = sql`(${subscriptions.status} = 'active'
+    AND (${subscriptions.cancelAtPeriodEnd}
+      OR ${subscriptions.cancelScheduledAt} IS NOT NULL
+      OR ${subscriptions.remainingBillingCycles} = 0) IS NOT TRUE)`;

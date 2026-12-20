@@ -307,6 +307,7 @@ export async function getDunningJourney(input: {
         type: paymentMethods.type,
         rail: paymentMethods.mandateRail,
         issuerCountry: paymentMethods.issuerCountry,
+        issuedInIndia: paymentMethods.issuedInIndia,
       })
       .from(payments)
       .leftJoin(paymentMethods, eq(paymentMethods.id, payments.paymentMethodId))
@@ -521,7 +522,7 @@ export async function getDunningJourney(input: {
             .limit(1)
         )[0]?.z ?? null)
       : null;
-    const cap = networkRetryCap(rail, failed?.issuerCountry);
+    const cap = networkRetryCap(rail, failed?.issuerCountry, failed?.issuedInIndia);
     let presentedOnRail = failed
       ? pays.filter(
           (p) =>
@@ -569,6 +570,7 @@ export async function getDunningJourney(input: {
         dueDate: dunningAnchor(inv),
         mandateRail: rail,
         issuerCountry: failed?.issuerCountry ?? null,
+        issuedInIndia: failed?.issuedInIndia ?? null,
         adaptiveTiming: cfg.adaptiveTiming,
         timezone: input.business.timezone ?? null,
         issuerZones,

@@ -122,6 +122,17 @@ async function soleBusiness(req: FastifyRequest, reply: FastifyReply) {
 }
 
 async function handle(app: FastifyInstance, req: FastifyRequest, reply: FastifyReply) {
+  // One message per request (MCP 2025-06-18 dropped batching). A batch was metered as ONE
+  // request however many tool calls it carried (pentest M-M4).
+  if (Array.isArray(req.body))
+    return reply.code(400).send({
+      jsonrpc: "2.0",
+      id: null,
+      error: {
+        code: -32600,
+        message: "Send one JSON-RPC message per request. Batches are not supported.",
+      },
+    });
   const hasBiz = typeof (req.params as { biz?: string }).biz === "string";
   // An OAuth grant names its business; bare /mcp then means that one.
   const row = hasBiz

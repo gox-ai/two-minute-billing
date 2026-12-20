@@ -114,10 +114,13 @@ no plans, no public sign-up). `cloud` is only for our hosted service.
 Fill it in. Four that decide whether this deploy is correct rather than merely running — and the first three **refuse to boot** if you get them wrong, rather than degrading quietly:
 
 - **`DATABASE_URL`** — the role and database from step 2.
-- **`TRUST_PROXY_HOPS=1`** — **required**; `NODE_ENV=production` refuses to boot without it
+- **`TRUST_PROXY_HOPS`** — **required**; `NODE_ENV=production` refuses to boot without it
   (`verify:security` § U gates this). It is how much of `X-Forwarded-For` may be believed, and
-  it is load-bearing for every unauthenticated rate limit. `1` is the shape below: exactly one
-  reverse proxy. Stating `0` is accepted, inheriting it is not — the parsed value cannot
+  it is load-bearing for every unauthenticated rate limit. Count **one per proxy in front of the
+  app, a CDN included**: `1` for nginx alone, `2` for Cloudflare in front of nginx (the shape
+  below, where `00-proxy-only.conf` admits only Cloudflare). With `1` behind Cloudflare, every
+  caller reads as a Cloudflare edge address: one attacker can push a whole region into 429 on
+  sign-in, and audit rows record the edge, not the client. Stating `0` is accepted, inheriting it is not — the parsed value cannot
   otherwise tell an operator's answer from the schema's guess, and the two fail in opposite
   directions (too many hops → the header is attacker-supplied and the limiter is silently a
   no-op; too few → the whole internet shares one counter and everyone gets 429).
@@ -224,7 +227,9 @@ Skipping it is how a box comes up with no API and no clock: production ran that 
 Use this unit, not `pm2 startup`'s generated one. It runs the daemon on fnm's `default` alias (a
 per-shell `fnm_multishells` path is gone after a reboot), sets `MALLOC_ARENA_MAX=2` on the daemon,
 and waits up to 120 s for Postgres (`wait-for-db.sh`) before `pm2 resurrect`. Postgres runs in
-Docker, so its container needs a restart policy too.
+Docker, so its container needs a restart policy too. `OOMPolicy=continue`: an app the kernel kills
+for memory is restarted by pm2 alone instead of the unit stopping every app (§ Memory during a
+deploy).
 
 Installing it on a box whose daemon already runs from a shell restarts every app once (the same
 gap as `pm2 kill`, below). Pick a quiet window: not 00:20–02:00 UTC, the nightly metric jobs.
@@ -391,12 +396,16 @@ The vhost is yours; the contract is not. Two upstreams:
   app.example.com   →  http://127.0.0.1:4101
 ```
 
-**`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`** is what makes
-`TRUST_PROXY_HOPS=1` correct. nginx *appends* the real peer rather than replacing the header,
-so a client-forged value survives in front of the true one — trusting exactly one hop reads
-the last entry, which is the one nginx wrote. Do not configure it to pass a client-supplied
-`X-Forwarded-For` through untouched, and do not raise the hop count to "be safe": more hops
-means trusting further left, i.e. further into what the caller invented.
+**`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`** is what makes the hop count
+exact. Each proxy *appends* its peer rather than replacing the header, so a client-forged value
+survives in front of the true ones. Behind Cloudflare the header reaches the app as
+`<forged…>, <client>, <Cloudflare edge>`: Cloudflare appended the client, nginx appended the
+edge. `TRUST_PROXY_HOPS=2` reads the client. It is safe only because nginx admits nothing but
+Cloudflare's ranges; a host that also takes direct connections must not count Cloudflare.
+Do not pass a client-supplied `X-Forwarded-For` through untouched, and do not add hops to "be
+safe": each extra hop trusts one entry further left, into what the caller invented. Do not use
+`real_ip_header CF-Connecting-IP` as-is either: it rewrites `$remote_addr` before the access
+phase, so the Cloudflare-only allow list would deny every client.
 
 Also forward `X-Forwarded-Proto` (the app builds absolute portal/checkout links) and set
 `proxy_read_timeout` above 60s on the API upstream — an import or a long report legitimately
@@ -406,8 +415,8 @@ exceeds the 60s default.
 request to `app.example.com` reaches Next, and Next opens its OWN connection to the engine
 over `127.0.0.1:4001` — so from the engine's side the caller is the local Next process. The
 dashboard therefore passes your `X-Forwarded-For` through UNCHANGED on every engine call
-(`dashboard/lib/forwarded-for.ts`), which leaves `TRUST_PROXY_HOPS=1` correct for both
-upstreams: one trusted hop, the last entry, the address nginx wrote. Do not raise the hop
+(`dashboard/lib/forwarded-for.ts`), which leaves the same `TRUST_PROXY_HOPS` correct for both
+upstreams. Do not raise the hop
 count to "account for" the dashboard — Next appends nothing, so there is nothing extra to
 trust, and raising it would start believing what the caller typed. Until this existed, every
 audit row a dashboard action produced recorded `127.0.0.1`; `verify:security` § P now reads
@@ -451,9 +460,11 @@ server {
 (a handful of widgets loading at once) without opening the door to a scripted sweep. Tune per
 box: watch `nginx`'s access log for 429s from real dashboard traffic before raising it, and
 raise `zone` size (10m ≈ 160k tracked addresses) rather than the rate if it's exhaustion, not
-abuse. `$binary_remote_addr` is the client behind nginx — the same trusted hop `TRUST_PROXY_HOPS`
-already relies on, so it keys correctly whether the caller is the dashboard's server-side fetch
-or a direct integration.
+abuse. `$binary_remote_addr` is nginx's own peer. With nginx alone that is the client; behind
+Cloudflare it is a Cloudflare edge, so every caller through that edge would share one bucket. Behind
+Cloudflare key the zone on the client Cloudflare reports instead:
+`limit_req_zone $http_cf_connecting_ip zone=analytics:10m rate=5r/s;`. That header can be trusted
+only because nginx admits Cloudflare's ranges alone (`00-proxy-only.conf`).
 
 ## 9 · Create the first organization + admin
 
@@ -700,6 +711,30 @@ Measured 2026-11-08 with stand-in apps (1.5 s boot) behind nginx 1.28 and pm2, a
 instance to listen before stopping the old one (default 3 s). The API boots in ~10 s on production,
 so with the default both old instances were gone before either new one listened (2026-11-08:
 29 of 102 refused, 3.9 s). It is 60 s.
+
+#### Memory during a deploy
+
+A gap can come from outside the reload. On 2026-12-08 the probe saw the API refuse 84 requests for
+11.8 s while the rolling reload itself lost none: during the dashboard build (the deploy's memory
+peak; the box has no swap) the kernel OOM-killed one app, and systemd's default `OOMPolicy=stop`
+then stopped the whole `pm2-webadmin` unit — `pm2 kill`, every app down, then a restart of all of
+them from `dump.pm2`, which is also what renumbered the pm2 ids. The API was still booting (~10 s)
+when the probe started.
+
+- The unit now sets `OOMPolicy=continue`: an OOM kill takes one app, and pm2 restarts it.
+- `reload.sh` reads the daemon pid and the kernel's `oom_kill` count before and after, and says
+  which happened instead of blaming the reload.
+- Headroom: the apps use about 4 GB of 7.7 GB and `next build` adds its own peak on top. A swap
+  file keeps a build from killing anything:
+
+```bash
+# once, on the box: the OOM policy (no restart needed; confirm it reads "continue")
+sudo cp deploy/systemd/pm2-webadmin.service /etc/systemd/system/ && sudo systemctl daemon-reload
+systemctl show pm2-webadmin -p OOMPolicy
+# optional, recommended: 4 GB of swap for the build peak
+sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+```
 
 **Every deploy measures itself.** `reload.sh` probes the API (`/healthz`) and the dashboard
 through nginx (`/login` via `--resolve` to 127.0.0.1) every 100 ms while the API and dashboard

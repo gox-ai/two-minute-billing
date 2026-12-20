@@ -89,3 +89,5 @@ profile's `API_BASE_URL` host, or HubSpot's signatures will not verify behind a 
   Phase 4: inbound sync, conflict rules and the conflicts queue (migration 0287).
 - **2026-09-24** — Phase 1: OAuth connect/disconnect, links, push queue + sink, sync engine and
   log, customer → contact push, Sync Now, autosync, dashboard page. Migration 0284 (0284–0289 in all; renumbered after main's 0282/0283).
+- **2026-12-07** — `queueHubSpotSync`: the connection lookup is memoized per request on the hosted checkout;
+  once the request knows there is none, no savepoint is opened. The first lookup stays inside it.

@@ -3,7 +3,29 @@ import { withTenant } from "@/platform/db";
 import { createProduct, createPrice } from "@/modules/catalog/service";
 import { createCoupon } from "@/modules/coupons/service";
 import { createCustomer } from "@/modules/customers/service";
-import { products, prices, coupons, customers } from "@db/schema";
+import { businesses, coupons, customers, prices, products, subscriptionItems } from "@db/schema";
+
+/** A subscription bills a sample price, so the catalog cannot be deleted under it. */
+export class SampleDataInUseError extends Error {
+  constructor() {
+    super(
+      "We could not delete the sample data. A subscription uses a sample price. Delete the test data first, then delete the sample data.",
+    );
+    this.name = "SampleDataInUseError";
+  }
+}
+
+/** The sample prices are in the business's own currency, so its gateway can charge them. */
+async function businessCurrency(orgId: string, bizId: string): Promise<string> {
+  const [b] = await withTenant(orgId, (tx) =>
+    tx
+      .select({ c: businesses.defaultCurrency })
+      .from(businesses)
+      .where(eq(businesses.id, bizId))
+      .limit(1),
+  );
+  return b?.c ?? "USD";
+}
 
 /**
  * TL-3: seed a test business with demo catalog + a coupon + a customer (all tagged
@@ -18,6 +40,7 @@ export async function createSampleData(
   // Post-H (#12): idempotent — clear any prior sample rows first so a re-create
   // never 409s on the fixed slug ids.
   await deleteSampleData(orgId, bizId);
+  const currency = await businessCurrency(orgId, bizId);
   const plan = await createProduct({
     organizationId: orgId,
     businessId: bizId,
@@ -41,7 +64,7 @@ export async function createSampleData(
     id: "sample-plan-monthly",
     type: "recurring",
     model: "flat",
-    currency: "USD",
+    currency,
     amountMinor: 5000,
     interval: "month",
     metadata: meta,
@@ -53,7 +76,7 @@ export async function createSampleData(
     id: "sample-addon-monthly",
     type: "recurring",
     model: "flat",
-    currency: "USD",
+    currency,
     amountMinor: 1000,
     interval: "month",
     metadata: meta,
@@ -86,6 +109,15 @@ export async function deleteSampleData(
   orgId: string,
   bizId: string,
 ): Promise<{ products: number; prices: number; coupons: number; customers: number }> {
+  const inUse = await withTenant(orgId, (tx) =>
+    tx
+      .select({ id: subscriptionItems.id })
+      .from(subscriptionItems)
+      .innerJoin(prices, eq(prices.id, subscriptionItems.priceId))
+      .where(and(eq(prices.businessId, bizId), sql`(${prices.metadata} ->> 'sample') = 'true'`))
+      .limit(1),
+  );
+  if (inUse.length) throw new SampleDataInUseError();
   return withTenant(orgId, async (tx) => {
     const delPrices = await tx
       .delete(prices)

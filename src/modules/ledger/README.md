@@ -52,3 +52,6 @@ None.
   `customer_id`, as refunds, credit notes, reversals and disputes already did. New entries only:
   the ledger is append-only, so earlier rows keep a null customer. No reader groups these accounts
   by customer today. `verify:refund-reconciliation` §7.
+- **2026-12-09** — 0594 adds `ledger_business_account_created_idx (business_id, account,
+  created_at)` for the credit balance reads in metrics daily (by window and to a date). Index only:
+  no row changes. 0.5–6 s → 0.1 ms on a 25M-entry book. Gate: `verify:ledger`.

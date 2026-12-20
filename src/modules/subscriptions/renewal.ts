@@ -22,7 +22,7 @@ import {
   termOrNull,
   type Interval,
 } from "./service";
-import { auditSubscription, subscriptionSnapshot } from "./audit";
+import { auditSubscription, snapshotExtras, subscriptionSnapshot } from "./audit";
 import {
   billingModeFor,
   inclusiveBoundary,
@@ -370,7 +370,7 @@ export function usageCloseReached(
  * refills this queue, and the outbox drains, must never wait behind the renewals it queued:
  * at equal priority a 6,000-job backlog started each tick 3–7 minutes late (D4).
  */
-const RENEWAL_JOB_PRIORITY = 10;
+export const RENEWAL_JOB_PRIORITY = 10;
 
 /** `capped`: the backlog is full, so due renewals may be left for a later tick. */
 async function queueDueRenewals(now: Date): Promise<{ capped: boolean }> {
@@ -674,8 +674,17 @@ async function isFirstPeriodUncollectable(
  * skip and raise the uncollectible invoice one tick later. With it, the pass bills
  * the period on the first tick after a payment method appears.
  */
+/**
+ * A signup commits its subscription active, charges the first period, and only then writes
+ * the invoice (charge first). Until then it matches the heal signature, and billing it here
+ * charges the payer twice (scale test 2026-12-06: 22 doubles at 50 writes/s beside renewals).
+ * No request outlives this grace; a real crash is healed when it ends.
+ */
+export const FIRST_PERIOD_HEAL_GRACE_MS = 10 * 60_000;
+
 async function healUnbilledFirstPeriods(now: Date): Promise<TickError[]> {
   const errors: TickError[] = [];
+  const settledBefore = new Date(now.getTime() - FIRST_PERIOD_HEAL_GRACE_MS);
   const orphaned = await systemDb
     .select({ id: subscriptions.id, organizationId: subscriptions.organizationId })
     .from(subscriptions)
@@ -695,7 +704,7 @@ async function healUnbilledFirstPeriods(now: Date): Promise<TickError[]> {
         sql`(${subscriptions.currentPeriodStart} = ${subscriptions.startDate}
            or ${subscriptions.currentPeriodStart} = ${subscriptions.trialEnd}
            or ${subscriptions.currentPeriodStart} = ${subscriptions.trialEnd} + interval '1 second')`,
-        lte(subscriptions.currentPeriodStart, now),
+        lte(subscriptions.currentPeriodStart, settledBefore),
         notExists(
           systemDb
             .select({ one: sql`1` })
@@ -957,7 +966,7 @@ async function pauseAtTrialEnd(input: {
     const before = await subscriptionSnapshot(tx, sub);
     const [p] = await tx
       .update(subscriptions)
-      .set({ status: "paused" })
+      .set({ status: "paused", dunningEndAction: null })
       .where(
         and(
           eq(subscriptions.id, sub.id),
@@ -1018,6 +1027,7 @@ async function cancelAtBoundary(input: {
         canceledAt: now,
         cancelReason: reason,
         cancelAtPeriodEnd: false,
+        dunningEndAction: null,
         cancelScheduledAt: null,
         cancelBookedAt: frozenStopBooking(sub, now),
       })
@@ -1493,7 +1503,6 @@ export async function renewSubscription(
     // cancel-immediately got resurrected (status forced back to 'active') and
     // billed; without the period guard two overlapping ticks both advanced +
     // both billed. The loser sees no row and stops.
-    const before = await subscriptionSnapshot(tx, sub);
     const [updated] = await tx
       .update(subscriptions)
       .set({
@@ -1524,6 +1533,9 @@ export async function renewSubscription(
       )
       .returning();
     if (!updated) return false;
+    // The claim changes only the row: one read of items and skips serves both snapshots.
+    const extras = await snapshotExtras(tx, sub.id);
+    const before = await subscriptionSnapshot(tx, sub, extras);
     // A trial ending here is an activation; every period roll-forward is a renewal.
     if (sub.status === "in_trial") {
       // THE CONVERSION IS WHERE MRR BECOMES REAL. A trialing subscription stores
@@ -1582,6 +1594,7 @@ export async function renewSubscription(
       action: sub.status === "in_trial" ? "subscription.activate" : "subscription.renew",
       before,
       after: updated,
+      afterExtras: extras,
     });
     return true;
   };
@@ -1746,6 +1759,7 @@ async function cancelAtTermEnd(input: {
         status: "cancelled",
         canceledAt: now,
         cancelAtPeriodEnd: false,
+        dunningEndAction: null,
         cancelBookedAt: frozenStopBooking(sub, now),
       })
       .where(and(eq(subscriptions.id, sub.id), ne(subscriptions.status, "cancelled")))

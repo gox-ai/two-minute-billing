@@ -11,9 +11,9 @@ import {
 } from "@/modules/notifications/catalogue";
 
 describe("notification catalogue", () => {
-  it("has 26 kinds, each complete", () => {
-    expect(NOTIFICATION_KINDS).toHaveLength(26);
-    expect(new Set(NOTIFICATION_KINDS).size).toBe(26);
+  it("has 28 kinds, each complete", () => {
+    expect(NOTIFICATION_KINDS).toHaveLength(28);
+    expect(new Set(NOTIFICATION_KINDS).size).toBe(28);
     for (const def of CATALOGUE) {
       expect(def.label, def.kind).toMatch(/^[A-Z]/);
       expect(def.help, def.kind).toMatch(/^[A-Z0-9].*\.$/);
@@ -68,7 +68,7 @@ describe("notification catalogue", () => {
     expect(ops.webhook_failing.timing).toBe("off");
     expect(ops.gateway_attention.timing).toBe("off");
     expect(defaultPreferences("custom").gateway_attention.timing).toBe("off");
-    expect(Object.keys(admin)).toHaveLength(26);
+    expect(Object.keys(admin)).toHaveLength(28);
   });
 
   it("fraud codes are canonical decline tokens", () => {

@@ -4,6 +4,7 @@
  * own limit → 0. A floor on the balance, not an amount per window. The usage gate reads
  * `resolveOverdraftLimit` inside its take (0530).
  */
+import { snapshotMemo } from "@/platform/snapshot-memo";
 import { and, asc, eq, gt, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { withTenant, type Tx } from "@/platform/db";
 import { creditOverdraftLimits, creditUnits, customers, products } from "@db/schema";
@@ -35,7 +36,16 @@ async function liveSubscriptionProducts(
 }
 
 /** The limit that applies to a customer in a unit, with the layer it came from. */
-export async function resolveOverdraftLimit(
+export function resolveOverdraftLimit(
+  tx: Tx,
+  input: { customerId: string; unitId: string },
+): Promise<{ steps: bigint; source: OverdraftSource }> {
+  return snapshotMemo(`overdraftLimit:${input.customerId}:${input.unitId}`, () =>
+    readOverdraftLimit(tx, input),
+  );
+}
+
+async function readOverdraftLimit(
   tx: Tx,
   input: { customerId: string; unitId: string },
 ): Promise<{ steps: bigint; source: OverdraftSource }> {

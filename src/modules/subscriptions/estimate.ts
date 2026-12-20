@@ -115,6 +115,7 @@ import {
   advancePeriod,
   cadenceMismatch,
   reactivationTerm,
+  keptItemsCycle,
   cancellationDayProblem,
   cancelOverrideProblem,
   nextBillingBoundary,
@@ -263,6 +264,8 @@ async function estimateTax(
   base: bigint,
   /** The taxed lines' amounts, so per-line rounding rounds as the invoice will. */
   lineAmounts?: bigint[],
+  /** The caller's open transaction (same organization). */
+  tx?: Tx,
 ): Promise<{
   /** Tax ADDED on top — what totals use. */
   taxMinor: bigint;
@@ -279,6 +282,7 @@ async function estimateTax(
     treatment: (cus?.taxTreatment as TaxTreatment | undefined) ?? undefined,
     customerExempt: cus?.taxExempt === true,
     customerTaxBehavior: cus?.taxBehavior,
+    tx,
   });
   // A customer whose prices include tax: nothing is added on top, and the tax inside is
   // reported as the invoice books it. No tax lines: they are added rows, as on the invoice.
@@ -2058,6 +2062,7 @@ export async function estimateChange(input: {
           disc.lineDiscountByIndex,
           trialTaxable,
         ),
+        tx,
       );
       return {
         object: "estimate",
@@ -3112,6 +3117,7 @@ export async function estimateChange(input: {
                   undefined,
                   credits.map((c) => c.taxable),
                 ),
+                tx,
               );
               return rawCreditBase + t.taxMinor;
             })()
@@ -3321,6 +3327,7 @@ export async function estimateChange(input: {
                     chargeDiscount?.lineDiscountByIndex,
                     charges.map((c) => c.taxable),
                   ),
+              tx,
             );
           })()
         : { taxMinor: 0n, taxLines: [] as EstimateTaxLine[], inclusiveTaxMinor: 0n };
@@ -3392,6 +3399,7 @@ export async function estimateChange(input: {
             organizationId,
             businessId,
             subscriptionId: input.subscriptionId,
+            tx,
           }),
         })
       : { refundable: 0n, excess: 0n };
@@ -3620,6 +3628,7 @@ export async function estimateChange(input: {
                 disc.lineDiscountByIndex,
                 composition.taxable,
               ),
+              tx,
             );
             const renewalTotal = discounted + renewalTax.taxMinor;
             // Only the credit THIS change hands forward, capped at the invoice it lands on.
@@ -4212,7 +4221,7 @@ async function estimateFreshTermMoney(
   // customer's balance will be at trial end is not knowable from here. Same reasoning,
   // same field, same shape as `estimateChange`'s in-trial branch.
   if (input.trialEndIso) {
-    const trialTax = await estimateTax(organizationId, businessId, cus, discounted, taxedLines);
+    const trialTax = await estimateTax(organizationId, businessId, cus, discounted, taxedLines, tx);
     return {
       object: "estimate",
       currency,
@@ -4257,6 +4266,7 @@ async function estimateFreshTermMoney(
     cus,
     taxBase > 0n ? taxBase : 0n,
     taxedLines,
+    tx,
   );
   // `total` is the DOCUMENT's total — net of the pre-tax promotional discount, the
   // same figure `serializeInvoice` derives for the invoice this predicts.
@@ -4274,6 +4284,7 @@ async function estimateFreshTermMoney(
       businessId,
       subscriptionId: input.subscriptionId,
       invoiceClass: "recurring",
+      tx,
     }),
   });
   const creditsApplied = refundable + excess;
@@ -4522,6 +4533,11 @@ export async function estimateReactivate(input: {
     freeQuantity?: number | null;
     billingCycles?: number | null;
   }>;
+  /**
+   * The booking keeps the stored lines (a reactivation given no items): rate those rows as
+   * stored instead of re-resolving `items` from the catalogue. Billed terms only.
+   */
+  keepItems?: boolean;
   /** Price the term's own lines only, without the pending charges its first invoice also bills. */
   termOnly?: boolean;
   /** Reactivating INTO a trial: nothing is invoiced or collected today. */
@@ -4542,7 +4558,8 @@ export async function estimateReactivate(input: {
   };
 }): Promise<Estimate> {
   const { organizationId, businessId } = input;
-  if (input.items.length === 0) {
+  if (input.keepItems && input.trialEnd) throw new Error("keepItems prices a billed term only");
+  if (!input.keepItems && input.items.length === 0) {
     throw new ProrationError(
       "A reactivation estimate needs the items that it previews. items[] is required.",
     );
@@ -4551,7 +4568,8 @@ export async function estimateReactivate(input: {
     kind: "plan";
     sub: typeof subscriptions.$inferSelect;
     term: ReturnType<typeof reactivationTerm>;
-    rows: PeriodItemRow[];
+    /** Null: the planner loads the stored rows itself, as the booking's invoice does. */
+    rows: PeriodItemRow[] | null;
     inTermAvailable: boolean;
   };
   const prepared = await withTenant(organizationId, async (tx): Promise<Estimate | Planned> => {
@@ -4572,7 +4590,8 @@ export async function estimateReactivate(input: {
     // The booking's in-term branch (`reactivateAndBill`), condition for condition.
     const found =
       !input.trialEnd && !input.backdated ? await findInTermReactivation(tx, sub, input.now) : null;
-    const inTermAvailable = !!found && (await sameItemSet(tx, sub.id, input.items));
+    const inTermAvailable =
+      !!found && (await sameItemSet(tx, sub.id, input.keepItems ? undefined : input.items));
     const term = input.term ?? "auto";
     if (term === "continue" && !inTermAvailable) throw new ProrationError(IN_TERM_REFUSAL);
     if (found && term !== "new" && inTermAvailable) {
@@ -4621,6 +4640,15 @@ export async function estimateReactivate(input: {
           collects_now: collectsNow,
         },
       };
+    }
+
+    // Kept lines bill their stored snapshots (already aligned to the cycle), so re-resolving
+    // them from the catalogue would scale an aligned add-on twice.
+    if (input.keepItems) {
+      const cycle = await keptItemsCycle(tx, sub.id);
+      const mode = await billingModeFor(tx, businessId);
+      const term = reactivationTerm(input.now, cycle.interval, cycle.intervalCount, mode);
+      return { kind: "plan", sub, term, rows: null, inTermAvailable };
     }
 
     // ── ITEM RESOLUTION: `reactivateSubscriptionWithOptions`, guard for guard ──────
@@ -4812,7 +4840,7 @@ export async function estimateReactivate(input: {
     },
     periodStart: term.start,
     periodEnd: term.end,
-    items: rows,
+    ...(rows ? { items: rows } : {}),
     // The coupons the reactivation applies before it bills, priced in the same stack.
     preview: {
       ...(pending ? { pendingDiscounts: pending } : {}),
@@ -4827,7 +4855,7 @@ export async function estimateReactivate(input: {
     object: "estimate",
     currency: sub.currency,
     ...money,
-    lines: freshTermLineLabels(plan.lines, rows),
+    lines: freshTermLineLabels(plan.lines, rows ?? []),
     // Follows the DOCUMENT total: a term a grant covers outright raises a `paid` invoice.
     immediate_charge: money.total_minor > 0,
     term_reset: false,

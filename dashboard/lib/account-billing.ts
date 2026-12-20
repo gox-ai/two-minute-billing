@@ -21,6 +21,8 @@ export interface PlanPrice {
   volume_limit_minor: number | null;
   /** The assistant's monthly allowance on our model, in US cents. */
   assistant_allowance_usd_cents?: number;
+  /** The Cloud price's steps, smallest first (the last has no limit); null for Free. */
+  steps?: Array<{ up_to_minor: number | null; amount_minor: number }> | null;
 }
 
 export interface AccountBilling {
@@ -42,9 +44,11 @@ export interface AccountBilling {
     | null;
   /** The Free plan: what the organization is on while `plan` is null. */
   free: PlanPrice;
-  /** The paid plans to buy. */
+  /** The paid plan (the Cloud price, with its steps). */
   prices: PlanPrice[];
-  /** The monthly volume the current plan covers; null on an agreement. */
+  /** The step the paid plan is at now; null on Free or an agreement. */
+  step?: { index: number; up_to_minor: number | null; amount_minor: number } | null;
+  /** Above this volume the organization is over (Free's band, the top step); null on an agreement. */
   limit_minor: number | null;
   /** This month's volume is above `limit_minor`. A notice only. */
   over_limit: boolean;

@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { eq, isNull, or, notInArray, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { config } from "@/platform/config";
+import type { Tx } from "@/platform/db";
 
 /**
  * H4 (TL-4) — the single "business clock" seam.
@@ -81,17 +82,33 @@ export function activeClockPin(): { businessId: string; now: Date } | null {
  * Per-request slot, opened at onRequest and filled by `resolveBusiness` when the request's
  * business is time-travelled. Same mutable-store pattern as `writeTrackingHook` in db.ts:
  * a store set later with `enterWith` does not reliably reach the handler.
+ *
+ * `known`: each business's `simulated_now` (null = no Time Travel) as this request already
+ * read it, so `businessWallClock` does not read it again. The time-travel writers clear it.
  */
-const requestClock = new AsyncLocalStorage<{ pin: { businessId: string; now: Date } | null }>();
+const requestClock = new AsyncLocalStorage<{
+  pin: { businessId: string; now: Date } | null;
+  known: Map<string, Date | null>;
+}>();
 
 export function requestClockHook(_req: unknown, _reply: unknown, done: () => void): void {
-  requestClock.run({ pin: null }, done);
+  requestClock.run({ pin: null, known: new Map() }, done);
 }
 
 /** Rows this request writes for `businessId` are recorded as-of `now`. */
 export function pinRequestClock(businessId: string, now: Date): void {
   const slot = requestClock.getStore();
   if (slot) slot.pin = { businessId, now };
+}
+
+/** Record what this request read for `businessId`'s clock (`null`: no Time Travel). */
+export function noteRequestClock(businessId: string, simulatedNow: Date | null): void {
+  requestClock.getStore()?.known.set(businessId, simulatedNow);
+}
+
+/** A time-travel write changed `businessId`'s clock: read it again. */
+export function forgetRequestClock(businessId: string): void {
+  requestClock.getStore()?.known.delete(businessId);
 }
 
 /**
@@ -108,6 +125,7 @@ export async function pinRequestClockFor(businessId: string): Promise<void> {
     .from(timeTravels)
     .where(eq(timeTravels.businessId, businessId))
     .limit(1);
+  noteRequestClock(businessId, tm?.simulatedNow ?? null);
   if (tm?.simulatedNow) pinRequestClock(businessId, tm.simulatedNow);
 }
 
@@ -125,16 +143,26 @@ export async function pinRequestClockFor(businessId: string): Promise<void> {
  * back to real wall-clock (the overwhelmingly common case: one indexed lookup on
  * a test-only feature; live businesses never match).
  */
-export async function businessWallClock(businessId: string): Promise<Date> {
+export async function businessWallClock(
+  businessId: string,
+  /** The caller's open transaction (this business's organization): no second connection. */
+  tx?: Tx,
+): Promise<Date> {
   const s = als.getStore();
   if (s?.onlyBusinessId === businessId && s.now) return s.now;
-  const { systemDb: db } = await import("@/platform/db");
+  const known = requestClock.getStore()?.known;
+  if (known?.has(businessId)) {
+    const at = known.get(businessId);
+    return at ? new Date(at.getTime()) : new Date();
+  }
+  const db = tx ?? (await import("@/platform/db")).systemDb;
   const { timeTravels } = await import("@db/schema");
   const [tm] = await db
     .select({ simulatedNow: timeTravels.simulatedNow })
     .from(timeTravels)
     .where(eq(timeTravels.businessId, businessId))
     .limit(1);
+  known?.set(businessId, tm?.simulatedNow ?? null);
   return tm?.simulatedNow ?? new Date();
 }
 

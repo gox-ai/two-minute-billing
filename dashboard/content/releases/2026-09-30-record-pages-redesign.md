@@ -38,7 +38,7 @@ coupons and coupon sets.
 - **Create a plan with its price in one go.** New plans, add-ons and charges take their first price
   point on the same page, and every form shows a live summary such as "Customers pay $19.80 per seat
   every month, with a 14-day free trial."
-- **Every option on one form.** Tiers, trials, billing cycles, tax behaviour and metadata are all
+- **Every option on one form.** Tiers, trials, billing cycles, tax behavior and metadata are all
   editable where you create or edit the record. Fields that cannot change after creation say why.
 
 ## Easier to read

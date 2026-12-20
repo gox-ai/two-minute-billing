@@ -18,9 +18,9 @@ export interface StaticOg {
 export const STATIC_OG: Record<string, StaticOg> = {
   "/pricing": {
     headline: "Pricing",
-    title: "Flat monthly plans. No revenue share.",
+    title: "Fixed monthly fee. No revenue share.",
     // OG text allows only letters, digits, hyphens and full stops, so no "$1,000" here.
-    description: "Every feature on every plan. Free until your billing grows.",
+    description: "Free below the billing threshold. Every feature in every billing range.",
   },
   "/blog": {
     headline: "Blog",
@@ -30,7 +30,7 @@ export const STATIC_OG: Record<string, StaticOg> = {
   "/contact": {
     headline: "Contact",
     title: "Talk to the Two Minute Billing team",
-    description: "Enterprise plans. Self-hosted support. Security reviews.",
+    description: "Pricing by agreement. Self-hosted support. Security reviews.",
   },
 };
 

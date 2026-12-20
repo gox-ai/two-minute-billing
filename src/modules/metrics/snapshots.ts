@@ -229,6 +229,16 @@ export interface DayMrr {
   earned: Map<string, bigint>;
   rated: Map<string, bigint>;
   booked: LedgerBooked;
+  currency: LedgerCurrency;
+}
+
+/**
+ * The currency a subscription is bucketed under on a past day: the one it last moved MRR in
+ * by then. A cancelled subscription can change currency later (edit_cancelled, a
+ * reactivation); its history stays in the old one.
+ */
+export function currencyOn(book: Pick<DayMrr, "currency">, id: string, current: string): string {
+  return (book.currency.get(id) ?? current).toUpperCase();
 }
 export const snapshotMrrCache = (): SnapshotMrrCache => ({});
 
@@ -329,9 +339,12 @@ export async function loadLedgerMrrAt(
 
 export type LedgerBalances = Pick<ReadonlyMap<string, bigint>, "get" | "has">;
 export type LedgerBooked = Pick<ReadonlySet<string>, "has">;
+/** The currency of each subscription's last movement at or before the instant. */
+export type LedgerCurrency = Pick<ReadonlyMap<string, string>, "get">;
 export interface LedgerAt {
   balances: LedgerBalances;
   booked: LedgerBooked;
+  currency: LedgerCurrency;
 }
 
 /** `loadLedgerMrrAt`, plus which subscriptions had a movement by `at` — see `committedMrrOf`. */
@@ -357,6 +370,7 @@ interface LedgerIndex {
   bounds: Int32Array;
   us: Float64Array;
   balance: BigInt64Array;
+  currency: string[];
 }
 
 async function readLedgerIndex(
@@ -367,16 +381,18 @@ async function readLedgerIndex(
   const rows = (await tx.execute(sql`
     select subscription_id::text as id,
            (extract(epoch from occurred_at) * 1000000)::float8 as us,
-           delta_minor::text as d
+           delta_minor::text as d,
+           upper(currency) as c
     from ${mrrMovements}
     where business_id = ${businessId} and subscription_id is not null
       and ${subscriptionInScope(sql`subscription_id`, businessId, scope)}
     order by subscription_id, occurred_at
-  `)) as unknown as Array<{ id: string; us: number; d: string }>;
+  `)) as unknown as Array<{ id: string; us: number; d: string; c: string }>;
   const slot = new Map<string, number>();
   const starts: number[] = [];
   const us = new Float64Array(rows.length);
   const balance = new BigInt64Array(rows.length);
+  const currency = new Array<string>(rows.length);
   let run = 0n;
   rows.forEach((r, i) => {
     if (!slot.has(r.id)) {
@@ -388,9 +404,10 @@ async function readLedgerIndex(
     if (BigInt.asIntN(64, run) !== run) throw new Error(`ledger balance overflows int64: ${r.id}`);
     us[i] = r.us;
     balance[i] = run;
+    currency[i] = r.c;
   });
   starts.push(rows.length);
-  return { slot, bounds: Int32Array.from(starts), us, balance };
+  return { slot, bounds: Int32Array.from(starts), us, balance, currency };
 }
 
 /** Read-only views of the index at `at`; no per-instant copy of the book. */
@@ -426,6 +443,14 @@ function ledgerViewAt(ix: LedgerIndex, at: Date): LedgerAt {
         return k !== undefined && lastAt(k) >= 0;
       },
     },
+    currency: {
+      get: (id) => {
+        const k = ix.slot.get(id);
+        if (k === undefined) return undefined;
+        const j = lastAt(k);
+        return j < 0 ? undefined : ix.currency[j];
+      },
+    },
   };
 }
 
@@ -435,6 +460,9 @@ async function readLedgerAt(tx: Tx, businessId: string, at: Date): Promise<Ledge
       subscriptionId: mrrMovements.subscriptionId,
       balance: sql<string>`coalesce(sum(${mrrMovements.deltaMinor}) filter (where ${mrrMovements.occurredAt} <= ${at.toISOString()}::timestamptz), 0)`,
       booked: sql<boolean>`bool_or(${mrrMovements.occurredAt} <= ${at.toISOString()}::timestamptz)`,
+      currency: sql<
+        string | null
+      >`(array_agg(upper(${mrrMovements.currency}) order by ${mrrMovements.occurredAt} desc) filter (where ${mrrMovements.occurredAt} <= ${at.toISOString()}::timestamptz))[1]`,
     })
     .from(mrrMovements)
     .where(
@@ -444,6 +472,9 @@ async function readLedgerAt(tx: Tx, businessId: string, at: Date): Promise<Ledge
   return {
     balances: new Map(rows.map((r) => [r.subscriptionId, BigInt(r.balance)])),
     booked: new Set(rows.filter((r) => r.booked).map((r) => r.subscriptionId)),
+    currency: new Map(
+      rows.flatMap((r) => (r.currency ? [[r.subscriptionId, r.currency] as const] : [])),
+    ),
   };
 }
 
@@ -478,11 +509,14 @@ export async function loadLapses(
       and ${subscriptionInScope(sql`r.subscription_id`, businessId, scope)}
     union all
     select s.id, c.occurred_at, s.start_date
-    from ${subscriptions} s
-    cross join lateral (
-      select max(m.occurred_at) as occurred_at from ${mrrMovements} m
-      where m.subscription_id = s.id and m.reason = 'churn' and m.delta_minor < 0
+    from (
+      -- Driven from the churn rows, not from every live subscription: one probe per row of the
+      -- book read 433k buffers for 84k subscriptions with no churn at all.
+      select m.subscription_id, max(m.occurred_at) as occurred_at from ${mrrMovements} m
+      where m.business_id = ${businessId} and m.reason = 'churn' and m.delta_minor < 0
+      group by m.subscription_id
     ) c
+    join ${subscriptions} s on s.id = c.subscription_id
     where s.business_id = ${businessId} and s.canceled_at is null
       and ${inScope(sql`s.customer_id`, scope)}
       and s.start_date > c.occurred_at
@@ -556,6 +590,8 @@ export interface LedgerRow {
   subscriptionId: string;
   occurredAt: Date;
   deltaMinor: bigint;
+  /** The movement's currency, upper-case. Absent in hand-built rows. */
+  currency?: string;
 }
 
 /** A business's whole ledger, oldest first — for readers that ask about many instants. */
@@ -565,6 +601,7 @@ export async function loadLedgerRows(tx: Tx, businessId: string): Promise<Ledger
       subscriptionId: mrrMovements.subscriptionId,
       occurredAt: mrrMovements.occurredAt,
       deltaMinor: mrrMovements.deltaMinor,
+      currency: sql<string>`upper(${mrrMovements.currency})`,
     })
     .from(mrrMovements)
     .where(
@@ -572,6 +609,39 @@ export async function loadLedgerRows(tx: Tx, businessId: string): Promise<Ledger
     )
     .orderBy(mrrMovements.occurredAt);
   return rows;
+}
+
+/**
+ * `currencyOn` over rows in memory: the currency of each subscription's last movement at or
+ * before `at`, or undefined before its first. No state, so instants may come in any order.
+ */
+export function ledgerCurrencyAt(
+  rows: readonly LedgerRow[],
+): (id: string, at: Date) => string | undefined {
+  const bySub = new Map<string, { t: number[]; c: string[] }>();
+  for (const r of rows) {
+    if (!r.currency) continue;
+    let e = bySub.get(r.subscriptionId);
+    if (!e) bySub.set(r.subscriptionId, (e = { t: [], c: [] }));
+    e.t.push(r.occurredAt.getTime());
+    e.c.push(r.currency);
+  }
+  return (id, at) => {
+    const e = bySub.get(id);
+    if (!e) return undefined;
+    const t = at.getTime();
+    let lo = 0;
+    let hi = e.t.length - 1;
+    let found = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      if (e.t[mid]! <= t) {
+        found = mid;
+        lo = mid + 1;
+      } else hi = mid - 1;
+    }
+    return found < 0 ? undefined : e.c[found];
+  };
 }
 
 /** `loadLedgerMrrAt` over rows already in memory (sorted by `occurredAt`). */
@@ -710,7 +780,7 @@ async function mrrForDay(
   const rated = await loadReratedMrr(tx, businessId, rows, at, cache);
   const ledger = await loadLedgerAt(tx, businessId, at, cache);
   const earned = earnedAt(rows, ledger.balances, rated, at);
-  const book = { earned, rated, booked: ledger.booked };
+  const book = { earned, rated, booked: ledger.booked, currency: ledger.currency };
   if (cache) cache.mrr = book;
   return book;
 }
@@ -769,7 +839,7 @@ export async function computeSnapshot(
   for (const r of rows) {
     const s = r as unknown as StockRow;
     const earned = book.earned.get(r.id) ?? 0n;
-    const b = bucket(r.currency);
+    const b = bucket(currencyOn(book, r.id, r.currency));
     b.mrrMinor += earned;
     if (committedAt(s, at))
       b.cmrrMinor += committedMrrOf(
@@ -897,7 +967,7 @@ export async function computeSnapshotByPlan(
     const earned = book.earned.get(r.id) ?? 0n;
     const countsForActive = earned > 0n || (MRR_STATUSES.has(r.status) && isActiveAt(s, at));
     const planProductId = plans.get(r.id) ?? null;
-    const b = bucket(r.currency, planProductId);
+    const b = bucket(currencyOn(book, r.id, r.currency), planProductId);
     b.mrrMinor += earned;
     if (countsForActive) {
       b.activeSubscriptions += 1;
@@ -994,7 +1064,7 @@ export async function computeSnapshotByCountry(
     const s = r as unknown as StockRow;
     const earned = book.earned.get(r.id) ?? 0n;
     const country = r.country ? r.country.toUpperCase() : null;
-    const b = bucket(r.currency, country);
+    const b = bucket(currencyOn(book, r.id, r.currency), country);
     b.mrrMinor += earned;
     if (earned > 0n || (MRR_STATUSES.has(r.status) && isActiveAt(s, at))) {
       b.activeSubscriptions += 1;
@@ -1123,7 +1193,7 @@ export async function computeSnapshotByAttributes(
     const active = earned > 0n || (MRR_STATUSES.has(r.status) && isActiveAt(s, at));
     const paying = active && earned > 0n;
     const renewing = paying && !nonRenewingAt(s, at);
-    const currency = r.currency.toUpperCase();
+    const currency = currencyOn(book, r.id, r.currency);
     for (const dim of dims) {
       const key = keyOf(dim, r);
       const k = `${dim}\u0000${currency}\u0000${key}`;

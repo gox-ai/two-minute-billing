@@ -11,6 +11,7 @@ import {
   type MfaChallengeBody,
 } from "@/lib/mfa-challenge";
 import {
+  GOOGLE_INVITE_COOKIE,
   GOOGLE_STATE_COOKIE,
   GOOGLE_REDIRECT_COOKIE,
   GOOGLE_SIGNUP_COOKIE,
@@ -64,6 +65,10 @@ export async function GET(req: Request) {
     redirect("/login?error=" + encodeURIComponent(GENERIC));
   }
 
+  // Set by `/invite/google`: this sign-in accepts that invite. Single use, like the state.
+  const inviteToken = jar.get(GOOGLE_INVITE_COOKIE)?.value;
+  if (inviteToken) jar.set(GOOGLE_INVITE_COOKIE, "", expire(googleStateCookieOptions()));
+
   let json:
     | (MfaChallengeBody & {
         token?: string;
@@ -81,7 +86,7 @@ export async function GET(req: Request) {
         ...(await forwardedFor()),
         ...(await trustedBrowserHeader()),
       },
-      body: JSON.stringify({ code }),
+      body: JSON.stringify({ code, ...(inviteToken ? { invite_token: inviteToken } : {}) }),
       cache: "no-store",
     });
     okStatus = res.ok;

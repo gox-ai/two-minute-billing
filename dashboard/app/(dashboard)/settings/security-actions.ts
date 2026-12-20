@@ -11,6 +11,10 @@ import { signInUrl } from "@/lib/sign-in-url";
 
 const BASE = process.env.TMBILLING_API_URL ?? "http://localhost:4000";
 
+/** Loosening the policy needs a fresh identity check; the form asks for it and resubmits. */
+const stepUpCode = (json: { error?: { type?: string } }) =>
+  json.error?.type === "step_up_required" ? { code: "step_up_required" as const } : undefined;
+
 /**
  * Turn the organization's "Require two-factor authentication" on or off (0329). The API checks
  * the admin permission and the caller's own 2FA again; this check only spares a non-admin the
@@ -32,9 +36,10 @@ export async function setRequireTwoFactorAction(enabled: boolean): Promise<Actio
   });
   const json = (await res.json().catch(() => ({}))) as {
     notified?: number;
-    error?: { message?: string };
+    error?: { message?: string; type?: string };
   };
-  if (!res.ok) return actionError(json.error?.message ?? "We could not save the setting.");
+  if (!res.ok)
+    return actionError(json.error?.message ?? "We could not save the setting.", stepUpCode(json));
   revalidatePath("/settings/security");
   revalidatePath("/team");
   if (!enabled) return actionOk("Two-factor authentication is no longer required");
@@ -65,8 +70,14 @@ export async function saveSessionPolicyAction(
     body: JSON.stringify({ mfa_required_roles: roles.length ? roles : null }),
     cache: "no-store",
   });
-  const json = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
-  if (!res.ok) return actionError(json.error?.message ?? "We could not save the session settings.");
+  const json = (await res.json().catch(() => ({}))) as {
+    error?: { message?: string; type?: string };
+  };
+  if (!res.ok)
+    return actionError(
+      json.error?.message ?? "We could not save the session settings.",
+      stepUpCode(json),
+    );
   revalidatePath("/settings/security");
   revalidatePath("/team");
   return actionOk("Session settings saved.");

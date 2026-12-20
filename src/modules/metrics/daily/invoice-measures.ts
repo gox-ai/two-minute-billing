@@ -1,14 +1,7 @@
 import { reportableCustomer } from "../reportable";
 import { and, eq, gte, lt, sql, inArray, isNotNull } from "drizzle-orm";
 import type { Tx } from "@/platform/db";
-import {
-  appliedTaxes,
-  creditNotes,
-  invoiceLineItems,
-  invoices,
-  payments,
-  subscriptions,
-} from "@db/schema";
+import { appliedTaxes, creditNotes, invoiceLineItems, invoices, subscriptions } from "@db/schema";
 import {
   billedRevenueByInvoice,
   REVENUE_DEDUCTIONS,
@@ -16,8 +9,10 @@ import {
   type LineDeductions,
 } from "@/modules/payments/attribution";
 import { creditNoteRevenue } from "./credit-note-revenue";
+import { billedInvoicesIn, withStoredRevenue } from "./billed-revenue";
 import type { DimensionId } from "./measures";
 import type { MetricDailyRow } from "./write";
+import { currenciesBefore } from "./seen-currencies";
 
 /**
  * The invoice and receivables measures (Phase 7, group 2).
@@ -141,7 +136,10 @@ export async function computeInvoiceMeasures(input: {
   toExclusive: Date;
   /** The instant the compute is running at. Decides whether the live figures apply here. */
   now: Date;
+  /** Only `INVOICE_PER_GRAIN_MEASURES` are wanted: sum the stored invoice revenue instead. */
+  perGrainOnly?: boolean;
 }): Promise<MetricDailyRow[]> {
+  if (input.perGrainOnly) return perGrainMeasures(input);
   const { tx, businessId, from, toExclusive, now } = input;
   const rows: MetricDailyRow[] = [];
   const push = (
@@ -180,33 +178,17 @@ export async function computeInvoiceMeasures(input: {
    */
   const printedTotal = sql`(${invoices.totalMinor} - ${invoices.promotionalCreditsAppliedMinor} - ${invoices.grantCreditsPreTaxMinor})`;
 
-  /**
-   * WHAT IS STILL OWED ON AN INVOICE — cash subtracted, floored at zero.
-   *
-   * `amount_due_minor` is the ISSUE-TIME collectible, net of credits only; it is
-   * deliberately never decremented by payments (`serializeInvoice` subtracts the paid total
-   * for display, so decrementing the column would double-count). Summing it raw counts a
-   * settled invoice as still owing — measured on the local book, that overstated receivables
-   * by 121.8% on USD. The one rule lives in `invoiceOutstanding`/`paidTotals`; this is the
-   * same arithmetic, set-based, because a per-invoice round trip inside a nightly pass is its
-   * own defect.
-   *
-   * Floored at zero: an overpayment is not negative receivables.
-   */
-  const paidOnInvoice = sql`coalesce((
-    select sum(${payments.amountMinor}) from ${payments}
-    where ${payments.invoiceId} = ${invoices.id} and ${payments.status} = 'succeeded'
-  ), 0)`;
-  const remaining = sql`greatest(coalesce(${invoices.amountDueMinor}, ${invoices.totalMinor}) - ${paidOnInvoice}, 0)`;
-  const stillOwed = sql`${inArray(invoices.status, [...UNPAID_STATUSES])} and not ${invoices.writtenOff}`;
-
   // ── One pass over the documents ───────────────────────────────────────────────────────
-  // Every invoice-level figure comes off ONE grouped read, so two of them cannot disagree
-  // about which invoices they saw.
+  // Every windowed invoice figure comes off ONE grouped read, so two of them cannot disagree
+  // about which invoices they saw. It reads only invoices with one of its four dates in the
+  // window (each date has a business-leading index), never the whole history.
+  const touched = sql`((${issued})
+    or (${invoices.voidedAt} >= ${startsAt} and ${invoices.voidedAt} < ${endsAt})
+    or (${invoices.paidAt} >= ${startsAt} and ${invoices.paidAt} < ${endsAt})
+    or (${invoices.dunningExhaustedAt} >= ${startsAt} and ${invoices.dunningExhaustedAt} < ${endsAt}))`;
   const docs = await tx
     .select({
       currency: invoices.currency,
-      held: sql<string>`count(*) filter (where ${invoices.createdAt} < ${endsAt})`.as("held"),
       billedTotal:
         sql<string>`coalesce(sum(${printedTotal}) filter (where ${billedInWindow}), 0)`.as(
           "billed_total",
@@ -262,18 +244,9 @@ export async function computeInvoiceMeasures(input: {
         sql<string>`coalesce(sum(${invoices.totalMinor}) filter (where ${invoices.status} = 'paid' and ${invoices.paidAt} >= ${startsAt} and ${invoices.paidAt} < ${endsAt}), 0)`.as(
           "paid_in_window",
         ),
-      // The live figures. See `remaining` above for why cash is subtracted here.
-      outstanding: sql<string>`coalesce(sum(${remaining}) filter (where ${stillOwed}), 0)`.as(
-        "outstanding",
-      ),
-      // Invoices with something still on them. An invoice whose balance is settled is not
-      // receivable however its status row still reads, so the count follows the money.
-      openInvoices: sql<string>`count(*) filter (where ${stillOwed} and ${remaining} > 0)`.as(
-        "open_invoices",
-      ),
     })
     .from(invoices)
-    .where(mine)
+    .where(and(mine, touched))
     .groupBy(invoices.currency);
 
   // ── The lines: the one-off part, and what discount took off ───────────────────────────
@@ -295,6 +268,8 @@ export async function computeInvoiceMeasures(input: {
     .where(
       and(
         eq(invoiceLineItems.businessId, businessId),
+        // The invoice side too: it lets the window read one business's invoices, not all.
+        eq(invoices.businessId, businessId),
         billedInWindow,
         reportableCustomer(invoices.customerId),
       ),
@@ -311,6 +286,7 @@ export async function computeInvoiceMeasures(input: {
     .where(
       and(
         eq(appliedTaxes.businessId, businessId),
+        eq(invoices.businessId, businessId),
         billedInWindow,
         reportableCustomer(invoices.customerId),
       ),
@@ -336,6 +312,7 @@ export async function computeInvoiceMeasures(input: {
     .where(
       and(
         eq(invoiceLineItems.businessId, businessId),
+        eq(invoices.businessId, businessId),
         billedInWindow,
         reportableCustomer(invoices.customerId),
         sql`exists (select 1 from applied_taxes t where t.invoice_id = ${invoices.id} and t.taxability_reason <> 'standard_rated')`,
@@ -473,7 +450,9 @@ export async function computeInvoiceMeasures(input: {
    * figure INCLUDING zero, because a measured zero and a missing row are different facts.
    */
   const held = new Set<string>();
-  for (const d of docs) if (n(d.held) > 0n) held.add(d.currency.toUpperCase());
+  for (const c of await currenciesBefore(tx, "invoices", businessId, toExclusive.toISOString())) {
+    held.add(c.toUpperCase());
+  }
   for (const c of credits) held.add(c.currency.toUpperCase());
   for (const c of revenueBy.keys()) held.add(c);
 
@@ -560,8 +539,9 @@ export async function computeInvoiceMeasures(input: {
 
   // ── The live book — only for the period that contains this run ────────────────────────
   if (now >= from && now < toExclusive) {
+    const receivable = await owedByCurrency(tx, businessId);
     for (const currency of held) {
-      const d = docs.find((r) => r.currency.toUpperCase() === currency);
+      const d = receivable.find((r) => r.currency.toUpperCase() === currency);
       push("receivables_outstanding", "", "", currency, n(d?.outstanding));
       push("receivables_invoices", "", "", currency, n(d?.openInvoices));
     }
@@ -660,5 +640,123 @@ export async function computeInvoiceMeasures(input: {
     }
   }
 
+  return rows;
+}
+
+/**
+ * WHAT IS STILL OWED, per currency — cash subtracted, floored at zero.
+ *
+ * `amount_due_minor` is the ISSUE-TIME collectible, net of credits only; it is
+ * deliberately never decremented by payments (`serializeInvoice` subtracts the paid total
+ * for display, so decrementing the column would double-count). Summing it raw counts a
+ * settled invoice as still owing — measured on the local book, that overstated receivables
+ * by 121.8% on USD. The one rule lives in `invoiceOutstanding`/`paidTotals`; this is the
+ * same arithmetic, set-based. Floored at zero: an overpayment is not negative receivables.
+ *
+ * Reads the open invoices only (partial index, 0593) and sums each one's payments once.
+ * `openInvoices` counts those with something still on them: the count follows the money.
+ * The statuses are literals so the planner can match the partial index.
+ */
+export async function owedByCurrency(
+  tx: Tx,
+  businessId: string,
+): Promise<Array<{ currency: string; outstanding: string; openInvoices: string }>> {
+  return (await tx.execute(sql`
+    with owed as (
+      select i.id, i.currency, coalesce(i.amount_due_minor, i.total_minor) as due
+      from invoices i
+      where i.business_id = ${businessId}
+        and i.status in ('posted', 'payment_due', 'not_paid') and not i.written_off
+        and not exists (select 1 from customers rx where rx.id = i.customer_id and rx.exclude_from_reporting)
+    ), paid as (
+      select p.invoice_id, sum(p.amount_minor) as amount
+      from payments p
+      where p.invoice_id in (select id from owed) and p.status = 'succeeded'
+      group by 1
+    ), rest as (
+      select o.currency, greatest(o.due - coalesce(paid.amount, 0), 0) as remaining
+      from owed o left join paid on paid.invoice_id = o.id
+    )
+    select currency::text as currency, coalesce(sum(remaining), 0)::text as outstanding,
+      (count(*) filter (where remaining > 0))::text as "openInvoices"
+    from rest group by currency`)) as unknown as Array<{
+    currency: string;
+    outstanding: string;
+    openInvoices: string;
+  }>;
+}
+
+/**
+ * `billed_customers` and `revenue_per_customer` alone, with the full path's numbers: the
+ * revenue of an invoice is its stored `revenue_billed` total (`billed-revenue.ts`), credit
+ * notes come off the same way, and the same currencies get a row (`held`).
+ */
+async function perGrainMeasures(input: {
+  tx: Tx;
+  businessId: string;
+  from: Date;
+  toExclusive: Date;
+}): Promise<MetricDailyRow[]> {
+  const { tx, businessId, from, toExclusive } = input;
+  const lo = from.toISOString();
+  const hi = toExclusive.toISOString();
+  const billed = await withStoredRevenue(
+    tx,
+    businessId,
+    lo,
+    hi,
+    async () =>
+      (await tx.execute(sql`
+      select upper(i.currency) as currency, count(distinct i.customer_id)::text as customers,
+        coalesce(sum(r.revenue_minor), 0)::text as revenue,
+        count(*) filter (where r.invoice_id is null)::int as missing
+      from invoices i left join invoice_billed_revenue r on r.invoice_id = i.id
+      where ${billedInvoicesIn(businessId, lo, hi)}
+      group by 1`)) as unknown as Array<{
+        currency: string;
+        customers: string;
+        revenue: string;
+        missing: number;
+      }>,
+  );
+  const opened = (await currenciesBefore(tx, "invoices", businessId, hi)).map((c) => ({
+    currency: c.toUpperCase(),
+  }));
+  const credited = await tx
+    .selectDistinct({ currency: creditNotes.currency })
+    .from(creditNotes)
+    .where(
+      and(
+        eq(creditNotes.businessId, businessId),
+        reportableCustomer(creditNotes.customerId),
+        gte(creditNotes.createdAt, from),
+        lt(creditNotes.createdAt, toExclusive),
+      ),
+    );
+
+  const held = new Set<string>();
+  for (const r of opened) held.add(r.currency);
+  for (const c of credited) held.add(c.currency.toUpperCase());
+  const revenueBy = new Map<string, bigint>();
+  for (const r of billed) revenueBy.set(r.currency, BigInt(r.revenue));
+  for (const note of await creditNoteRevenue(tx, businessId, from, toExclusive)) {
+    for (const sl of note.slices) {
+      revenueBy.set(note.currency, (revenueBy.get(note.currency) ?? 0n) - sl.amountMinor);
+    }
+  }
+  for (const c of revenueBy.keys()) held.add(c);
+
+  const rows: MetricDailyRow[] = [];
+  for (const currency of held) {
+    const customers = n(billed.find((r) => r.currency === currency)?.customers);
+    const base = { dim: "", dimValue: "", currency };
+    rows.push({ measure: "billed_customers", ...base, value: customers });
+    rows.push({
+      measure: "revenue_per_customer",
+      ...base,
+      value: revenueBy.get(currency) ?? 0n,
+      denominator: customers,
+    });
+  }
   return rows;
 }

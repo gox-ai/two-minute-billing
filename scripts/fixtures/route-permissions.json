@@ -2,6 +2,45 @@
   "_comment": "Route permission levels on 2026-10-25, before custom roles. A route's key must keep this legacy level. A new route is added in review as {\"key\": \"<resource:action>\"}.",
   "_changes": "2026-11-03: subscriptions:lifecycle and invoices:collect moved any -> ops; the developer role loses subscription lifecycle and invoice collect/retry.",
   "routes": {
+    "GET /v1/businesses/:biz/retention_rules": {
+      "key": "settings:view"
+    },
+    "POST /v1/businesses/:biz/retention_rules": {
+      "key": "settings:manage"
+    },
+    "POST /v1/businesses/:biz/retention_rules/reorder": {
+      "key": "settings:manage"
+    },
+    "POST /v1/businesses/:biz/retention_rules/preview": {
+      "key": "settings:manage"
+    },
+    "GET /v1/businesses/:biz/retention_rules/:rrl": {
+      "key": "settings:view"
+    },
+    "PATCH /v1/businesses/:biz/retention_rules/:rrl": {
+      "key": "settings:manage"
+    },
+    "DELETE /v1/businesses/:biz/retention_rules/:rrl": {
+      "key": "settings:manage"
+    },
+    "GET /v1/businesses/:biz/subscriptions/:sub/retention_offers": {
+      "key": "subscriptions:view"
+    },
+    "POST /v1/businesses/:biz/subscriptions/:sub/retention_offer": {
+      "key": "subscriptions:manage"
+    },
+    "GET /v1/businesses/:biz/retention_events": {
+      "key": "reports:view"
+    },
+    "GET /v1/businesses/:biz/retention_report": {
+      "key": "reports:view"
+    },
+    "GET /v1/businesses/:biz/retention_comment_themes": {
+      "key": "reports:view"
+    },
+    "POST /v1/businesses/:biz/retention_comment_themes": {
+      "key": "assistant:use"
+    },
     "DELETE /auth/members/:id": "admin",
     "DELETE /v1/businesses/:biz/comments/:id": "ops",
     "DELETE /v1/businesses/:biz/coupon_sets/:set": "manager",
@@ -81,6 +120,12 @@
     "GET /v1/brand_images/capability": "any",
     "GET /v1/businesses": "any",
     "GET /v1/businesses/:biz": "any",
+    "GET /v1/businesses/:biz/setup": {
+      "key": "settings:view"
+    },
+    "PUT /v1/businesses/:biz/setup/hidden": {
+      "exempt": true
+    },
     "GET /v1/businesses/:biz/access": {
       "key": "credits:view"
     },
@@ -901,6 +946,39 @@
     },
     "POST /v1/businesses/:biz/exports/:id/delete": {
       "key": "exports:manage"
+    },
+    "GET /v1/businesses/:biz/emails/unsubscribes": {
+      "key": "emails:view"
+    },
+    "POST /v1/businesses/:biz/retention_rules/preview_session": {
+      "key": "settings:manage"
+    },
+    "GET /v1/businesses/:biz/subscriptions/:sub/cancellation_feedback": {
+      "key": "subscriptions:view"
+    },
+    "GET /v1/businesses/:biz/winback_offers": {
+      "key": "settings:view"
+    },
+    "POST /v1/businesses/:biz/winback_offers": {
+      "key": "settings:manage"
+    },
+    "POST /v1/businesses/:biz/winback_offers/reorder": {
+      "key": "settings:manage"
+    },
+    "GET /v1/businesses/:biz/winback_offers/:wbo": {
+      "key": "settings:view"
+    },
+    "PATCH /v1/businesses/:biz/winback_offers/:wbo": {
+      "key": "settings:manage"
+    },
+    "DELETE /v1/businesses/:biz/winback_offers/:wbo": {
+      "key": "settings:manage"
+    },
+    "GET /v1/businesses/:biz/customers/:cus/winback_offer": {
+      "key": "customers:view"
+    },
+    "GET /v1/businesses/:biz/winback_report": {
+      "key": "reports:view"
     }
   }
 }

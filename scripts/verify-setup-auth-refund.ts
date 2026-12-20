@@ -258,6 +258,47 @@ async function main() {
     row?.outcome === "ignored" && row?.normalized != null,
   );
 
+  // A2s: Stripe sends its capture 1–7 s before our charge row commits. Its tagged, unbooked
+  // capture waits like RazorPay's; past the wait it still alerts. No business is passed, so
+  // the ownership tag on the event is used as is and no gateway is asked.
+  const stripeCapture = (ageMs: number) => {
+    const id = uniq();
+    return {
+      providerEventId: `evt_sar_${id}`,
+      type: "charge.succeeded" as const,
+      occurredAt: new Date(Date.now() - ageMs),
+      providerChargeId: `pi_sar_${id}`,
+      ownership: "ours" as const,
+      ownershipRef: `pi_sar_${id}`,
+      providerObjectCreatedAt: new Date(Date.now() - ageMs),
+      raw: {},
+    };
+  };
+  const sYoung = stripeCapture(2_000);
+  at = mark();
+  const r2s = await handleProviderEvent("stripe", sYoung);
+  const [sYoungRow] = await systemDb
+    .select()
+    .from(providerEvents)
+    .where(eq(providerEvents.providerEventId, sYoung.providerEventId));
+  ok(
+    `a young unbooked Stripe capture of ours is retried (${r2s}, outcome=${sYoungRow?.outcome})`,
+    r2s === "error" && sYoungRow?.outcome === "error",
+  );
+  ok(
+    "…logged at info as own_charge_not_booked_yet",
+    logged(at, "own_charge_not_booked_yet", "info"),
+  );
+  ok("…with no error-level line at all", !lines.slice(at).some((l) => l.startsWith("error ")));
+  const sLost = stripeCapture(20 * 60_000);
+  at = mark();
+  const r2t = await handleProviderEvent("stripe", sLost);
+  ok(`a Stripe capture of ours unbooked past the wait is ignored (${r2t})`, r2t === "ignored");
+  ok(
+    "…and logs unmatched_capture_ours_unattributed at error",
+    logged(at, "unmatched_capture_ours_unattributed", "error"),
+  );
+
   // A3: a vault setup's auth amount (order tagged with our customer id).
   const setup = gatewayCapture(customer.publicId, 100);
   at = mark();

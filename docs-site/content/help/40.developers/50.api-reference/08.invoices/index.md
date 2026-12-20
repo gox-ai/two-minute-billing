@@ -1,5 +1,5 @@
 ---
-title: "Invoices"
+title: "Invoices API"
 description: "An invoice is money owed, and its history is append-only — which is why there are three different ways to end one and they are not alternatives."
 seo:
   title: "Invoices API reference"

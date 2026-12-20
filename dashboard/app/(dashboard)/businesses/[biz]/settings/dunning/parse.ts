@@ -143,7 +143,11 @@ export function parseDunningForm(
         // Anything unrecognised reads as `fixed`, matching `resolveDunningConfig`.
         mode: str("dunning_mode") === "smart" ? "smart" : "fixed",
         ...(days.length ? { retries: days.map((after_days) => ({ after_days })) } : {}),
-        final_action: { invoice: inv, subscription: subAction },
+        final_action: {
+          invoice: inv,
+          subscription: subAction,
+          on_late_payment: str("on_late_payment") === "restore" ? "restore" : "keep",
+        },
         retries_by_method: byMethod,
         adaptive_cadence: cadence,
         skip_retries_for_hard_failures: on("skip_retries_for_hard_failures"),

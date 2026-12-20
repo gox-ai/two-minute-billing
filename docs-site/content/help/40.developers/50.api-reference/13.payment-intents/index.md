@@ -1,5 +1,5 @@
 ---
-title: "Payment Intents"
+title: "Payment Intents API"
 description: "A payment intent is a CONTAINER of attempts at a gateway, for one of two purposes."
 seo:
   title: "Payment Intents API reference"

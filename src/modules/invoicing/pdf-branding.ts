@@ -28,6 +28,39 @@ const FONT_DIR = path.join(import.meta.dirname, "assets");
 const FONT_REGULAR = path.join(FONT_DIR, "NotoSans-Regular.ttf");
 const FONT_BOLD = path.join(FONT_DIR, "NotoSans-Bold.ttf");
 
+/** The pdfkit internals {@link sharedFaces} relies on. Absent ones fall back to per-document. */
+interface PdfkitFontInternals {
+  _font?: { font?: unknown; constructor?: unknown };
+  _fontFamilies?: Record<string, unknown>;
+  _fontCount?: number;
+}
+type EmbeddedFontCtor = new (doc: PDFKit.PDFDocument, face: unknown, id: string) => unknown;
+
+/**
+ * Parsed faces shared by every document in the process.
+ *
+ * pdfkit parses a registered font afresh per document, and the first layout on a fresh face
+ * decodes Noto's GSUB/GPOS tables: ~75 of the ~90 ms an invoice took, all synchronous on the
+ * event loop. Each document still gets its own EmbeddedFont (subset, widths, layout cache),
+ * so the bytes are unchanged; only the read-only face is reused.
+ */
+let faces: { Embedded: EmbeddedFontCtor; body: unknown; bold: unknown } | null | undefined;
+function sharedFaces(): typeof faces {
+  if (faces !== undefined) return faces;
+  try {
+    const probe = new PDFDocument({ autoFirstPage: false }) as unknown as PDFKit.PDFDocument &
+      PdfkitFontInternals;
+    const body = probe.font(FONT_REGULAR) && probe._font?.font;
+    const Embedded = probe._font?.constructor as EmbeddedFontCtor | undefined;
+    const bold = probe.font(FONT_BOLD) && probe._font?.font;
+    faces = body && bold && typeof Embedded === "function" ? { Embedded, body, bold } : null;
+  } catch {
+    faces = null;
+  }
+  if (!faces) log.warn("pdfkit internals moved — fonts are parsed per document (slow)");
+  return faces;
+}
+
 /**
  * A new A4 document with 'Body'/'Bold' registered, and the promise of its bytes.
  * compress:false keeps content streams human-inspectable (support/debugging).
@@ -36,6 +69,21 @@ export function openDocumentPdf(): { pdf: PDFKit.PDFDocument; done: Promise<Buff
   const pdf = new PDFDocument({ size: "A4", margin: 40, compress: false });
   pdf.registerFont("Body", FONT_REGULAR);
   pdf.registerFont("Bold", FONT_BOLD);
+  const shared = sharedFaces();
+  const internals = pdf as unknown as PdfkitFontInternals;
+  if (shared && internals._fontFamilies && typeof internals._fontCount === "number") {
+    // `font("Body")` finds these by name before it would open the file.
+    internals._fontFamilies.Body = new shared.Embedded(
+      pdf,
+      shared.body,
+      `F${++internals._fontCount}`,
+    );
+    internals._fontFamilies.Bold = new shared.Embedded(
+      pdf,
+      shared.bold,
+      `F${++internals._fontCount}`,
+    );
+  }
   const chunks: Buffer[] = [];
   pdf.on("data", (c: Buffer) => chunks.push(c));
   const done = new Promise<Buffer>((resolve, reject) => {

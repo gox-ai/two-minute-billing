@@ -17,7 +17,7 @@
 import { writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { openapiDocument } from "@/api/openapi";
+import { publicOpenapiDocument as openapiDocument } from "@/api/openapi";
 import { emitSchemaDts } from "./lib/emit-schema-dts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");

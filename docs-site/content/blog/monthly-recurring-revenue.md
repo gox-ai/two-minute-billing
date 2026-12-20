@@ -3,11 +3,13 @@ title: "Monthly recurring revenue (MRR): what it is and how to calculate it"
 seoTitle: "Monthly recurring revenue (MRR) formula"
 description: "Monthly recurring revenue (MRR) is what customers have committed to pay each month. Learn the formula, what to leave out, and how to handle annual plans."
 date: "2026-10-15"
+updated: "2026-12-12"
 category: Revenue metrics
 type: Guide
 draft: false
 related:
   - what-is-dunning
+  - net-revenue-retention
 cover:
   tone: growth
   coverTitle: "Monthly recurring revenue"
@@ -30,19 +32,19 @@ bridge:
 sources:
   - title: "US SEC, Release 33-10751, Commission Guidance on MD&A of Key Performance Indicators and Metrics (effective February 25, 2020)"
     url: "https://www.sec.gov/files/rules/interp/2020/33-10751.pdf"
-    checked: "2026-11-02"
+    checked: "2026-12-12"
   - title: "US SEC, Corporation Finance staff interpretations, Non-GAAP Financial Measures (Question 100.04)"
     url: "https://www.sec.gov/rules-regulations/staff-guidance/corporation-finance-interpretations/non-gaap-financial-measures"
-    checked: "2026-11-02"
+    checked: "2026-12-12"
   - title: "FASB, Accounting Standards Update 2014-09, Revenue from Contracts with Customers (Topic 606), Section A"
     url: "https://storage.fasb.org/ASU%202014-09_Section%20A.pdf"
-    checked: "2026-11-02"
+    checked: "2026-12-12"
   - title: "IFRS Foundation, IFRS 15 Revenue from Contracts with Customers"
     url: "https://www.ifrs.org/issued-standards/list-of-standards/ifrs-15-revenue-from-contracts-with-customers/"
-    checked: "2026-11-02"
+    checked: "2026-12-12"
   - title: "American Heritage Dictionary, recur"
     url: "https://ahdictionary.com/word/search.html?q=recur"
-    checked: "2026-11-02"
+    checked: "2026-12-12"
 ---
 
 Monthly recurring revenue (MRR) is the amount your customers have committed to pay you every month for their subscriptions. To calculate it, convert each active subscription's recurring price to a monthly figure and add them up. Usage charges, one-time fees, tax, trials and paused subscriptions stay out.
@@ -139,7 +141,7 @@ Together they explain every change between two months. If the numbers do not add
 
 Net new MRR is the ending figure minus the starting one: $849.00.
 
-**A prorated charge is not expansion MRR.** A customer moves from a $49 plan to a $99 plan halfway through a 30-day month. They pay a one-time prorated charge of $25.00 for the rest of the month ($50 × 15 ÷ 30). Expansion MRR is $50.00, the change in the monthly price. The $25.00 is a one-time charge and stays out of MRR.
+**A prorated charge is not expansion MRR.** A customer moves from a $49 plan to a $99 plan halfway through a 30-day month. They pay a one-time [prorated charge](/guides/prorated-billing) of $25.00 for the rest of the month ($50 × 15 ÷ 30). Expansion MRR is $50.00, the change in the monthly price. The $25.00 is a one-time charge and stays out of MRR.
 
 **A pause is not churn.** A paused subscription leaves MRR while paused, but the customer has not left. Count it apart from churn, so a pause does not make churn look worse than it is.
 
@@ -162,6 +164,10 @@ Two kinds of agreed changes make the two numbers differ:
 Looking ahead, CMRR also drops a subscription with a fixed number of billing cycles after its last cycle, even though no one cancelled it.
 
 Watch the gap between the two. CMRR shows you a loss the day the customer tells you about it, often weeks before it reaches MRR. That is the time to talk to the customer.
+
+### Is it "recurring" or "reoccurring" revenue?
+
+The term is recurring revenue. "Recur" means to happen again or repeatedly, which is what a subscription charge does. "Reoccurring" is a real word, but finance and accounting writing uses "recurring" for this metric, so search, reports and investors all use MRR for "monthly recurring revenue".
 
 ## Is MRR the same as ARR?
 
@@ -204,3 +210,32 @@ Not at once. A subscription whose renewal charge failed is still active while yo
 ## How do you calculate MRR in more than one currency?
 
 Never add euros to dollars. Report MRR in each currency, and if you want one total, convert at a stated exchange rate on a stated date. Otherwise a change in the exchange rate looks like a change in your business.
+
+Here is an example with made-up rates. A business has MRR in two currencies, and reports one total in US dollars at the rate on the last day of each month:
+
+| | October 31 | November 30 |
+|---|---|---|
+| MRR in US dollars | $6,000.00 | $6,000.00 |
+| MRR in euros | €4,000.00 | €4,000.00 |
+| Exchange rate used | €1 = $1.10 | €1 = $1.05 |
+| Euro MRR in dollars | $4,400.00 | $4,200.00 |
+| **Total MRR in dollars** | **$10,400.00** | **$10,200.00** |
+
+No customer changed anything in November, but total MRR fell by $200. That fall is the exchange rate, not churn. Two ways to keep it out of your growth figures:
+
+- **Hold the rate fixed** for the year, for example the rate on January 1, and convert every month at that rate. Month-to-month changes are then real changes in the business.
+- **Report the exchange effect on its own line**, next to new, expansion, contraction and churn, so the movements still add up from the starting MRR to the ending MRR.
+
+Whichever you choose, write it in your MRR definition, and use the same rule for NRR and churn.
+
+## What is a good MRR for a startup?
+
+There is no good MRR in dollars, because it depends on your price, your market and how long you have been selling. What matters more is the direction and the mix of changes. Three questions tell you more than the total:
+
+- **Is net new MRR growing month after month?** Steady growth from a small base is a better sign than one large contract.
+- **How much of the change is churn?** Look at gross revenue retention next to your new MRR. A business that adds $2,000 of new MRR and loses $1,500 a month grows by only $500, and most of its sales effort goes to replacing what it lost.
+- **Do existing customers pay more over time?** [Net revenue retention](/blog/net-revenue-retention) answers that. Above 100%, your existing customers grow your MRR on their own.
+
+## Where do you see MRR without a spreadsheet?
+
+A billing system that holds every subscription can calculate MRR with these rules and file every change by its reason. [Two Minute Billing's reports](/product/reporting) show MRR, its movements by reason, and retention from the same history.

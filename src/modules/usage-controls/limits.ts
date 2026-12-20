@@ -3,6 +3,7 @@
  * the access-check evaluator (hard limits), reached states (once per limit, subject and
  * interval) and tiers reached from lifetime paid (never demoted).
  */
+import { inSnapshotScope } from "@/platform/snapshot-memo";
 import { countsAsUsage } from "@/modules/metering/usage-sql";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Tx } from "@/platform/db";
@@ -853,17 +854,27 @@ export async function loadCustomerLimits(
   rows: SpendLimit[];
   tiers: Map<string, { tier: SpendLimitTier; reachedAt: Date } | null>;
 }> {
-  const rows = await tx
-    .select()
-    .from(spendLimits)
-    .where(
-      and(
-        eq(spendLimits.customerId, customerId),
-        eq(spendLimits.active, true),
-        opts.mode ? eq(spendLimits.mode, opts.mode) : undefined,
-        opts.currency ? eq(spendLimits.currency, opts.currency) : undefined,
-      ),
-    );
+  const readRows = () =>
+    tx
+      .select()
+      .from(spendLimits)
+      .where(
+        and(
+          eq(spendLimits.customerId, customerId),
+          eq(spendLimits.active, true),
+          opts.mode ? eq(spendLimits.mode, opts.mode) : undefined,
+          opts.currency ? eq(spendLimits.currency, opts.currency) : undefined,
+        ),
+      );
+  // One currency asked for: its tier does not wait on the rows (one round trip in a check).
+  if (inSnapshotScope() && opts.currency && (!opts.mode || opts.mode === "hard")) {
+    const [rows, tier] = await Promise.all([
+      readRows(),
+      reachedTier(tx, customerId, opts.currency),
+    ]);
+    return { rows, tiers: new Map([[opts.currency, tier]]) };
+  }
+  const rows = await readRows();
   const tiers = new Map<string, { tier: SpendLimitTier; reachedAt: Date } | null>();
   if (!opts.mode || opts.mode === "hard") {
     const currencies = opts.currency ? [opts.currency] : [...new Set(rows.map((r) => r.currency))];

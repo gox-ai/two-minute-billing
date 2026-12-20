@@ -125,6 +125,16 @@
   pointer-events: none;
 }
 
+/* The cancel flow's offer card: a light tint of the business's colour (--solid), so it
+   suits any brand; the text on it stays the foreground colour for contrast. */
+.sf-offer-card {
+  background: color-mix(in oklab, var(--solid) 7%, var(--card));
+  border: 1px solid color-mix(in oklab, var(--solid) 24%, var(--border));
+}
+.sf-offer-icon {
+  color: var(--solid);
+}
+
 /* The cancel flow's offers pop in. */
 .sf-offers {
   animation: r2-pop var(--dur) var(--ease-spring) backwards;

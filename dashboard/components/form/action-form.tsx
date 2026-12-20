@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import type { ActionResult } from "@/lib/action-result";
 import { cn } from "@/lib/utils";
+import { useStepUp } from "@/components/account/step-up";
 
 type FormAction = (prev: ActionResult | null, formData: FormData) => Promise<ActionResult>;
 
@@ -145,6 +146,7 @@ export function ActionForm({
   formRef?: React.RefObject<HTMLFormElement | null>;
 }) {
   const router = useRouter();
+  const { ask: askStepUp } = useStepUp();
   const internalFormRef = React.useRef<HTMLFormElement>(null);
   const formRef = externalFormRef ?? internalFormRef;
   // Toast as soon as the action returns, not from an effect: the action's own refresh
@@ -157,7 +159,11 @@ export function ActionForm({
     const form = formRef.current;
     if (form) form.dataset[SAVE_OUTCOME] = result.ok ? "saved" : "refused";
     refused.current = result.ok ? null : formData;
-    notify(result, formRef.current, router.push);
+    // The API wants the person to confirm who they are: ask, then send the same form again.
+    // The refused save kept its edits (see `SAVE_OUTCOME`), so the resubmit posts them.
+    if (!result.ok && result.code === "step_up_required" && askStepUp)
+      askStepUp(async () => formRef.current?.requestSubmit());
+    else notify(result, formRef.current, router.push);
     return result;
   };
   React.useEffect(() => {

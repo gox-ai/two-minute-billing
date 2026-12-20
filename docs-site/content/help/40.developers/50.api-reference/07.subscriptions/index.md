@@ -1,5 +1,5 @@
 ---
-title: "Subscriptions"
+title: "Subscriptions API"
 description: "The engine owns subscription state."
 seo:
   title: "Subscriptions API reference"

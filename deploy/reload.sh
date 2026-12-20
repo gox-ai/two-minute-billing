@@ -110,6 +110,14 @@ START_TS=$(date +%s)
 # ── pm2 helpers ──────────────────────────────────────────────────────────────────
 # `pm2 jlist` can be preceded by a daemon-spawn banner on stdout, so parse from the
 # first '[' rather than trusting the whole stream to be JSON.
+daemon_pid_now() { cat "${PM2_HOME:-$HOME/.pm2}/pm2.pid" 2>/dev/null || true; }
+# True when the daemon read at preflight is no longer the one running.
+daemon_restarted() {
+  [ -n "${DAEMON_PID_BEFORE:-}" ] || return 1
+  local now; now=$(daemon_pid_now)
+  [ -n "$now" ] && [ "$now" != "$DAEMON_PID_BEFORE" ]
+}
+
 pm2_snapshot() {
   pm2 jlist 2>/dev/null | node -e '
     let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
@@ -244,6 +252,10 @@ if [ -n "$daemon_pid" ] && ! grep -q "pm2-$(id -un)\.service" "/proc/$daemon_pid
   warn "the pm2 daemon is not running under pm2-$(id -un).service — a reboot brings no app back. See deploy/README.md § 7."
 fi
 SNAP_BEFORE=$(pm2_snapshot) || die "could not read the pm2 process list"
+# Read again at the end: a daemon that restarts mid-deploy stops EVERY app at once, which the
+# per-app checks below can only see as renumbered ids, and a kernel OOM kill is the usual cause.
+DAEMON_PID_BEFORE=$daemon_pid
+OOM_KILLS_BEFORE=$(awk '$1 == "oom_kill" {print $2}' /proc/vmstat 2>/dev/null || true)
 # 2026-10-22: the API's recorded node had been deleted, so its reload started nothing.
 require_live_node deploy/pm2 "$API" "$DASH" "$DASH_B" "$WORKER" || die "a pm2 app points at a deleted node — repair it as shown above"
 MISSING=()
@@ -697,7 +709,13 @@ fi
 if [ "$PROBING" = 1 ]; then
   probe_stop
   step "Downtime seen by callers during the reload"
-  probe_report || warn "requests failed during the reload (above). The API needs cluster mode and the dashboard its standby + nginx upstream: deploy/README.md § Zero-downtime reloads."
+  if ! probe_report; then
+    if daemon_restarted; then
+      warn "requests failed during the reload (above) because the pm2 daemon RESTARTED mid-deploy and stopped every app — not the rolling reload. See the daemon warning below."
+    else
+      warn "requests failed during the reload (above). The API needs cluster mode and the dashboard its standby + nginx upstream: deploy/README.md § Zero-downtime reloads."
+    fi
+  fi
 fi
 
 if [ "$RELOAD_WORKER" = 1 ]; then
@@ -716,6 +734,13 @@ fi
 
 # ── prove the invariants rather than assume them ─────────────────────────────────
 step "Verify"
+if daemon_restarted; then
+  warn "the pm2 daemon RESTARTED during this deploy (pid $DAEMON_PID_BEFORE → $(daemon_pid_now)): every app, the API and the billing clock included, stopped at once and was resurrected — that is what renumbers pm2 ids. Usually systemd stopping the unit after a kernel OOM kill: deploy/README.md § Memory during a deploy."
+fi
+oom_now=$(awk '$1 == "oom_kill" {print $2}' /proc/vmstat 2>/dev/null || true)
+if [ -n "$OOM_KILLS_BEFORE" ] && [ -n "$oom_now" ] && [ "$oom_now" -gt "$OOM_KILLS_BEFORE" ]; then
+  warn "the kernel killed $((oom_now - OOM_KILLS_BEFORE)) process(es) for memory during this deploy (the build is the peak). See deploy/README.md § Memory during a deploy."
+fi
 SNAP_AFTER=$(pm2_snapshot)
 for app in "$API" "$DASH" "$DASH_B" "$WORKER"; do
   before_ids=$(snap_ids "$SNAP_BEFORE" "$app");  after_ids=$(snap_ids "$SNAP_AFTER" "$app")

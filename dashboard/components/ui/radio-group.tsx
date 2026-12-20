@@ -67,6 +67,7 @@ function RadioOption({
   label,
   hint,
   icon,
+  iconEnd = false,
   disabled,
   card,
   className,
@@ -76,6 +77,8 @@ function RadioOption({
   hint?: React.ReactNode;
   /** Decorative glyph between the radio and the label. */
   icon?: React.ReactNode;
+  /** Put the icon at the row's end (a payment mark), not between the radio and the label. */
+  iconEnd?: boolean;
   disabled?: boolean;
   /** A bordered card; a click anywhere on it selects the option. */
   card?: boolean;
@@ -86,7 +89,11 @@ function RadioOption({
     <div
       className={cn(
         "grid items-start gap-x-3 gap-y-1",
-        icon ? "grid-cols-[1rem_auto_1fr]" : "grid-cols-[1rem_1fr]",
+        icon
+          ? iconEnd
+            ? "grid-cols-[1rem_1fr_auto]"
+            : "grid-cols-[1rem_auto_1fr]"
+          : "grid-cols-[1rem_1fr]",
         card &&
           "relative rounded-xl border bg-card p-4 transition-colors has-data-[state=checked]:border-primary has-data-[state=checked]:shadow-[inset_0_0_0_1px_var(--primary)]",
         className,
@@ -96,10 +103,16 @@ function RadioOption({
         id={id}
         value={value}
         disabled={disabled}
-        className={cn(icon ? "row-span-2 self-center" : "mt-0.5")}
+        className={cn(icon && !iconEnd ? "row-span-2 self-center" : "mt-0.5")}
       />
       {icon ? (
-        <span className={cn("row-span-2 self-center", disabled ? "opacity-50" : undefined)}>
+        <span
+          className={cn(
+            "row-span-2 self-center",
+            iconEnd && "col-start-3 row-start-1",
+            disabled ? "opacity-50" : undefined,
+          )}
+        >
           {icon}
         </span>
       ) : null}
@@ -117,7 +130,7 @@ function RadioOption({
         <p
           className={cn(
             "text-xs text-muted-foreground",
-            icon ? "col-start-3" : "col-start-2",
+            icon && !iconEnd ? "col-start-3" : "col-start-2",
             disabled && "opacity-50",
           )}
         >

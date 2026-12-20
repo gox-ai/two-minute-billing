@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  boolean,
   char,
   index,
   integer,
@@ -60,6 +61,14 @@ export const storefrontVisits = pgTable(
     engagedMs: bigint("engaged_ms", { mode: "number" }).notNull().default(0),
     /** Visible time per checkout step or portal section: `{ "details": 41200, … }`. */
     stepMs: jsonb("step_ms").$type<Record<string, number>>().notNull().default({}),
+    /** Checkout: times the buyer entered each field, by field name (`CHECKOUT_FIELDS`). */
+    fieldFocus: jsonb("field_focus").$type<Record<string, number>>().notNull().default({}),
+    /** Checkout: times each field was shown as wrong. */
+    fieldErrors: jsonb("field_errors").$type<Record<string, number>>().notNull().default({}),
+    /** Checkout: the last field entered. Where a buyer who left stopped. */
+    lastField: text("last_field"),
+    /** The page ran inside a frame (a business's pop-over or inline embed). Null: not reported. */
+    framed: boolean("framed"),
     pdfDownloads: integer("pdf_downloads").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),

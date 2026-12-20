@@ -32,7 +32,7 @@
  * pure-rule + id-only-loader pair as `netTermDaysFrom` / `resolveNetTermDays`.
  */
 import { and, eq } from "drizzle-orm";
-import { withTenant } from "@/platform/db";
+import { withTenantTx, type Tx } from "@/platform/db";
 import { businesses, subscriptions } from "@db/schema";
 
 /**
@@ -282,8 +282,10 @@ export async function loadCreditApplicationLimits(input: {
   businessId: string;
   subscriptionId?: string | null;
   invoiceClass?: InvoiceClass;
+  /** The caller's open transaction (same organization), so this does not take a second connection. */
+  tx?: Tx;
 }): Promise<CreditApplicationLimits> {
-  return withTenant(input.organizationId, async (tx) => {
+  return withTenantTx(input.organizationId, input.tx, async (tx) => {
     const [biz] = await tx
       .select({ creditsFlexibility: businesses.creditsFlexibility })
       .from(businesses)

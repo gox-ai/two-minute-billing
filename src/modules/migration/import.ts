@@ -1,10 +1,11 @@
-import { and, eq, isNull, ne, sql } from "drizzle-orm";
-import { withTenant } from "@/platform/db";
+import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { withTenant, type Tx } from "@/platform/db";
+import { withRunMemo } from "@/platform/run-memo";
 import { assertTestBusinessRoom } from "@/modules/tenancy/test-limits";
 import { recordExchangeRateObservations } from "@/platform/fx/history";
 import { publicId } from "@/platform/ids";
 // Used by the gateway-accounts import block (GATEWAY_ACCOUNT_IMPORT_ENABLED, below).
-import { pinnedGatewayAccountId } from "@/platform/config";
+import { config, pinnedGatewayAccountId } from "@/platform/config";
 import { encryptCredentials } from "@/platform/secrets";
 import { internationalCurrencies } from "@/modules/gateway/service";
 import { enterEventContext } from "@/platform/event-context";
@@ -21,7 +22,11 @@ import {
   type AttachedItemConfig,
 } from "@/modules/catalog/service";
 import { snapshotPrice, isOverridable } from "@/modules/catalog/pricing";
-import { createCustomer, changeBillingDate } from "@/modules/customers/service";
+import {
+  createCustomer,
+  createCustomersBatch,
+  changeBillingDate,
+} from "@/modules/customers/service";
 import { createDefinition, listDefinitions } from "@/modules/custom-fields/service";
 import { listTaxRegions } from "@/modules/tax/service";
 import { createCoupon } from "@/modules/coupons/service";
@@ -679,12 +684,22 @@ const EMPTY_CATALOG: SourceCatalog = {
   differentialPrices: [],
 };
 
-export async function importFromSource(input: {
+/** Source ids per import-record prefetch query. */
+const PREFETCH_CHUNK = 1000;
+
+type ImportInput = {
   organizationId: string;
   businessId: string;
   source: MigrationSource;
   options?: ImportOptions;
-}): Promise<ImportResult> {
+};
+
+/** One run: business limits and custom-field definitions are read once per run (run-memo). */
+export async function importFromSource(input: ImportInput): Promise<ImportResult> {
+  return withRunMemo(() => runImport(input));
+}
+
+async function runImport(input: ImportInput): Promise<ImportResult> {
   const { organizationId, businessId, source } = input;
   const opts = input.options ?? {};
   // Stamp everything the importer emits as source='migration' (EV-2). Safe here:
@@ -817,7 +832,40 @@ export async function importFromSource(input: {
 
   // --- idempotency helpers ---------------------------------------------------
 
-  function findImport(sourceType: string, sourceId: string): Promise<string | null> {
+  // Import records this run has read or written: target id, or null = known absent.
+  // One run per business at a time (bulk import refuses a second), so a prefetched
+  // absence stays true until this run records the row.
+  const knownImports = new Map<string, string | null>();
+  const chunkRows = config.IMPORT_CHUNK_ROWS;
+  const importKey = (sourceType: string, sourceId: string) => `${sourceType}\u0000${sourceId}`;
+
+  /** Load the import records for many source ids, one query per chunk. */
+  async function prefetchImports(sourceType: string, sourceIds: Iterable<string>): Promise<void> {
+    const ids = [...new Set(sourceIds)].filter(
+      (id) => !knownImports.has(importKey(sourceType, id)),
+    );
+    for (let i = 0; i < ids.length; i += PREFETCH_CHUNK) {
+      const chunk = ids.slice(i, i + PREFETCH_CHUNK);
+      const rows = await withTenant(organizationId, (tx) =>
+        tx
+          .select({ sourceId: importRecords.sourceId, targetId: importRecords.targetId })
+          .from(importRecords)
+          .where(
+            and(
+              eq(importRecords.source, source.name),
+              eq(importRecords.sourceType, sourceType),
+              inArray(importRecords.sourceId, chunk),
+            ),
+          ),
+      );
+      for (const id of chunk) knownImports.set(importKey(sourceType, id), null);
+      for (const r of rows) knownImports.set(importKey(sourceType, r.sourceId), r.targetId);
+    }
+  }
+
+  async function findImport(sourceType: string, sourceId: string): Promise<string | null> {
+    const known = knownImports.get(importKey(sourceType, sourceId));
+    if (known !== undefined) return known;
     return withTenant(organizationId, async (tx) => {
       const [row] = await tx
         .select({ targetId: importRecords.targetId })
@@ -834,24 +882,30 @@ export async function importFromSource(input: {
     });
   }
 
-  function recordImport(input2: {
+  type ImportRecordInput = {
     sourceType: string;
     sourceId: string;
     targetType: string;
     targetId: string;
-  }): Promise<void> {
-    return withTenant(organizationId, async (tx) => {
-      await tx.insert(importRecords).values({
-        organizationId,
-        businessId,
-        source: source.name,
-        sourceType: input2.sourceType,
-        sourceId: input2.sourceId,
-        targetType: input2.targetType,
-        targetId: input2.targetId,
-        runId: opts.runId ?? null,
-      });
+  };
+
+  /** Write the import record on the caller's tx, so it commits with the row it maps. */
+  async function recordImportTx(tx: Tx, input2: ImportRecordInput): Promise<void> {
+    await tx.insert(importRecords).values({
+      organizationId,
+      businessId,
+      source: source.name,
+      sourceType: input2.sourceType,
+      sourceId: input2.sourceId,
+      targetType: input2.targetType,
+      targetId: input2.targetId,
+      runId: opts.runId ?? null,
     });
+  }
+
+  async function recordImport(input2: ImportRecordInput): Promise<void> {
+    await withTenant(organizationId, (tx) => recordImportTx(tx, input2));
+    knownImports.set(importKey(input2.sourceType, input2.sourceId), input2.targetId);
   }
 
   /**
@@ -862,7 +916,8 @@ export async function importFromSource(input: {
     key: string,
     sourceType: string,
     sourceId: string,
-    create: () => Promise<{ targetType: string; targetId: string } | "skip">,
+    // `recorded: true` = create already wrote the import record in its own transaction.
+    create: () => Promise<{ targetType: string; targetId: string; recorded?: true } | "skip">,
   ): Promise<{ existing: string | null; created: string | null }> {
     try {
       const existing = await findImport(sourceType, sourceId);
@@ -877,7 +932,8 @@ export async function importFromSource(input: {
         await opts.onRecord?.({ sourceType, sourceId, outcome: "skipped" });
         return { existing: null, created: null };
       }
-      await recordImport({ sourceType, sourceId, ...out });
+      if (out.recorded) knownImports.set(importKey(sourceType, sourceId), out.targetId);
+      else await recordImport({ sourceType, sourceId, ...out });
       count(key).created++;
       await opts.onRecord?.({ sourceType, sourceId, outcome: "created", targetId: out.targetId });
       return { existing: null, created: out.targetId };
@@ -907,16 +963,20 @@ export async function importFromSource(input: {
    * Carry the SOURCE's created/updated timestamps onto a row that was written
    * through a create* service.
    *
-   * Rows we insert directly take their timestamps inline; these can't — the
-   * public services stamp `now()` and deliberately expose no createdAt input
-   * (an API caller must not be able to forge history). So migration corrects it
-   * afterwards: an imported customer has to read as created when the source
-   * created it, not when the import ran. One extra UPDATE per row is a fine
-   * price on a one-shot batch job.
+   * Rows we insert directly take their timestamps inline; catalog rows can't —
+   * the public services stamp `now()` and expose no createdAt input (an API
+   * caller must not be able to forge history), so they are corrected afterwards.
+   * Customers take them on insert through createCustomer's internal argument and
+   * need this only after a later write to the row.
    *
    * Whichever timestamp the source omits mirrors the other; if it reports
    * neither, the row keeps its import time.
    */
+  const sourceStamps = (src: { createdAt?: Date; updatedAt?: Date }) => {
+    const createdAt = src.createdAt ?? src.updatedAt;
+    const updatedAt = src.updatedAt ?? src.createdAt;
+    return createdAt && updatedAt ? { createdAt, updatedAt } : undefined;
+  };
   const backdate = async (
     table:
       | typeof productGroups
@@ -927,11 +987,10 @@ export async function importFromSource(input: {
     id: string,
     src: { createdAt?: Date; updatedAt?: Date },
   ) => {
-    const createdAt = src.createdAt ?? src.updatedAt;
-    const updatedAt = src.updatedAt ?? src.createdAt;
-    if (!createdAt || !updatedAt) return;
+    const stamps = sourceStamps(src);
+    if (!stamps) return;
     await withTenant(organizationId, async (tx) => {
-      await tx.update(table).set({ createdAt, updatedAt }).where(eq(table.id, id));
+      await tx.update(table).set(stamps).where(eq(table.id, id));
     });
   };
 
@@ -1680,60 +1739,159 @@ export async function importFromSource(input: {
       ownRegistrationCountries.add(d.region.country.toUpperCase());
   }
 
-  for (const c of sourceCustomers) {
+  await prefetchImports(
+    "customer",
+    sourceCustomers.map((c) => c.sourceId),
+  );
+  await prefetchImports(
+    "contact",
+    sourceCustomers.flatMap((c) =>
+      (c.contacts ?? []).map((ct) => ct.sourceId ?? `${c.sourceId}:${ct.email}`),
+    ),
+  );
+  await prefetchImports(
+    "payment_method",
+    sourceCustomers.flatMap((c) =>
+      (c.paymentMethods ?? []).map((pm) => pm.sourceId ?? pm.providerPaymentMethodId),
+    ),
+  );
+  await prefetchImports(
+    "promo_credit",
+    sourceCustomers.flatMap((c) =>
+      (c.promoCreditBalances ?? []).map((b) => `${c.sourceId}:${b.currency.toUpperCase()}`),
+    ),
+  );
+
+  /** The createCustomer input for one source customer. */
+  const customerInput = (
+    c: (typeof sourceCustomers)[number],
+  ): Parameters<typeof createCustomer>[0] => {
     const isOwnRegistration =
       !!c.vatNumber &&
       ownRegistrationCountries.has((c.billingAddress?.country ?? "").toUpperCase());
-    const r = await importOne("customers", "customer", c.sourceId, async () => {
-      const customer = await createCustomer({
-        fillFromPostal: false,
-        organizationId,
-        businessId,
-        // Id-stable migration: carry the source customer id verbatim as the
-        // public id so downstream systems keep matching without a remap.
-        publicId: c.sourceId,
-        email: c.email,
-        firstName: c.firstName,
-        lastName: c.lastName,
-        company: c.company,
-        phone: c.phone,
-        currency: c.currency,
-        locale: c.locale,
-        autoCollection: c.autoCollection,
-        netTermDays: c.netTermDays,
-        invoiceNotes: c.invoiceNotes,
-        taxExempt: c.taxExempt,
-        // Route the source's single field to whichever of our two columns it actually is.
-        vatNumber: isOwnRegistration ? undefined : c.vatNumber,
-        taxRegistrationNumber: isOwnRegistration ? c.vatNumber : undefined,
-        address: c.billingAddress
-          ? {
-              line1: c.billingAddress.line1,
-              line2: c.billingAddress.line2,
-              line3: c.billingAddress.line3,
-              city: c.billingAddress.city,
-              state: c.billingAddress.state,
-              stateCode: c.billingAddress.stateCode,
-              postalCode: c.billingAddress.postalCode,
-              country: c.billingAddress.country,
-              firstName: c.billingAddress.firstName,
-              lastName: c.billingAddress.lastName,
-              company: c.billingAddress.company,
-              phone: c.billingAddress.phone,
-            }
-          : undefined,
-        shippingAddress: c.shippingAddress as Record<string, any> | undefined,
-        metadata: stamp(c.sourceId, c.metadata ?? null),
-        // Imported verbatim: the source's metadata predates this business's rules.
-        metadataRules: "off",
-        customFields: c.customFields ?? undefined,
+    return {
+      fillFromPostal: false,
+      organizationId,
+      businessId,
+      // Id-stable migration: carry the source customer id verbatim as the
+      // public id so downstream systems keep matching without a remap.
+      publicId: c.sourceId,
+      email: c.email,
+      firstName: c.firstName,
+      lastName: c.lastName,
+      company: c.company,
+      phone: c.phone,
+      currency: c.currency,
+      locale: c.locale,
+      autoCollection: c.autoCollection,
+      netTermDays: c.netTermDays,
+      invoiceNotes: c.invoiceNotes,
+      taxExempt: c.taxExempt,
+      // Route the source's single field to whichever of our two columns it actually is.
+      vatNumber: isOwnRegistration ? undefined : c.vatNumber,
+      taxRegistrationNumber: isOwnRegistration ? c.vatNumber : undefined,
+      address: c.billingAddress
+        ? {
+            line1: c.billingAddress.line1,
+            line2: c.billingAddress.line2,
+            line3: c.billingAddress.line3,
+            city: c.billingAddress.city,
+            state: c.billingAddress.state,
+            stateCode: c.billingAddress.stateCode,
+            postalCode: c.billingAddress.postalCode,
+            country: c.billingAddress.country,
+            firstName: c.billingAddress.firstName,
+            lastName: c.billingAddress.lastName,
+            company: c.billingAddress.company,
+            phone: c.billingAddress.phone,
+          }
+        : undefined,
+      shippingAddress: c.shippingAddress as Record<string, any> | undefined,
+      metadata: stamp(c.sourceId, c.metadata ?? null),
+      // Imported verbatim: the source's metadata predates this business's rules.
+      metadataRules: "off",
+      customFields: c.customFields ?? undefined,
+    };
+  };
+
+  // Customers written by a chunk; the loop below finds them here.
+  const chunkCreatedCustomers = new Map<string, string>();
+  if (chunkRows > 1) {
+    const todo = sourceCustomers.filter(
+      (c) => knownImports.get(importKey("customer", c.sourceId)) === null,
+    );
+    const seen = new Set<string>();
+    for (let i = 0; i < todo.length; i += chunkRows) {
+      const chunk = todo.slice(i, i + chunkRows).filter((c) => {
+        if (seen.has(c.sourceId)) return false;
+        seen.add(c.sourceId);
+        return true;
       });
-      customerBySource.set(c.sourceId, customer.id);
-      return { targetType: "customer", targetId: customer.id };
-    });
-    if (r.existing) customerBySource.set(c.sourceId, r.existing);
+      if (chunk.length === 0) continue;
+      try {
+        const created = await withTenant(organizationId, async (tx) => {
+          const made = await createCustomersBatch(
+            chunk.map((c) => ({
+              input: customerInput(c),
+              sourceTimestamps: sourceStamps(c),
+            })),
+            tx,
+          );
+          await tx.insert(importRecords).values(
+            chunk.map((c, n) => ({
+              organizationId,
+              businessId,
+              source: source.name,
+              sourceType: "customer",
+              sourceId: c.sourceId,
+              targetType: "customer",
+              targetId: made[n]!.id,
+              runId: opts.runId ?? null,
+            })),
+          );
+          return made;
+        });
+        for (const [n, c] of chunk.entries()) {
+          chunkCreatedCustomers.set(c.sourceId, created[n]!.id);
+          await markCreated("customers", "customer", c.sourceId, created[n]!.id);
+        }
+      } catch (e) {
+        // Rolled back whole: these rows go through the per-row pass, which isolates a bad one.
+        for (const c of chunk) seen.delete(c.sourceId);
+        log.warn("customer chunk failed; writing its rows one by one", {
+          error: (e as Error).message,
+        });
+      }
+    }
+  }
+
+  for (const c of sourceCustomers) {
+    // One transaction: the customer, its source timestamps and its import record.
+    const batched = chunkCreatedCustomers.get(c.sourceId);
+    const r = batched
+      ? { existing: null, created: batched }
+      : await importOne("customers", "customer", c.sourceId, () =>
+          withTenant(organizationId, async (tx) => {
+            const customer = await createCustomer(customerInput(c), {
+              tx,
+              sourceTimestamps: sourceStamps(c),
+            });
+            await recordImportTx(tx, {
+              sourceType: "customer",
+              sourceId: c.sourceId,
+              targetType: "customer",
+              targetId: customer.id,
+            });
+            return { targetType: "customer", targetId: customer.id, recorded: true as const };
+          }),
+        );
+    const importedCustomer = r.existing ?? r.created;
+    if (importedCustomer) customerBySource.set(c.sourceId, importedCustomer);
     const internalCustomerId = customerBySource.get(c.sourceId);
     if (!internalCustomerId) continue;
+    // A new customer was inserted with the source timestamps; only a later write to
+    // its row needs the backdate below. A re-run re-applies them, as before.
+    let customerRowWritten = !r.created;
 
     // Calendar billing anchor (CUST-5): set only when the source PINNED one.
     // createCustomer has no billingDate param, so this is a follow-up write —
@@ -1749,6 +1907,7 @@ export async function importFromSource(input: {
           return x;
         });
         if (row) {
+          customerRowWritten = true;
           await changeBillingDate(organizationId, businessId, row.publicId, {
             billingDate: c.billingDate,
             billingDateMode: "manually_set",
@@ -1921,6 +2080,7 @@ export async function importFromSource(input: {
     for (const bal of c.promoCreditBalances ?? []) {
       if (bal.amountMinor <= 0) continue;
       const key = `${c.sourceId}:${bal.currency.toUpperCase()}`;
+      customerRowWritten = true;
       await importOne("promo_credits", "promo_credit", key, async () => {
         const customerRow = await withTenant(organizationId, async (tx) => {
           const [x] = await tx
@@ -1938,6 +2098,7 @@ export async function importFromSource(input: {
           amountMinor: bal.amountMinor,
           currency: bal.currency,
           type: "granted",
+          carriedOver: true,
         });
         return { targetType: "wallet_topup", targetId: topup.id };
       });
@@ -1946,7 +2107,7 @@ export async function importFromSource(input: {
     // LAST, after every follow-up write above (billing anchor, contacts, cards,
     // promo credits): each of those UPDATEs the customer or bumps its row, and
     // the source's updated_at has to be what survives.
-    await backdate(customers, internalCustomerId, c);
+    if (customerRowWritten) await backdate(customers, internalCustomerId, c);
   }
   if (source.listNonPortablePaymentMethods) {
     result.nonPortablePaymentMethods = await source.listNonPortablePaymentMethods(
@@ -2020,189 +2181,286 @@ export async function importFromSource(input: {
   // granularity from the source site's billing mode.
   const bizMode = await loadBillingMode(organizationId, businessId);
 
-  for (const s of sourceSubscriptions) {
-    const r = await importOne("subscriptions", "subscription", s.sourceId, async () => {
-      const customerId = customerBySource.get(s.customerSourceId);
-      if (!customerId) throw new Error(`customer ${s.customerSourceId} not in import set`);
-      if (s.items.length === 0) throw new Error("subscription has no items");
+  await prefetchImports(
+    "subscription",
+    sourceSubscriptions.map((s) => s.sourceId),
+  );
+  await prefetchImports(
+    "applied_coupon",
+    sourceSubscriptions.flatMap((s) => [
+      ...(s.appliedCoupons ?? []).map((ac) => `${s.sourceId}:${ac.couponSourceId}`),
+      ...(s.discounts ?? []).map((d) => `${s.sourceId}:discount:${d.sourceId}`),
+    ]),
+  );
 
-      const resolvedItems = s.items.map((it) => {
-        const priceRow = priceRowBySource.get(it.priceSourceId);
-        if (!priceRow) throw new Error(`price ${it.priceSourceId} not in import set`);
-        const catalogAmount = priceRow.amountMinor != null ? Number(priceRow.amountMinor) : null;
-        const override =
-          it.unitPriceMinor != null &&
-          isOverridable(priceRow.model) &&
-          it.unitPriceMinor !== catalogAmount
-            ? it.unitPriceMinor
-            : undefined;
-        return { it, priceRow, override };
-      });
+  type SubscriptionPrep = {
+    values: typeof subscriptions.$inferInsert;
+    items: (subscriptionId: string) => Array<typeof subscriptionItems.$inferInsert>;
+  };
 
-      // A future cancel date is an accepted cancellation the source has not applied yet.
-      const scheduledCancel = s.canceledAt != null && s.canceledAt.getTime() > now.getTime();
-      const { status, cancelAtPeriodEnd } = mapStatus(s.status, scheduledCancel);
-      const recurring = resolvedItems.find(({ priceRow }) => priceRow.type === "recurring");
+  /** Everything one source subscription writes, before any insert. Throws on a bad row. */
+  function prepareSubscription(s: (typeof sourceSubscriptions)[number]): SubscriptionPrep {
+    const customerId = customerBySource.get(s.customerSourceId);
+    if (!customerId) throw new Error(`customer ${s.customerSourceId} not in import set`);
+    if (s.items.length === 0) throw new Error("subscription has no items");
 
-      // Cached MRR from the EFFECTIVE amounts (overrides included), NETTED against
-      // the discounts that permanently restate recurring revenue — `forever`
-      // coupons and unlimited subscription-level discounts alike. Writing the
-      // gross figure here (the bug until 2026-08-07) diverged from every other
-      // path in the engine, all of which go through `recomputeSubscriptionMrr`.
-      const grossMrr = computeSubscriptionMrr(
+    const resolvedItems = s.items.map((it) => {
+      const priceRow = priceRowBySource.get(it.priceSourceId);
+      if (!priceRow) throw new Error(`price ${it.priceSourceId} not in import set`);
+      const catalogAmount = priceRow.amountMinor != null ? Number(priceRow.amountMinor) : null;
+      const override =
+        it.unitPriceMinor != null &&
+        isOverridable(priceRow.model) &&
+        it.unitPriceMinor !== catalogAmount
+          ? it.unitPriceMinor
+          : undefined;
+      return { it, priceRow, override };
+    });
+
+    // A future cancel date is an accepted cancellation the source has not applied yet.
+    const scheduledCancel = s.canceledAt != null && s.canceledAt.getTime() > now.getTime();
+    const { status, cancelAtPeriodEnd } = mapStatus(s.status, scheduledCancel);
+    const recurring = resolvedItems.find(({ priceRow }) => priceRow.type === "recurring");
+
+    // Cached MRR from the EFFECTIVE amounts (overrides included), NETTED against
+    // the discounts that permanently restate recurring revenue — `forever`
+    // coupons and unlimited subscription-level discounts alike. Writing the
+    // gross figure here (the bug until 2026-08-07) diverged from every other
+    // path in the engine, all of which go through `recomputeSubscriptionMrr`.
+    const grossMrr = computeSubscriptionMrr(
+      resolvedItems.map(({ it, priceRow, override }) => ({
+        price: override != null ? { ...priceRow, amountMinor: BigInt(override) } : priceRow,
+        quantity: it.quantity,
+        freeQuantity: it.freeQuantity ?? null,
+      })),
+    );
+    const netMrr = netMrrForDiscounts(
+      grossMrr,
+      discountsForMrr(
+        discountsForImportedMrr(
+          s,
+          couponRowBySource,
+          recurring?.priceRow
+            ? {
+                interval: (recurring.priceRow.interval ?? "month") as DiscountCadence["interval"],
+                intervalCount: recurring.priceRow.intervalCount ?? 1,
+              }
+            : null,
+        ),
+      ),
+      recurring?.priceRow.interval ?? "month",
+      recurring?.priceRow.intervalCount ?? 1,
+    );
+    // A TRIALING subscription stores 0, exactly as `recomputeSubscriptionMrr`
+    // does for one the engine created — a trial counts $0.00 MRR,
+    // and the trial→active conversion in `renewal.ts` restates the real rate.
+    // Importing the plan rate here made an imported book disagree with an
+    // engine-grown one, and inflated the dashboard by the whole trial cohort.
+    const mrr = status === "in_trial" ? 0n : netMrr;
+
+    // A day-anchored (legacy day-based) business keeps its terms on local midnights,
+    // but the source reports a term end INCLUSIVELY — `current_term_end` is the last
+    // second of the final day (…T23:59:59), where we store the EXCLUSIVE next
+    // boundary (…T00:00 of the following day; all the period arithmetic depends on
+    // `next_period_start === current_period_end`). Imported verbatim it landed a
+    // second short of midnight, so the timeline read "Next billing on 03-Aug-2027
+    // 23:59" where it should read 04-Aug-2027 00:00 — and every later renewal inherited the
+    // offset. `normalizeTermEnd` rounds it up to the boundary it is a hair short of;
+    // an exact midnight, and every instant-anchored business, passes through untouched.
+    const periodEnd = normalizeTermEnd(s.currentTermEnd, bizMode);
+    // Same grid for the start, derived when the source reports none (a trialing or
+    // cancelled subscription) — never the import's wall clock, which put a 2026 start
+    // on a term that ended in 2025.
+    const periodStart = alignTermStart(
+      importedTermStart(
+        s,
+        periodEnd,
+        (recurring?.priceRow.interval ?? "month") as Interval,
+        recurring?.priceRow.intervalCount ?? 1,
+        now,
+      ),
+      bizMode,
+    );
+    const values: typeof subscriptions.$inferInsert = {
+      organizationId,
+      businessId,
+      customerId,
+      // Id-stable migration: carry the source subscription id verbatim so
+      // downstream systems keep matching without a remap.
+      publicId: s.sourceId,
+      status,
+      currency: s.currency.toUpperCase(),
+      // Keep the already-paid term: we take over at currentTermEnd.
+      currentPeriodStart: periodStart,
+      currentPeriodEnd: periodEnd,
+      trialEnd: s.trialEnd ?? null,
+      cancelAtPeriodEnd,
+      canceledAt: status === "cancelled" ? (s.canceledAt ?? now) : null,
+      startDate: s.startDate ?? null,
+      startedAt: s.startedAt ?? (s.status === "future" ? null : periodStart),
+      activatedAt: s.activatedAt ?? null,
+      trialStart: s.trialStart ?? null,
+      billingPeriod: recurring?.priceRow.intervalCount ?? 1,
+      billingPeriodUnit: recurring?.priceRow.interval ?? "month",
+      remainingBillingCycles: s.remainingBillingCycles ?? null,
+      autoCollection: s.autoCollection ?? null,
+      netTermDays: s.netTermDays ?? null,
+      poNumber: s.poNumber ?? null,
+      invoiceNotes: s.invoiceNotes ?? null,
+      cancelReason: s.cancelReason ?? null,
+      // PAUSED zeroes too (2026-08-26). The engine's pause path calls
+      // `recomputeSubscriptionMrr`, which has zeroed a paused subscription since the
+      // 2026-08-19 operator ruling — it raises no invoices, so it earns nothing while
+      // paused. The importer zeroed `in_trial` and `cancelled` but never learned about
+      // `paused`, so an IMPORTED pause carried its full rate while an ENGINE pause
+      // carried 0: the same disagreement between an imported book and an engine-grown
+      // one that the `cancelled` case above exists to prevent, and it inflated MRR by
+      // the whole imported paused cohort. Found by repairing
+      // `stored_mrr_matches_recomputed`, which was reporting every paused subscription
+      // and so hid these two real ones in 158 false positives.
+      mrr: status === "cancelled" || status === "paused" ? 0n : mrr,
+      // The rate it last carried while earning (0271). `netMrr` is the netted figure
+      // for the composition as imported — including for a row that arrives already
+      // cancelled or paused, where the source still tells us what it was billing and
+      // the zeroed column above cannot. That is the whole point of the column: once
+      // the discounts are gone, nothing can reconstruct it. A trialling row has
+      // earned nothing, so it records nothing.
+      lastEarningMrr: status === "in_trial" ? null : netMrr,
+      metadata: stamp(s.sourceId, s.metadata ?? null),
+      customFields: s.customFields ?? null,
+      /**
+       * NOT PINNED. `default_payment_method_id` is a per-subscription OVERRIDE, and
+       * the importer has nothing to put in it: `SourceSubscription` carries no
+       * payment method at all, so the value this used to write was just
+       * `defaultPmByCustomer` — the customer's primary card, which the row above
+       * already records as `role: 'primary'`.
+       *
+       * Storing that fact twice was the bug. `resolveChargeCandidates` prefers the
+       * subscription pin over the customer's primary, and nothing updates the pin
+       * when the primary changes (`payment-methods/service.ts` writes the role and
+       * never touches this column) — so replacing a customer's card left every
+       * migrated subscription charging the old one, for renewals and for a manual
+       * "collect now" alike. Measured on the live book 2026-09-15: a subscription
+       * pinned to a card in status `invalid` while the customer's new primary sat
+       * unused beside it.
+       *
+       * Dropping it costs nothing at import time — `pickPrimaryCandidate` resolves
+       * the very same card through `role: 'primary'` — and it stays correct
+       * afterwards. A pin now means what it says: somebody chose this card FOR this
+       * subscription.
+       */
+      defaultPaymentMethodId: null,
+      // The source's row timestamps — NOT startedAt/activatedAt above,
+      // which are lifecycle dates. Omitted → the column default (now).
+      ...(s.createdAt ? { createdAt: s.createdAt } : {}),
+      ...((s.updatedAt ?? s.createdAt) ? { updatedAt: s.updatedAt ?? s.createdAt! } : {}),
+    };
+    return {
+      values,
+      items: (subscriptionId) =>
         resolvedItems.map(({ it, priceRow, override }) => ({
-          price: override != null ? { ...priceRow, amountMinor: BigInt(override) } : priceRow,
+          organizationId,
+          businessId,
+          subscriptionId,
+          publicId: publicId("si"),
+          priceId: priceRow.id,
           quantity: it.quantity,
           freeQuantity: it.freeQuantity ?? null,
+          billingCycles: it.billingCycles ?? null,
+          priceSnapshot: snapshotPrice(priceRow, override),
+          // Source items carry no timestamp of their own; they came into being
+          // with the subscription (or earlier than the import, at worst).
+          ...(s.createdAt ? { createdAt: s.createdAt } : {}),
         })),
-      );
-      const netMrr = netMrrForDiscounts(
-        grossMrr,
-        discountsForMrr(
-          discountsForImportedMrr(
-            s,
-            couponRowBySource,
-            recurring?.priceRow
-              ? {
-                  interval: (recurring.priceRow.interval ?? "month") as DiscountCadence["interval"],
-                  intervalCount: recurring.priceRow.intervalCount ?? 1,
-                }
-              : null,
-          ),
-        ),
-        recurring?.priceRow.interval ?? "month",
-        recurring?.priceRow.intervalCount ?? 1,
-      );
-      // A TRIALING subscription stores 0, exactly as `recomputeSubscriptionMrr`
-      // does for one the engine created — a trial counts $0.00 MRR,
-      // and the trial→active conversion in `renewal.ts` restates the real rate.
-      // Importing the plan rate here made an imported book disagree with an
-      // engine-grown one, and inflated the dashboard by the whole trial cohort.
-      const mrr = status === "in_trial" ? 0n : netMrr;
+    };
+  }
 
-      // A day-anchored (legacy day-based) business keeps its terms on local midnights,
-      // but the source reports a term end INCLUSIVELY — `current_term_end` is the last
-      // second of the final day (…T23:59:59), where we store the EXCLUSIVE next
-      // boundary (…T00:00 of the following day; all the period arithmetic depends on
-      // `next_period_start === current_period_end`). Imported verbatim it landed a
-      // second short of midnight, so the timeline read "Next billing on 03-Aug-2027
-      // 23:59" where it should read 04-Aug-2027 00:00 — and every later renewal inherited the
-      // offset. `normalizeTermEnd` rounds it up to the boundary it is a hair short of;
-      // an exact midnight, and every instant-anchored business, passes through untouched.
-      const periodEnd = normalizeTermEnd(s.currentTermEnd, bizMode);
-      // Same grid for the start, derived when the source reports none (a trialing or
-      // cancelled subscription) — never the import's wall clock, which put a 2026 start
-      // on a term that ended in 2025.
-      const periodStart = alignTermStart(
-        importedTermStart(
-          s,
-          periodEnd,
-          (recurring?.priceRow.interval ?? "month") as Interval,
-          recurring?.priceRow.intervalCount ?? 1,
-          now,
-        ),
-        bizMode,
-      );
-      const subId = await withTenant(organizationId, async (tx) => {
-        await assertTestBusinessRoom(tx, businessId, "subscriptions");
-        const [sub] = await tx
-          .insert(subscriptions)
-          .values({
-            organizationId,
-            businessId,
-            customerId,
-            // Id-stable migration: carry the source subscription id verbatim so
-            // downstream systems keep matching without a remap.
-            publicId: s.sourceId,
-            status,
-            currency: s.currency.toUpperCase(),
-            // Keep the already-paid term: we take over at currentTermEnd.
-            currentPeriodStart: periodStart,
-            currentPeriodEnd: periodEnd,
-            trialEnd: s.trialEnd ?? null,
-            cancelAtPeriodEnd,
-            canceledAt: status === "cancelled" ? (s.canceledAt ?? now) : null,
-            startDate: s.startDate ?? null,
-            startedAt: s.startedAt ?? (s.status === "future" ? null : periodStart),
-            activatedAt: s.activatedAt ?? null,
-            trialStart: s.trialStart ?? null,
-            billingPeriod: recurring?.priceRow.intervalCount ?? 1,
-            billingPeriodUnit: recurring?.priceRow.interval ?? "month",
-            remainingBillingCycles: s.remainingBillingCycles ?? null,
-            autoCollection: s.autoCollection ?? null,
-            netTermDays: s.netTermDays ?? null,
-            poNumber: s.poNumber ?? null,
-            invoiceNotes: s.invoiceNotes ?? null,
-            cancelReason: s.cancelReason ?? null,
-            // PAUSED zeroes too (2026-08-26). The engine's pause path calls
-            // `recomputeSubscriptionMrr`, which has zeroed a paused subscription since the
-            // 2026-08-19 operator ruling — it raises no invoices, so it earns nothing while
-            // paused. The importer zeroed `in_trial` and `cancelled` but never learned about
-            // `paused`, so an IMPORTED pause carried its full rate while an ENGINE pause
-            // carried 0: the same disagreement between an imported book and an engine-grown
-            // one that the `cancelled` case above exists to prevent, and it inflated MRR by
-            // the whole imported paused cohort. Found by repairing
-            // `stored_mrr_matches_recomputed`, which was reporting every paused subscription
-            // and so hid these two real ones in 158 false positives.
-            mrr: status === "cancelled" || status === "paused" ? 0n : mrr,
-            // The rate it last carried while earning (0271). `netMrr` is the netted figure
-            // for the composition as imported — including for a row that arrives already
-            // cancelled or paused, where the source still tells us what it was billing and
-            // the zeroed column above cannot. That is the whole point of the column: once
-            // the discounts are gone, nothing can reconstruct it. A trialling row has
-            // earned nothing, so it records nothing.
-            lastEarningMrr: status === "in_trial" ? null : netMrr,
-            metadata: stamp(s.sourceId, s.metadata ?? null),
-            customFields: s.customFields ?? null,
-            /**
-             * NOT PINNED. `default_payment_method_id` is a per-subscription OVERRIDE, and
-             * the importer has nothing to put in it: `SourceSubscription` carries no
-             * payment method at all, so the value this used to write was just
-             * `defaultPmByCustomer` — the customer's primary card, which the row above
-             * already records as `role: 'primary'`.
-             *
-             * Storing that fact twice was the bug. `resolveChargeCandidates` prefers the
-             * subscription pin over the customer's primary, and nothing updates the pin
-             * when the primary changes (`payment-methods/service.ts` writes the role and
-             * never touches this column) — so replacing a customer's card left every
-             * migrated subscription charging the old one, for renewals and for a manual
-             * "collect now" alike. Measured on the live book 2026-09-15: a subscription
-             * pinned to a card in status `invalid` while the customer's new primary sat
-             * unused beside it.
-             *
-             * Dropping it costs nothing at import time — `pickPrimaryCandidate` resolves
-             * the very same card through `role: 'primary'` — and it stays correct
-             * afterwards. A pin now means what it says: somebody chose this card FOR this
-             * subscription.
-             */
-            defaultPaymentMethodId: null,
-            // The source's row timestamps — NOT startedAt/activatedAt above,
-            // which are lifecycle dates. Omitted → the column default (now).
-            ...(s.createdAt ? { createdAt: s.createdAt } : {}),
-            ...((s.updatedAt ?? s.createdAt) ? { updatedAt: s.updatedAt ?? s.createdAt! } : {}),
-          })
-          .returning();
-        await tx.insert(subscriptionItems).values(
-          resolvedItems.map(({ it, priceRow, override }) => ({
-            organizationId,
-            businessId,
-            subscriptionId: sub!.id,
-            publicId: publicId("si"),
-            priceId: priceRow.id,
-            quantity: it.quantity,
-            freeQuantity: it.freeQuantity ?? null,
-            billingCycles: it.billingCycles ?? null,
-            priceSnapshot: snapshotPrice(priceRow, override),
-            // Source items carry no timestamp of their own; they came into being
-            // with the subscription (or earlier than the import, at worst).
-            ...(s.createdAt ? { createdAt: s.createdAt } : {}),
-          })),
-        );
-        return sub!.id;
-      });
-      subBySource.set(s.sourceId, subId);
-      return { targetType: "subscription", targetId: subId };
-    });
+  /** Mark a row created, as `importOne` does after a successful create. */
+  async function markCreated(key: string, sourceType: string, sourceId: string, targetId: string) {
+    knownImports.set(importKey(sourceType, sourceId), targetId);
+    count(key).created++;
+    await opts.onRecord?.({ sourceType, sourceId, outcome: "created", targetId });
+  }
+
+  // Subscriptions written by a chunk; the loop below finds them here.
+  const chunkCreatedSubs = new Set<string>();
+  if (chunkRows > 1) {
+    const todo = sourceSubscriptions.filter(
+      (s) => knownImports.get(importKey("subscription", s.sourceId)) === null,
+    );
+    const seen = new Set<string>();
+    for (let i = 0; i < todo.length; i += chunkRows) {
+      const chunk: Array<{ s: (typeof todo)[number]; prep: SubscriptionPrep }> = [];
+      for (const s of todo.slice(i, i + chunkRows)) {
+        if (seen.has(s.sourceId)) continue;
+        try {
+          chunk.push({ s, prep: prepareSubscription(s) });
+          seen.add(s.sourceId);
+        } catch {
+          // The per-row pass below fails this row with its own message.
+        }
+      }
+      if (chunk.length === 0) continue;
+      try {
+        const ids = await withTenant(organizationId, async (tx) => {
+          await assertTestBusinessRoom(tx, businessId, "subscriptions", chunk.length);
+          const inserted = await tx
+            .insert(subscriptions)
+            .values(chunk.map((c) => c.prep.values))
+            .returning({ id: subscriptions.id, publicId: subscriptions.publicId });
+          const idByPublic = new Map(inserted.map((r) => [r.publicId, r.id]));
+          const ids = chunk.map((c) => idByPublic.get(c.prep.values.publicId!));
+          if (ids.some((id) => !id)) throw new Error("subscription batch insert returned no row");
+          await tx.insert(subscriptionItems).values(chunk.flatMap((c, n) => c.prep.items(ids[n]!)));
+          await tx.insert(importRecords).values(
+            chunk.map((c, n) => ({
+              organizationId,
+              businessId,
+              source: source.name,
+              sourceType: "subscription",
+              sourceId: c.s.sourceId,
+              targetType: "subscription",
+              targetId: ids[n]!,
+              runId: opts.runId ?? null,
+            })),
+          );
+          return ids as string[];
+        });
+        for (const [n, c] of chunk.entries()) {
+          subBySource.set(c.s.sourceId, ids[n]!);
+          chunkCreatedSubs.add(c.s.sourceId);
+          await markCreated("subscriptions", "subscription", c.s.sourceId, ids[n]!);
+        }
+      } catch (e) {
+        // Rolled back whole: these rows go through the per-row pass, which isolates a bad one.
+        for (const c of chunk) seen.delete(c.s.sourceId);
+        log.warn("subscription chunk failed; writing its rows one by one", {
+          error: (e as Error).message,
+        });
+      }
+    }
+  }
+
+  for (const s of sourceSubscriptions) {
+    const r = chunkCreatedSubs.has(s.sourceId)
+      ? { existing: null, created: subBySource.get(s.sourceId)! }
+      : await importOne("subscriptions", "subscription", s.sourceId, async () => {
+          const prep = prepareSubscription(s);
+          const subId = await withTenant(organizationId, async (tx) => {
+            await assertTestBusinessRoom(tx, businessId, "subscriptions");
+            const [sub] = await tx.insert(subscriptions).values(prep.values).returning();
+            await tx.insert(subscriptionItems).values(prep.items(sub!.id));
+            await recordImportTx(tx, {
+              sourceType: "subscription",
+              sourceId: s.sourceId,
+              targetType: "subscription",
+              targetId: sub!.id,
+            });
+            return sub!.id;
+          });
+          subBySource.set(s.sourceId, subId);
+          return { targetType: "subscription", targetId: subId, recorded: true as const };
+        });
     if (r.existing) subBySource.set(s.sourceId, r.existing);
     const subId = subBySource.get(s.sourceId);
     if (!subId) continue;
@@ -2550,10 +2808,15 @@ export async function importFromSource(input: {
     // subset import wants. The local filter below still runs — a source may ignore filters
     // it does not support, so the server-side one is an optimisation, never the guard.
     const invoiceScope = retainedCustomerSourceIds ? [...retainedCustomerSourceIds] : undefined;
-    for (const inv of await source.listInvoices({
+    const sourceInvoices = await source.listInvoices({
       ...(includeHistory ? {} : { openOnly: true }),
       ...(invoiceScope ? { customerIds: invoiceScope } : {}),
-    })) {
+    });
+    await prefetchImports(
+      "invoice",
+      sourceInvoices.map((inv) => inv.sourceId),
+    );
+    for (const inv of sourceInvoices) {
       if (inv.status === "pending") {
         count("invoices").skipped++;
         continue;
@@ -2720,6 +2983,9 @@ export async function importFromSource(input: {
       const dropped = allTxns.length - txns.length;
       count("payments").skipped += dropped;
     }
+    const txnIds = txns.map((t) => t.sourceId);
+    await prefetchImports("transaction", txnIds);
+    await prefetchImports("gateway_transaction", txnIds);
     // Payments first (refunds reference them). Voided attempts moved no money —
     // they appear only in the gateway transaction log below, too.
     for (const t of txns.filter((t) => t.type === "payment" && t.gatewayStatus !== "voided")) {

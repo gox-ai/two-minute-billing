@@ -37,6 +37,7 @@ import {
   type ExportRunRow,
 } from "./runs";
 import { ExportTooLargeError, FileWriter } from "./zip";
+import { OPERATOR_JOB_PRIORITY } from "@/platform/job-priority";
 
 const log = createLogger("bulk-export");
 
@@ -414,7 +415,7 @@ export async function requeueStalledExports(now: Date): Promise<number> {
     );
   for (const r of rows)
     await systemDb.execute(
-      sql`select graphile_worker.add_job('export_run', json_build_object('run', ${r.id}::text), max_attempts => 5, job_key => ${`export_run:${r.id}`})`,
+      sql`select graphile_worker.add_job('export_run', json_build_object('run', ${r.id}::text), max_attempts => 5, job_key => ${`export_run:${r.id}`}, priority => ${OPERATOR_JOB_PRIORITY}::int)`,
     );
   return rows.length;
 }

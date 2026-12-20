@@ -3,6 +3,7 @@ title: "What is dunning? How subscription businesses recover failed payments"
 seoTitle: "What is dunning? Meaning and process"
 description: "Dunning is how a business recovers a failed or overdue payment. Learn how subscription dunning works: retries, soft and hard declines, and emails."
 date: "2026-10-08"
+updated: "2026-12-12"
 category: Failed payments
 type: Explainer
 draft: false
@@ -30,31 +31,31 @@ bridge:
 sources:
   - title: "American Heritage Dictionary, dun"
     url: "https://ahdictionary.com/word/search.html?q=dun"
-    checked: "2026-11-02"
+    checked: "2026-12-12"
   - title: "Visa Core Rules and Visa Product and Service Rules (October 24, 2026), sections 1.7.2.1, 7.3.6.3 (Table 7-2) and 8.6.1"
     url: "https://usa.visa.com/content/dam/VCOM/download/about-visa/visa-rules-public.pdf"
-    checked: "2026-11-02"
+    checked: "2026-12-12"
   - title: "Visa Developer, Visa Account Updater FAQ"
     url: "https://developer.visa.com/capabilities/vau/vau-faq"
-    checked: "2026-11-02"
+    checked: "2026-12-12"
   - title: "Mastercard Developers, decline details and merchant advice codes"
     url: "https://developer.mastercard.com/mastercard-send-funding/documentation/response-error-codes/decline-details/"
-    checked: "2026-11-02"
+    checked: "2026-12-12"
   - title: "Mastercard Developers, Automatic Billing Updater"
     url: "https://developer.mastercard.com/automatic-billing-updater/documentation/support/"
-    checked: "2026-11-02"
+    checked: "2026-12-12"
   - title: "Stripe documentation, decline codes"
     url: "https://docs.stripe.com/declines/codes"
-    checked: "2026-11-02"
+    checked: "2026-12-12"
   - title: "Stripe documentation, card declines"
     url: "https://docs.stripe.com/declines/card"
-    checked: "2026-11-02"
+    checked: "2026-12-12"
   - title: "Nacha, minor rules topics (reinitiation limited to two times)"
     url: "https://www.nacha.org/rules/minor-rules-topics-1"
-    checked: "2026-11-02"
+    checked: "2026-12-12"
   - title: "Nacha, ACH network risk and enforcement topics (reinitiated entries)"
     url: "https://www.nacha.org/rules/ach-network-risk-and-enforcement-topics"
-    checked: "2026-11-02"
+    checked: "2026-12-12"
 ---
 
 Dunning is how a business recovers a payment that is overdue or has failed. For a subscription business, it means four things: retry the failed charge on a schedule, tell the customer, let them pay or change their card, and decide what happens if they never pay.
@@ -73,13 +74,17 @@ Dunning means pressing a customer to pay money they owe. It comes from the verb 
 The word has two meanings in business today:
 
 - **In accounts receivable**, dunning is chasing invoices that customers have not paid by the due date.
-- **In subscription billing**, dunning is recovering a charge that failed. The customer did not refuse to pay. Their card declined on the renewal date, and the business has to get the payment through before the customer is lost.
+- **In subscription billing**, dunning is recovering a [recurring billing](/blog/recurring-billing) charge that failed. The customer did not refuse to pay. Their card declined on the renewal date, and the business has to get the payment through before the customer is lost.
 
 The rest of this post is about the subscription meaning, because that is where most of the work is now automatic.
 
 ### What does dunning mean in accounts receivable (AR)?
 
 In accounts receivable (AR), dunning is chasing invoices that customers have not paid by the due date. The business sends dunning letters or notices, each one firmer than the last, and may at the end pass the debt to a collections agency.
+
+### What is a dunning run?
+
+A dunning run is the scheduled job in accounting software that finds every overdue invoice and makes the next notice for each one. It reads how late each invoice is, picks the matching level (first notice, reminder, final notice) and sends or prints the notices in one batch. In subscription billing, each failed charge usually follows its own retry schedule from the moment it fails.
 
 ### Why is it called dunning?
 
@@ -113,7 +118,7 @@ Two details matter in this table. First, the subscription stays active while the
 
 Automated dunning, also called auto dunning or dunning automation, is dunning that your billing system runs without manual work. When a renewal charge fails, it retries the charge on a schedule the decline code permits, emails the customer a link to pay or change the card, charges a new card at once, and applies your final step when the retries run out.
 
-Your team still has work to do, but less of it. It sets the schedule and the email wording once, and then handles only the exceptions: a customer who asks for more time, or a large account where someone should call before the plan ends.
+Your team still has work to do, but less of it. It sets the schedule and the email wording once, and then handles only the exceptions: a customer who asks for more time, or a large account where someone should call before the plan ends. The [Two Minute Billing guide to recovering failed payments](/help/guides/recover-failed-payments) shows how to set the schedule and the emails.
 
 ## Why do subscription payments fail?
 
@@ -168,6 +173,66 @@ No rule sets the number of stages in a dunning sequence. One way to group them i
 | Final notice | Before the final step | Clear. What ends, and when |
 | Collections handover | Accounts receivable only, after the final notice | Formal. The debt goes to an agency |
 
+### What does a dunning notice mean?
+
+A dunning notice means the business has not received a payment it expected, and it asks you to pay or to correct your payment details. It is not a collections letter. For a subscription, it usually means the renewal charge on your card was declined, and the plan continues if you pay or add a working card before the stated date.
+
+## Dunning email templates
+
+Here are three templates for a subscription, one per stage. Replace each part in \[brackets\]. Keep every message short, and put the pay link where the customer sees it first.
+
+**1. Payment failed (send at the first decline)**
+
+> Subject: Your payment for \[plan name\] did not go through
+>
+> Hi \[first name\],
+>
+> We tried to charge \[amount\] to your \[card brand\] card ending in \[last 4 digits\] for \[plan name\], and the charge was declined. This usually means the card expired or the bank declined the payment.
+>
+> Pay now or change your card: \[pay link\]
+>
+> We will try the charge again on \[next attempt date\]. \[If you keep access during dunning: "You keep full access in the meantime."\]
+
+**2. Reminder (send at a later retry)**
+
+> Subject: Reminder: \[amount\] for \[plan name\] is still due
+>
+> Hi \[first name\],
+>
+> Your payment of \[amount\] for \[plan name\] is still not paid. We tried the card again on \[last attempt date\], and it was declined again.
+>
+> Pay now or change your card: \[pay link\]
+>
+> Our next attempt is on \[next attempt date\].
+
+**3. Final notice (send before the final step)**
+
+> Subject: Your \[plan name\] plan ends on \[end date\]
+>
+> Hi \[first name\],
+>
+> We could not collect \[amount\] for \[plan name\]. If the payment is not made by \[end date\], your plan will end and \[what the customer loses, for example "your team loses access to its projects"\].
+>
+> Pay now or change your card: \[pay link\]
+>
+> If you have a question about this invoice, reply to this email.
+
+Do not put the decline reason the bank gave into these emails when it is a lost or stolen card report: a generic "the charge was declined" is safer. And send each message from an address that a person reads, because customers reply to dunning emails with questions.
+
+## How long should a dunning schedule be?
+
+No rule sets the length of a dunning schedule, but two limits apply. For a card, Visa permits at most 20 attempts in 30 days for a decline that may be retried, and a gateway may recommend fewer. For a US bank debit, Nacha permits at most two reinitiations. Inside those limits, a schedule like this one works for a monthly plan:
+
+| Day | Retry | Email |
+|---|---|---|
+| 0 | The renewal charge fails | Payment failed |
+| 3 | Retry 1 | — |
+| 7 | Retry 2 | Reminder |
+| 14 | Retry 3 | Final notice |
+| 21 | The final step for the invoice and the subscription | — |
+
+For an annual plan, the amount is larger and the customer has more to lose. A longer schedule, with a reminder before each retry, is worth it. For a weekly plan, keep the schedule shorter than one billing period, so that two invoices are not in dunning at the same time.
+
 ## What is pre-dunning?
 
 Pre-dunning is the work you do before a charge fails, so that it does not fail. The two main tools are card-expiry emails to customers whose saved card will soon expire, and card updater services, which send new card numbers and expiry dates to the merchant through its gateway.
@@ -216,4 +281,4 @@ The gateway charges the card, returns the decline code and runs card updater ser
 | Dunning emails and the pay link | — | Yes |
 | Final step for the invoice and the subscription | — | Yes |
 
-A gateway charges a card when it is asked to. It does not know that the charge is month 14 of a subscription, that the customer has a second card on file, or that you want to keep business customers active through a failed payment. That knowledge lives in the billing system. So, if you already have a gateway, dunning is the billing system's job.
+A gateway charges a card when it is asked to. It does not know that the charge is month 14 of a subscription, that the customer has a second card on file, or that you want to keep business customers active through a failed payment. That knowledge lives in the billing system. So, if you already have a gateway, dunning is the billing system's job. See how [Two Minute Billing recovers failed payments](/product/recovery): smart retries that read each decline code, the dunning emails, and a separate final step for the invoice and for the subscription.

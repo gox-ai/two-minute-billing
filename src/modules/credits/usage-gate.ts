@@ -6,6 +6,7 @@
  */
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Tx } from "@/platform/db";
+import { inSnapshotScope, snapshotMemo } from "@/platform/snapshot-memo";
 import { createLogger } from "@/platform/logger";
 import { DECIMAL_TEXT_RE, pgTextArray, rowsOf } from "@/modules/metering/usage-sql";
 import { propertyText } from "@/modules/metering/json-source";
@@ -145,10 +146,35 @@ async function overdraftFloor(
 }
 
 /** The terms of a unit that do not depend on the meter. `priced`: a money price may bill the rest. */
-async function unitTerms(
+function unitTerms(
   tx: Tx,
   input: { businessId: string; customerId: string; unitId: string; now: Date },
 ) {
+  // Only these four inputs are read (a caller may pass more).
+  const own = {
+    businessId: input.businessId,
+    customerId: input.customerId,
+    unitId: input.unitId,
+    now: input.now,
+  };
+  return snapshotMemo(
+    `unitTerms:${own.businessId}:${own.customerId}:${own.unitId}:${own.now.toISOString()}`,
+    () => readUnitTerms(tx, own),
+  );
+}
+
+async function readUnitTerms(
+  tx: Tx,
+  input: { businessId: string; customerId: string; unitId: string; now: Date },
+) {
+  // In a check's snapshot, the reads below go out together; the steps then find them read.
+  if (inSnapshotScope())
+    void Promise.all([
+      firstLiveSubscription(tx, input.customerId),
+      blockGrantFor(tx, input),
+      resolveOverdraftLimit(tx, input),
+      unitPoliciesFor(tx, [input.unitId]),
+    ]).catch(() => {});
   const { policy, sub, rules } = await resolveUnitPolicy(tx, input);
   const packOnly = !sub;
   const trial = sub?.status === "in_trial";
@@ -319,16 +345,7 @@ async function resolveUnitPolicy(
   sub: { id: string; status: string } | null;
   rules: CreditEngineRules;
 }> {
-  const [sub] = rowsOf<{ id: string; status: string }>(
-    await tx.execute(sql`
-      select id, status from subscriptions
-      where customer_id = ${input.customerId}
-        and status in (${sql.join(
-          LIVE_SUBSCRIPTION_STATUSES.map((s) => sql`${s}`),
-          sql`, `,
-        )})
-      order by created_at, id limit 1`),
-  );
+  const sub = await firstLiveSubscription(tx, input.customerId);
   const ctx = await loadCreditContext(tx, input.businessId, input.customerId);
   const rules = resolveCreditEngineRules(ctx?.business.creditConfig);
   const out = (policy: EffectivePolicy) => ({ policy, sub: sub ?? null, rules });
@@ -347,21 +364,55 @@ async function resolveUnitPolicy(
   });
   if (ladder.source === "business_blocking_off" || ladder.source === "customer_override")
     return out(ladder);
-  const [blockGrant] = await tx
-    .select({ id: creditGrants.id })
-    .from(creditGrants)
-    .where(
-      and(
-        eq(creditGrants.customerId, input.customerId),
-        eq(creditGrants.unitId, input.unitId),
-        eq(creditGrants.status, "active"),
-        eq(creditGrants.onExhausted, "block"),
-        sql`${creditGrants.effectiveAt} <= ${input.now.toISOString()}::timestamptz`,
-        sql`(${creditGrants.expiresAt} is null or ${creditGrants.expiresAt} > ${input.now.toISOString()}::timestamptz)`,
-      ),
-    )
-    .limit(1);
+  const blockGrant = await blockGrantFor(tx, input);
   return out(blockGrant ? { policy: "block", source: "grant" } : ladder);
+}
+
+/** The customer's oldest live subscription. */
+function firstLiveSubscription(
+  tx: Tx,
+  customerId: string,
+): Promise<{ id: string; status: string } | null> {
+  return snapshotMemo(`firstLiveSubscription:${customerId}`, async () => {
+    const [sub] = rowsOf<{ id: string; status: string }>(
+      await tx.execute(sql`
+        select id, status from subscriptions
+        where customer_id = ${customerId}
+          and status in (${sql.join(
+            LIVE_SUBSCRIPTION_STATUSES.map((s) => sql`${s}`),
+            sql`, `,
+          )})
+        order by created_at, id limit 1`),
+    );
+    return sub ?? null;
+  });
+}
+
+/** An active grant of the unit that blocks when spent, live now. */
+function blockGrantFor(
+  tx: Tx,
+  input: { customerId: string; unitId: string; now: Date },
+): Promise<{ id: string } | null> {
+  return snapshotMemo(
+    `blockGrant:${input.customerId}:${input.unitId}:${input.now.toISOString()}`,
+    async () => {
+      const [g] = await tx
+        .select({ id: creditGrants.id })
+        .from(creditGrants)
+        .where(
+          and(
+            eq(creditGrants.customerId, input.customerId),
+            eq(creditGrants.unitId, input.unitId),
+            eq(creditGrants.status, "active"),
+            eq(creditGrants.onExhausted, "block"),
+            sql`${creditGrants.effectiveAt} <= ${input.now.toISOString()}::timestamptz`,
+            sql`(${creditGrants.expiresAt} is null or ${creditGrants.expiresAt} > ${input.now.toISOString()}::timestamptz)`,
+          ),
+        )
+        .limit(1);
+      return g ?? null;
+    },
+  );
 }
 
 /**

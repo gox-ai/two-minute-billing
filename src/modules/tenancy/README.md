@@ -20,7 +20,8 @@ numbering, and test/live mode). This module is the tenant substrate every other 
 `db/schema/tenancy.ts` — `organizations`, `businesses`, `api_keys`. Businesses carry `livemode`
 (`live`/`test`, immutable) and, on a test row, `live_business_id` — its live twin (0342), `defaultCurrency`, `currencies` (jsonb), `exchangeRates` (jsonb),
 invoice/CN prefixes + `bigint` next-number counters, dunning config, and billing-rule default
-columns. API keys are stored **hashed** (HMAC-SHA256); the raw secret is shown once at creation, and
+columns, and the setup answers `billing_models` / `onboarding_tracks` (0575, `text[]`, null = not
+answered; one answer per live/test pair). API keys are stored **hashed** (HMAC-SHA256); the raw secret is shown once at creation, and
 carry a `kind`: `api` (the org's integration keys) or `system` (the credential our own dashboard
 authenticates with — see Invariants).
 
@@ -33,6 +34,7 @@ authenticates with — see Invariants).
 | `twinSettings` | what a test twin copies from its live business (shared by creation and reset) |
 | `resetTestBusiness` (`reset-test-business.ts`) | a test business back to a new twin of its live business; same ids |
 | `enableLiveAccess` / `setOrganizationStatus` / `accountStateOf` | the live-mode lock, read-only status + reason and the over-limit notice (0354, 0356), set by account billing (back-office) |
+| `getSetupReadiness` / `stepsFor` (`setup-readiness.ts`) | first-run steps for the business's billing models; each `done` reads stored state, the gateway steps the router's own rule |
 | `businessPairs` | live ↔ test public ids per business, for serialization |
 | `getBusinessByPublicId` / `listBusinesses` | resolve/enumerate businesses (mode-scoped) |
 | `createApiKey` / `listApiKeys` / `revokeApiKey` | API-key management (create takes an optional expiry) |
@@ -45,6 +47,8 @@ authenticates with — see Invariants).
 |---|---|
 | `GET /v1/businesses` · `GET /v1/businesses/:biz` | list / fetch businesses |
 | `PATCH /v1/businesses/:biz` | update business settings (409 on version mismatch) |
+| `GET /v1/businesses/:biz/setup` | first-run steps (ids + `done`, `hidden` for the signed-in member), `go_live`, `api_steps`, `imported`; route in `business-setup-routes.ts` |
+| `PUT /v1/businesses/:biz/setup/hidden` | a member hides or shows Get started (session only; an API key gets 400) |
 | `POST /v1/businesses/:biz/test_mode` | the business's test twin, created on first call |
 | `POST /v1/businesses/:biz/test_data/reset` | reset a test business (route in `time-travel-routes.ts`) |
 | (org + API-key endpoints) | via `routes.ts` / auth flows |
@@ -96,6 +100,38 @@ None (audit-logged instead).
 
 ## Changelog
 
+- **2026-12-12** — **Go live, API and import tracks.** `GET …/setup` adds `go_live` (read from
+  the LIVE business of the pair, from either mode: a live gateway account for the currency by the
+  router's rule, an active live price, a tax ID for India and EU countries only (the
+  organization's counts when it issues invoices), a From name plus reply-to, a logo, a second
+  member), `api_steps` (an `api` key, not the sign-up `dashboard` key; an `api` key with
+  `last_used_at`; a `delivered` webhook on an endpoint of the pair or the organization) and
+  `imported` (an import run `succeeded` or `partially_failed` on either business). Guides only:
+  nothing blocks live mode. Stage 2 `completed`/`total` are unchanged. `verify:business-setup` §H.
+
+- **2026-12-11** — **See it work.** On a test business, `GET …/setup` returns `test_checkout`: the
+  latest completed checkout session with the public ids of the customer, subscription and invoice
+  it made, the invoice number, status and total (null before one completes; absent on live).
+
+- **2026-12-11** — **A member can hide Get started.** `business_setup_hidden` (0576): one row per
+  member and LIVE business, so test and live mode agree; insert to hide, delete to show.
+  `getSetupReadiness(org, biz, userId)` returns `hidden` (null without a member);
+  `setSetupHidden` writes it; `PUT /v1/businesses/:biz/setup/hidden` is session only. Replaces
+  the dashboard's per-browser cookie. `verify:business-setup` §F.
+
+- **2026-12-11** — **Setup follows how the business bills.** `billing_models` (subscriptions,
+  one_time, usage, credits; the names `metrics/billing-models.ts` uses) and `onboarding_tracks`
+  (import, api) on `businesses` (0575), set on create or PATCH, deduped into canonical order, and
+  written to the live row and its twin together (`updateBusiness` compares the twin first, so a
+  re-save does not bump it). `GET /v1/businesses/:biz/setup` returns the steps: gateway, default
+  gateway when several match, then per model (plan; one-time price + sale; meter + usage price +
+  usage event; credit unit + pack + grant), a customer unless one-time only, and a subscription
+  for subscriptions or usage. No answer = the old generic list. All `done` flags come from one
+  `EXISTS` query; the gateway steps use `handlesCurrency` and `default_gateway_account_id`, so
+  the dashboard no longer copies the router's rule (its copy had missed the international-payments
+  and gateway-currency checks). `verify:business-setup`, `test/unit/setup-readiness.test.ts`.
+
+- **2026-12-09** — `assertTestBusinessRoom` counts at most limit + 1 rows (it only compares against the limit); `getTestBusinessUsage` keeps the exact count it shows. Scale test: 422 ms per customer create on a 300k-customer test business.
 - **2026-11-13** — **An unchanged settings PATCH writes nothing.** `updateBusiness` drops every field equal
   to the stored value (`sameStoredValue`: jsonb by value, key order ignored), so a Save with no
   change keeps `resource_version` and records no audit row, and a real change audits only what
@@ -362,3 +398,6 @@ None (audit-logged instead).
   the label on brand-color buttons. `updateBusiness` takes `buttonTextColor`; the test twin
   copies it through `twinSettings`. Hosted pages and billing emails use it as set, whatever
   its contrast (Brand Styles warns below 4.5:1); null = automatic (`buttonLabel`).
+- **2026-12-06** — `assertTestBusinessRoom` reads the limits row once per import run (`runMemo`). The advisory lock and the row count stay per create.
+- **2026-12-07** — `getBusinessById` / `getBusinessByPublicId` are memoized per request on the hosted checkout
+  (`platform/request-memo.ts`); `updateBusiness` forgets them.

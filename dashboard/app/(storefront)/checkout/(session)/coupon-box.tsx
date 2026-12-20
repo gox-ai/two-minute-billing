@@ -39,9 +39,12 @@ import { useCheckoutSession } from "./session-context";
 export function CouponBox({
   applied,
   refusals,
+  codesLeft,
 }: {
   applied: string[];
   refusals: Record<string, string>;
+  /** Codes the buyer may still enter. At 0 the field goes: a second code would be refused. */
+  codesLeft?: number;
 }) {
   const router = useRouter();
   const session = useCheckoutSession();
@@ -127,39 +130,41 @@ export function CouponBox({
 
       <CouponRefusals refusals={refusals} />
 
-      <form onSubmit={apply} className="flex flex-col gap-1.5">
-        <Label htmlFor="checkout-coupon" className="text-sm font-medium">
-          Coupon code
-        </Label>
-        <div className="flex items-center gap-2">
-          <Input
-            id="checkout-coupon"
-            value={code}
-            onChange={(e) => {
-              setCode(e.target.value);
-              if (error) setError(null);
-            }}
-            spellCheck={false}
-            autoCapitalize="characters"
-            autoComplete="off"
-            maxLength={100}
-            aria-invalid={error ? true : undefined}
-            className="min-w-0 flex-1"
-          />
-          {/* `outline`, not a filled button: on a storefront route `--solid` is rewritten to
+      {codesLeft === 0 ? null : (
+        <form onSubmit={apply} className="flex flex-col gap-1.5">
+          <Label htmlFor="checkout-coupon" className="text-sm font-medium">
+            Coupon code
+          </Label>
+          <div className="flex items-center gap-2">
+            <Input
+              id="checkout-coupon"
+              value={code}
+              onChange={(e) => {
+                setCode(e.target.value);
+                if (error) setError(null);
+              }}
+              spellCheck={false}
+              autoCapitalize="characters"
+              autoComplete="off"
+              maxLength={100}
+              aria-invalid={error ? true : undefined}
+              className="min-w-0 flex-1"
+            />
+            {/* `outline`, not a filled button: on a storefront route `--solid` is rewritten to
             the MERCHANT's raw brand colour (lib/brand.ts), and a full-strength brand button
             for a secondary action shouts over the one that actually completes the
             checkout. */}
-          <Button type="submit" variant="outline" disabled={!code.trim() || !!busy}>
-            {busy === "apply" ? "Applying…" : "Apply"}
-          </Button>
-        </div>
-        {error ? (
-          <p className="text-xs font-medium text-destructive" role="alert">
-            {error}
-          </p>
-        ) : null}
-      </form>
+            <Button type="submit" variant="outline" disabled={!code.trim() || !!busy}>
+              {busy === "apply" ? "Applying…" : "Apply"}
+            </Button>
+          </div>
+          {error ? (
+            <p className="text-xs font-medium text-destructive" role="alert">
+              {error}
+            </p>
+          ) : null}
+        </form>
+      )}
     </Card>
   );
 }

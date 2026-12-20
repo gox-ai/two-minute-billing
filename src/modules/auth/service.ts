@@ -18,6 +18,8 @@ import {
   userPasskeys,
   webauthnChallenges,
   roles,
+  apiKeys,
+  oauthGrants,
 } from "@db/schema";
 import {
   effectivePermissions,
@@ -87,6 +89,53 @@ export interface CustomRoleRef {
 /** A member's effective permission keys. */
 export function permissionsOf(u: { role: Role; customRole?: CustomRoleRef | null }) {
   return effectivePermissions(u.role, u.customRole);
+}
+
+/** A member's permissions as they stand now; null when they are not an accepted member. */
+export async function livePermissionsOf(
+  organizationId: string,
+  userId: string,
+): Promise<ReadonlySet<string> | null> {
+  const [row] = await systemDb
+    .select({ m: memberships, r: roles })
+    .from(memberships)
+    .leftJoin(roles, eq(roles.id, memberships.customRoleId))
+    .where(
+      and(
+        eq(memberships.userId, userId),
+        eq(memberships.organizationId, organizationId),
+        isNotNull(memberships.acceptedAt),
+      ),
+    )
+    .limit(1);
+  if (!row) return null;
+  return permissionsOf({
+    role: row.m.role as Role,
+    customRole: row.r ? customRoleRef(row.r) : null,
+  });
+}
+
+/**
+ * End every connected-app grant a person approved (in one organization, or all), and the
+ * read keys behind them. Called when their access changes or may have been stolen.
+ */
+export async function revokeOAuthGrantsOf(userId: string, organizationId?: string): Promise<void> {
+  const ended = await systemDb
+    .update(oauthGrants)
+    .set({ revokedAt: new Date() })
+    .where(
+      and(
+        eq(oauthGrants.userId, userId),
+        isNull(oauthGrants.revokedAt),
+        ...(organizationId ? [eq(oauthGrants.organizationId, organizationId)] : []),
+      ),
+    )
+    .returning({ apiKeyId: oauthGrants.apiKeyId });
+  for (const g of ended)
+    await systemDb
+      .update(apiKeys)
+      .set({ revokedAt: new Date() })
+      .where(and(eq(apiKeys.id, g.apiKeyId), isNull(apiKeys.revokedAt)));
 }
 
 /** Granting or touching something the actor does not hold (escalation guard). Routes answer 403. */
@@ -386,7 +435,7 @@ export async function inviteUser(input: {
   let [user] = await systemDb.select().from(users).where(eq(users.email, email)).limit(1);
   // An account someone can already sign into joins only when that person accepts (0498).
   // Until then the org sees what the inviter typed and a fresh id, as for a new invitee.
-  const pending = !!user && hasCredential(user);
+  const existingAccount = !!user && hasCredential(user);
   if (!user) {
     [user] = await systemDb
       .insert(users)
@@ -417,13 +466,17 @@ export async function inviteUser(input: {
     )
     .limit(1);
   if (existingMembership) throw new AuthError("User is already a member of this organization");
-  const inviteId = pending ? publicId("usr") : null;
+  // Every invite starts pending, a new address too (pentest M-M2): the person joins only by
+  // accepting, through the link, a Google sign-in started from it, or their own session.
+  const inviteId = publicId("usr");
   await systemDb.insert(memberships).values({
     organizationId: input.organizationId,
     userId: user!.id,
     role: target.role,
     customRoleId: target.customRole?.id ?? null,
-    ...(pending ? { acceptedAt: null, inviteId, inviteName: input.name?.trim() || null } : {}),
+    acceptedAt: null,
+    inviteId,
+    inviteName: input.name?.trim() || null,
   });
 
   const [org] = await systemDb
@@ -432,7 +485,7 @@ export async function inviteUser(input: {
     .where(eq(organizations.id, input.organizationId))
     .limit(1);
   const inviter = await inviterOf(input.actorUserId);
-  if (pending) {
+  if (existingAccount) {
     await sendMembershipInviteEmail({
       user: user!,
       org: org!,
@@ -447,7 +500,7 @@ export async function inviteUser(input: {
       inviter,
     });
   }
-  const shownId = inviteId ?? user!.publicId;
+  const shownId = inviteId;
   // An invite GRANTS A ROLE, so it belongs in the audit log next to the changes and
   // removals (2026-08-30). It was the one operator-privilege write with no trail at all.
   await writeAuditLog({
@@ -606,6 +659,47 @@ function hasCredential(u: { passwordHash: string | null; googleSub: string | nul
   return u.passwordHash !== null || u.googleSub !== null;
 }
 
+/**
+ * Accepts every pending membership of an account that had no way to sign in: the invite link
+ * (or a Google sign-in started from it) is the acceptance. Such an account has only invites.
+ */
+async function acceptInvitedMemberships(userId: string, now: Date): Promise<void> {
+  await systemDb
+    .update(memberships)
+    .set({ acceptedAt: now, inviteId: null, inviteName: null })
+    .where(and(eq(memberships.userId, userId), isNull(memberships.acceptedAt)));
+}
+
+/** Spends an invite link for this user, for a Google sign-in started from it. */
+async function spendInviteToken(userId: string, token: string, now: Date): Promise<boolean> {
+  if (!token.startsWith("invt_")) return false;
+  const [claimed] = await systemDb
+    .update(authTokens)
+    .set({ consumedAt: now })
+    .where(
+      and(
+        eq(authTokens.tokenHash, sessionHash(token)),
+        eq(authTokens.purpose, "invite"),
+        eq(authTokens.userId, userId),
+        isNull(authTokens.consumedAt),
+        gt(authTokens.expiresAt, now),
+      ),
+    )
+    .returning({ id: authTokens.id });
+  if (!claimed) return false;
+  await systemDb
+    .update(authTokens)
+    .set({ consumedAt: now })
+    .where(
+      and(
+        eq(authTokens.userId, userId),
+        eq(authTokens.purpose, "invite"),
+        isNull(authTokens.consumedAt),
+      ),
+    );
+  return true;
+}
+
 /** The pending-invite mail (0498). No token: accepting needs the person's own session. */
 async function sendMembershipInviteEmail(input: {
   user: typeof users.$inferSelect;
@@ -732,6 +826,7 @@ export async function acceptInvite(
       ),
     );
 
+  await acceptInvitedMemberships(user.id, now);
   log.log("invite accepted", { user: user.publicId });
   // Through the choke point: an existing account with a second factor still owes its code.
   return completeSignIn(user, "password", ctx);
@@ -996,6 +1091,8 @@ export async function revokeOtherSessions(
     .returning({ id: sessions.id });
   log.info("other sessions signed out", { user: userId, signedOut: gone.length });
   await forgetAllTrustedBrowsers(userId, "signed_out_other_browsers", ctx);
+  // A connected app is another way in: "sign out everywhere" ends it too.
+  await revokeOAuthGrantsOf(userId);
   await securityEvent(userId, "sessions_revoked", { ctx, metadata: { signed_out: gone.length } });
   return gone.length;
 }
@@ -1051,6 +1148,7 @@ export async function changePassword(input: {
   } else {
     await systemDb.delete(sessions).where(eq(sessions.userId, user.id));
   }
+  await revokeOAuthGrantsOf(user.id);
   await forgetAllTrustedBrowsers(
     user.id,
     user.passwordHash ? "password_changed" : "password_added",
@@ -1135,7 +1233,7 @@ export async function login(
   // message as a wrong password. Saying "this account is locked" would confirm the
   // address exists — turning the lockout into the account-enumeration oracle the
   // constant-time compare below exists to deny (SR-2026-010).
-  const locked = !!user?.lockedUntil && user.lockedUntil > new Date();
+  let locked = !!user?.lockedUntil && user.lockedUntil > new Date();
 
   // Always run a hash comparison to avoid leaking which emails exist (timing). A user
   // with a NULL hash is an unaccepted INVITE (0197) — it cannot be signed into, and it
@@ -1154,8 +1252,12 @@ export async function login(
   const ok = user?.passwordHash
     ? verifyPassword(password, user.passwordHash)
     : verifyPassword(password, DUMMY);
+  // The lock stops password guessing; it must not let anyone who knows the address keep its
+  // owner out (pentest M-M5). The right password from a browser the owner trusted passes.
+  if (locked && ok && user && (await isTrustedBrowser(user.id, ctx.trustedBrowserToken)))
+    locked = false;
   if (!user || !user.passwordHash || !ok || locked) {
-    if (user && !locked) await recordFailedLogin(user.id, user.failedLoginCount);
+    if (user && !locked) await recordFailedLogin(user.id);
     // The TABLE carries the address and the outcome; the log line still carries neither
     // (audit M5). That split is the point — `login_attempts` is queryable by whoever is
     // investigating, while the log sink is shipped off-box and read by more people, so it
@@ -1255,7 +1357,7 @@ async function completeSignIn(
     const check = await verifyMfaForLogin(user.id, opts.mfaCode);
     if (!check.ok) {
       // A wrong code counts against the same lockout a wrong password uses.
-      await recordFailedLogin(user.id, user.failedLoginCount);
+      await recordFailedLogin(user.id);
       await recordLoginAttempt("mfa_failed", { email, userId: user.id, ctx });
       await recordFailedSecondFactor(user.id, authMethod, ctx);
       log.info("failed second factor", { user: user.id });
@@ -1890,7 +1992,8 @@ export async function resendMemberInvite(input: {
     .where(eq(organizations.id, input.organizationId))
     .limit(1);
   const inviter = await inviterOf(input.actorUserId);
-  if (pending) {
+  // A link only to an account nobody can sign into yet; an existing account gets the tokenless mail.
+  if (hasCredential(u)) {
     await sendMembershipInviteEmail({
       user: u,
       org: org!,
@@ -2029,6 +2132,8 @@ export async function loginWithGoogle(
     name?: string | null;
     /** Google's photo URL, already limited to `https:`. Absent or null clears the stored one. */
     picture?: string | null;
+    /** The invite link this sign-in started from (`/invite` → Continue with Google). */
+    inviteToken?: string | null;
   },
   /**
    * The client that signed in. Defaulted so the signature stays additive, but the caller
@@ -2093,23 +2198,43 @@ export async function loginWithGoogle(
     log.log("google account linked", { user: user.publicId });
   }
 
-  const [m] = await systemDb
+  let [m] = await systemDb
     .select()
     .from(memberships)
     .where(and(eq(memberships.userId, user.id), isNotNull(memberships.acceptedAt)))
     .limit(1);
   if (!m) {
+    // Only invites (pentest M-M2). They are accepted when this sign-in started from the
+    // invite link, or when sign-up is closed and joining is the only way in. With sign-up
+    // open, the person gets the sign-up form: their own organization, the invites still
+    // waiting for them to accept.
+    const now = new Date();
+    const viaInvite =
+      !!input.inviteToken && (await spendInviteToken(user.id, input.inviteToken, now));
+    if (viaInvite || (!signupOffered() && !user.passwordHash)) {
+      await acceptInvitedMemberships(user.id, now);
+      [m] = await systemDb
+        .select()
+        .from(memberships)
+        .where(and(eq(memberships.userId, user.id), isNotNull(memberships.acceptedAt)))
+        .limit(1);
+    } else if (!user.passwordHash) {
+      throw new GoogleSignupRequired({
+        sub: input.googleSub,
+        email: e,
+        name: input.name ?? null,
+        picture: input.picture ?? null,
+      });
+    }
+  }
+  if (!m) {
     throw new AuthError(
       "No tmbilling account is linked to that Google address. Ask an administrator for an invite.",
     );
   }
-  // A locked account stays locked whichever door is tried. Google sign-in bypassing the
-  // lockout would make the lockout a password-only control and the attacker's job a
-  // matter of choosing the other entrance.
-  if (user.lockedUntil && user.lockedUntil > new Date()) {
-    log.info("google sign-in refused — account locked", { user: user.publicId });
-    throw new AuthError("Invalid email or password");
-  }
+  // The lockout counts wrong passwords and codes, so it does not stop a Google sign-in: a
+  // verified Google identity is not a guess, and refusing it would let anyone who knows the
+  // address keep its owner out (pentest M-M5). A second factor is still asked for.
 
   // Kept current on every Google sign-in, and cleared when Google sends none: a photo the
   // person removed from Google must not stay on their profile here.
@@ -2308,6 +2433,7 @@ export async function resetPasswordWithToken(
     .where(eq(users.id, claimed.userId!));
 
   await systemDb.delete(sessions).where(eq(sessions.userId, claimed.userId!));
+  await revokeOAuthGrantsOf(claimed.userId!);
   // Any OTHER outstanding reset for this account dies with it: a second link in the
   // inbox must not still work after the first has been used.
   await systemDb
@@ -2360,20 +2486,22 @@ export async function sweepLoginAttempts(now: Date = new Date()): Promise<{ dele
  * service inversion SR-2026-009 Finding 3 calls out, where the defence becomes the
  * attack. Self-expiring, the worst an attacker achieves is a delay.
  */
-async function recordFailedLogin(userId: string, current: number): Promise<void> {
-  const next = current + 1;
-  const lock = next >= config.LOGIN_LOCKOUT_THRESHOLD;
-  await systemDb
+async function recordFailedLogin(userId: string): Promise<void> {
+  // One atomic increment: parallel wrong codes read the same count, and a read-then-write
+  // let each overwrite the others so the lockout never came (pentest S-M9).
+  const threshold = config.LOGIN_LOCKOUT_THRESHOLD;
+  const lockedUntil = new Date(Date.now() + config.LOGIN_LOCKOUT_MINUTES * 60_000);
+  const [row] = await systemDb
     .update(users)
     .set({
       // Reset the run on lock so the next window starts clean rather than locking
       // again on the first failure after it expires.
-      failedLoginCount: lock ? 0 : next,
-      ...(lock
-        ? { lockedUntil: new Date(Date.now() + config.LOGIN_LOCKOUT_MINUTES * 60_000) }
-        : {}),
+      failedLoginCount: sql`CASE WHEN ${users.failedLoginCount} + 1 >= ${threshold} THEN 0 ELSE ${users.failedLoginCount} + 1 END`,
+      lockedUntil: sql`CASE WHEN ${users.failedLoginCount} + 1 >= ${threshold} THEN ${lockedUntil.toISOString()}::timestamptz ELSE ${users.lockedUntil} END`,
     })
-    .where(eq(users.id, userId));
+    .where(eq(users.id, userId))
+    .returning({ count: users.failedLoginCount, lockedUntil: users.lockedUntil });
+  const lock = !!row && row.count === 0 && row.lockedUntil?.getTime() === lockedUntil.getTime();
   if (lock) {
     // The one auth event worth a timestamped record without being asked: it is both
     // the signal that someone is guessing and the explanation for the support ticket
@@ -2941,6 +3069,7 @@ export async function disableMfa(input: {
     .returning({ id: sessions.id });
   log.info("second factor disabled", { user: input.userId, signedOut: gone.length });
   await forgetAllTrustedBrowsers(input.userId, "two_factor_disabled", input.ctx);
+  await revokeOAuthGrantsOf(input.userId);
   if (input.by !== "support") {
     await securityEvent(input.userId, "two_factor_disabled", {
       ctx: input.ctx,
@@ -3048,7 +3177,7 @@ async function failSecondStep(
   authMethod: FirstFactor,
   ctx: LoginContext,
 ): Promise<void> {
-  await recordFailedLogin(user.id, user.failedLoginCount);
+  await recordFailedLogin(user.id);
   await recordLoginAttempt("mfa_failed", { email: user.email, userId: user.id, ctx });
   await recordFailedSecondFactor(user.id, authMethod, ctx);
   log.info("failed second factor", { user: user.id });
@@ -3138,10 +3267,8 @@ export async function signInWithPasskey(
   const { userId } = await verifyAuthentication({ purpose: "sign_in", handle, response, ctx });
   const [user] = await systemDb.select().from(users).where(eq(users.id, userId)).limit(1);
   if (!user) throw new PasskeyError("This passkey is not linked to your account now.", "not_found");
-  if (user.lockedUntil && user.lockedUntil > new Date()) {
-    await recordLoginAttempt("locked", { email: user.email, userId: user.id, ctx });
-    throw new AuthError("This account is locked now. Try again later.");
-  }
+  // A passkey is both factors and cannot be guessed, so the lockout for wrong passwords and
+  // codes does not stop it (pentest M-M5).
   if (user.failedLoginCount > 0) {
     await systemDb.update(users).set({ failedLoginCount: 0 }).where(eq(users.id, user.id));
   }
@@ -3392,7 +3519,7 @@ export async function stepUp(input: {
     if (!input.code) throw new AuthError("Enter the code from your authenticator app");
     const check = await verifyMfaForLogin(user.id, input.code);
     if (!check.ok) {
-      await recordFailedLogin(user.id, user.failedLoginCount);
+      await recordFailedLogin(user.id);
       log.info("failed step-up code", { user: user.id });
       throw new AuthError("That code is not valid");
     }
@@ -3403,7 +3530,7 @@ export async function stepUp(input: {
     if (!user.passwordHash || !verifyPassword(input.password, user.passwordHash)) {
       // Counted, because this route verifies a password and is therefore a guessing oracle
       // for whoever holds a stolen session — the same reasoning as `changePassword`.
-      await recordFailedLogin(user.id, user.failedLoginCount);
+      await recordFailedLogin(user.id);
       log.info("failed step-up password", { user: user.id });
       throw new AuthError("That password is not correct");
     }

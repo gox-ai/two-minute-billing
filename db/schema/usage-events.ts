@@ -120,6 +120,8 @@ export const usageEvents = pgTable(
       t.timestamp,
     ),
     index("usage_events_business_key_idx").on(t.businessId, t.key),
+    // A folded read's unfolded tail, by receive order (0584).
+    index("usage_events_customer_event_id_idx").on(t.businessId, t.customerId, t.eventName, t.id),
     index("usage_events_unmatched_idx")
       .on(t.businessId, t.customerKey)
       .where(sql`customer_id IS NULL`),
@@ -206,6 +208,47 @@ export const usageRollups = pgTable(
       name: "usage_rollups_pkey",
       columns: [t.customerId, t.meterId, t.bucketStart, t.groupValues, t.currency, t.generation],
     }),
+    // 0588: INCLUDE (customer_id, meter_id), which drizzle cannot express.
+    index("usage_rollups_business_bucket_idx").on(t.businessId, t.bucketStart),
+    // 0593: stopped customers, by loose index scan.
+    index("usage_rollups_business_customer_idx").on(t.businessId, t.customerId, t.bucketStart),
+  ],
+);
+
+/**
+ * Distinct values of a `unique` meter (not recurring) per customer and UTC day (0585), folded
+ * with the rollups: `readUnique` counts a window's whole days from here. `key` = 'v' || value,
+ * or 'h' || sha-256 past 200 characters.
+ */
+export const usageUniqueDays = pgTable(
+  "usage_unique_days",
+  {
+    organizationId: uuid("organization_id").notNull(),
+    businessId: uuid("business_id").notNull(),
+    customerId: uuid("customer_id").notNull(),
+    meterId: uuid("meter_id").notNull(),
+    dayStart: timestamp("day_start", { withTimezone: true }).notNull(),
+    groupValues: text("group_values")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    /** `group_values` as `key` is to its value: 'v' || array text, or 'h' || its sha-256. */
+    groupKey: text("group_key").notNull(),
+    currency: text("currency").notNull().default(""),
+    key: text("key").notNull(),
+    eventCount: bigint("event_count", { mode: "bigint" })
+      .notNull()
+      .default(sql`0`),
+    amountSum: numeric("amount_sum").notNull().default("0"),
+    costSum: numeric("cost_sum").notNull().default("0"),
+  },
+  (t) => [
+    primaryKey({
+      name: "usage_unique_days_pkey",
+      columns: [t.customerId, t.meterId, t.dayStart, t.groupKey, t.currency, t.key],
+    }),
+    index("usage_unique_days_business_day_idx").on(t.businessId, t.dayStart),
+    index("usage_unique_days_day_idx").on(t.dayStart),
   ],
 );
 

@@ -66,6 +66,7 @@ import {
   customers,
   receipts,
   paymentRequests,
+  transactions,
 } from "@db/schema";
 import { listReceiptsPage } from "@/modules/receipts/service";
 import { listPaymentRequestsPage } from "@/modules/payment-requests/service";
@@ -299,6 +300,66 @@ async function assertPagedContract<T>(
       })
     ).total === 4,
   );
+
+  // The money log by subscription: a row that carries the subscription itself, a row reached
+  // through the subscription's invoice, never another subscription's row; the id matches in any case.
+  {
+    const subs = (await listSubscriptionsPage(orgId, biz.id, { limit: 2 })).data.map(
+      (r) => r.subscription,
+    );
+    const [mine, theirs] = [subs[0]!, subs[1]!];
+    const txnFor = (over: { subscriptionId?: string; invoiceId?: string; customerId: string }) =>
+      recordTransaction({
+        organizationId: orgId,
+        businessId: biz.id,
+        type: "payment",
+        status: "succeeded",
+        amountMinor: 900n,
+        currency: "USD",
+        gatewayKey: "tmtest",
+        ...over,
+      });
+    await txnFor({ subscriptionId: mine.id, customerId: mine.customerId });
+    await txnFor({ subscriptionId: theirs.id, customerId: theirs.customerId });
+    const [inv] = await systemDb
+      .select({ id: invoices.id })
+      .from(invoices)
+      .where(eq(invoices.subscriptionId, mine.id))
+      .limit(1);
+    if (inv) await txnFor({ invoiceId: inv.id, customerId: mine.customerId });
+    else console.log("  note: no invoice for the subscription; the invoice path is not covered");
+    const bySub = (value: string) =>
+      listTransactionsPage(orgId, biz.id, {
+        filters: [{ field: "subscription", op: "is", value }],
+      });
+    const own = await bySub(mine.publicId);
+    const expected = (
+      await systemDb
+        .select({ n: sql<number>`count(*)::int` })
+        .from(transactions)
+        .leftJoin(invoices, eq(transactions.invoiceId, invoices.id))
+        .where(
+          and(
+            eq(transactions.businessId, biz.id),
+            sql`coalesce(${transactions.subscriptionId}, ${invoices.subscriptionId}) = ${mine.id}`,
+          ),
+        )
+    )[0]!.n;
+    ok(
+      "transactions: subscription filter finds the subscription's own and invoice rows, and only them",
+      own.total === expected &&
+        expected >= (inv ? 2 : 1) &&
+        own.data.every((r) => r.txn.subscriptionId === mine.id || r.txn.invoiceId === inv?.id),
+    );
+    ok(
+      "transactions: subscription filter matches the public id in any case",
+      (await bySub(mine.publicId.toUpperCase())).total === expected,
+    );
+    ok(
+      "transactions: subscription filter on an unknown id matches nothing",
+      (await bySub("sub_doesnotexist")).total === 0,
+    );
+  }
 }
 
 // ── Invoices ─────────────────────────────────────────────────────────────────

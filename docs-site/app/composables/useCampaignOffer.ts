@@ -27,37 +27,16 @@ export function useCampaignOffer() {
   });
   return computed<(Offer & { headline: number }) | null>(() => {
     const o = (data.value?.offers?.[0] as Offer | undefined) ?? null;
-    return o ? { ...o, headline: headlinePercent(o, data.value?.plans ?? []) } : null;
+    return o ? { ...o, headline: headlinePercent(o) } : null;
   });
 }
 
-interface PricedPlan {
-  name: string;
-  currency: string;
-  interval: "month" | "year";
-  amountMinor: number;
-}
-
 /**
- * The one number we advertise: what a covered yearly plan's first year saves against paying
- * monthly for twelve months (the yearly discount and the campaign together, e.g. 20% then 50%
- * = 60%). The lowest across plans, floored, so it never overstates a plan. Falls back to the
- * campaign's own percent when it covers no yearly plan.
+ * The one number we advertise: the campaign's own percent. Cloud is monthly only, so there is
+ * no yearly discount to add. The second argument stays for callers that still pass the plans.
  */
-export function headlinePercent(o: Offer, plans: PricedPlan[]): number {
-  if (!offerCovers(o, "year")) return o.percentOff;
-  const saves = plans
-    .filter((y) => y.interval === "year" && y.amountMinor > 0)
-    .map((y) => {
-      const m = plans.find(
-        (p) => p.interval === "month" && p.name === y.name && p.currency === y.currency,
-      );
-      if (!m) return null;
-      const firstYear = Math.round(y.amountMinor * (1 - o.percentOff / 100));
-      return 1 - firstYear / (m.amountMinor * 12);
-    })
-    .filter((v): v is number => v != null);
-  return saves.length ? Math.floor(Math.min(...saves) * 100) : o.percentOff;
+export function headlinePercent(o: Offer, _plans?: unknown): number {
+  return o.percentOff;
 }
 
 /** "December 2": the offer's last day, a date in our business's timezone. */
@@ -69,9 +48,8 @@ export function offerLastDay(o: Pick<Offer, "endsOn">, month: "long" | "short" =
   });
 }
 
-/** Which plans it covers, as a buyer reads it: "yearly plans", "monthly plans", "paid plans". */
-export function offerPlans(o: Pick<Offer, "intervals">): string {
-  if (o.intervals.length === 1) return o.intervals[0] === "year" ? "yearly plans" : "monthly plans";
+/** Which plans it covers: Cloud has one monthly paid plan, so "paid plans". */
+export function offerPlans(_o?: Pick<Offer, "intervals">): string {
   return "paid plans";
 }
 

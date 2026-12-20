@@ -612,6 +612,23 @@ async function dueItems(tx: Tx, customerId: string, now: Date) {
 }
 
 /**
+ * Whether `ensureCreditWindows` would write anything now (one read, no lock, no write). A due
+ * row that `advanceItemClock` leaves as it is (no reset with no cursor, a deleted subscription
+ * with no cursor, a trial or a term with no period whose cursor is already its wake) is not due.
+ */
+export async function creditWindowsDue(tx: Tx, customerId: string, now: Date): Promise<boolean> {
+  return (await dueItems(tx, customerId, now)).some(({ sub, item, price }) => {
+    const cursor = item.nextCreditResetAt;
+    if (!itemReset(price.grantsCredit)) return !!cursor;
+    if (!(CLOCK_STATUSES as readonly string[]).includes(sub.status) || sub.deletedAt)
+      return !!cursor;
+    if (!sub.currentPeriodStart || !sub.currentPeriodEnd || sub.status === "in_trial")
+      return String(cursor) !== String(sub.trialEnd ?? null);
+    return true;
+  });
+}
+
+/**
  * Grant every window that is due for this customer, so a reader that needs a balance now
  * never reads an under-granted one when the job is late. Cheap when nothing is due.
  */

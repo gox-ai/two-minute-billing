@@ -3,6 +3,7 @@ import { isOrder, orderRuleOn } from "./order-predicate";
 import type { Tx } from "@/platform/db";
 import { allocateProRata, billedRevenueByInvoice } from "@/modules/payments/attribution";
 import { revenueTotalsByInvoice } from "./revenue-totals";
+import { closePeriod, newSlot, periodState, stateBefore, type PrefixSlot } from "./lifetime-carry";
 import type { DimensionId } from "./measures";
 import type { MetricDailyRow } from "./write";
 
@@ -51,17 +52,59 @@ export const ORDER_MEASURE_DIMS: Record<string, readonly DimensionId[]> = {
 
 const n = (v: string | number | bigint | null | undefined): bigint => BigInt(v ?? 0);
 
+/** Per currency, every order before an instant: its revenue and who bought it. */
+export type OrderLifetime = Map<string, { revenue: bigint; customers: Set<string> }>;
+
 export async function computeOrderMeasures(input: {
   tx: Tx;
   businessId: string;
   from: Date;
   toExclusive: Date;
+  carry?: PrefixSlot<OrderLifetime>;
 }): Promise<MetricDailyRow[]> {
   const { tx, businessId, from, toExclusive } = input;
   const startsAt = sql`${from.toISOString()}::timestamptz`;
   const endsAt = sql`${toExclusive.toISOString()}::timestamptz`;
   const inWindowOrder = sql`i.business_id = ${businessId}
     and i.created_at >= ${startsAt} and i.created_at < ${endsAt} and ${isOrder()}`;
+
+  // Orders before the window come from the running total; the window is read per day.
+  const slot = input.carry ?? newSlot<OrderLifetime>();
+  const foldEver = async (
+    state: OrderLifetime,
+    docs: ReadonlyArray<{ id: string; customer: string; currency: string }>,
+  ) => {
+    const revenue = await revenueTotalsByInvoice(
+      tx,
+      docs.map((d) => d.id),
+    );
+    for (const d of docs) {
+      let a = state.get(d.currency);
+      if (!a) state.set(d.currency, (a = { revenue: 0n, customers: new Set() }));
+      a.revenue += revenue.get(d.id) ?? 0n;
+      a.customers.add(d.customer);
+    }
+  };
+  const prefix = await stateBefore(
+    slot,
+    from,
+    () => new Map(),
+    async (state, lo, hi) =>
+      foldEver(
+        state,
+        (await tx.execute(sql`
+          select i.id, i.customer_id::text as customer, upper(i.currency) as currency
+          from invoices i
+          where i.business_id = ${businessId}
+            and ${lo == null ? sql`true` : sql`i.created_at >= ${lo.toISOString()}::timestamptz`}
+            and i.created_at < ${hi.toISOString()}::timestamptz and ${isOrder()}`)) as unknown as Array<{
+          id: string;
+          customer: string;
+          currency: string;
+        }>,
+      ),
+  );
+  const ever = periodState(slot, prefix);
 
   const docs = (await tx.execute(sql`
     select i.id, i.customer_id::text as customer, upper(i.currency) as currency,
@@ -75,7 +118,7 @@ export async function computeOrderMeasures(input: {
         and ${orderRuleOn("e")}) as repeat,
       coalesce(upper(c.country), 'none') as country
     from invoices i left join customers c on c.id = i.customer_id
-    where i.business_id = ${businessId} and i.created_at < ${endsAt} and ${isOrder()}`)) as unknown as Array<{
+    where ${inWindowOrder}`)) as unknown as Array<{
     id: string;
     customer: string;
     currency: string;
@@ -84,17 +127,15 @@ export async function computeOrderMeasures(input: {
     repeat: boolean;
     country: string;
   }>;
+  await foldEver(ever, docs);
+  closePeriod(slot, toExclusive);
   // Nothing ever sold this way by the period's end: no rows, not a wall of zeros.
-  if (docs.length === 0) return [];
+  if (ever.size === 0) return [];
 
-  const inWindow = docs.filter((d) => d.current);
+  const inWindow = docs;
   const folded = await billedRevenueByInvoice(
     tx,
     inWindow.map((d) => d.id),
-  );
-  const lifetime = await revenueTotalsByInvoice(
-    tx,
-    docs.map((d) => d.id),
   );
 
   const gateways = (await tx.execute(sql`
@@ -169,16 +210,12 @@ export async function computeOrderMeasures(input: {
   const returning = new Map<string, Set<string>>();
   const everBuyers = new Map<string, Set<string>>();
   const everRevenue = new Map<string, bigint>();
-  for (const currency of new Set(docs.map((d) => d.currency))) {
+  for (const [currency, e] of ever) {
     for (const m of ORDER_SUMS) add(m, "", "", currency, 0n);
     buyers.set(currency, new Set());
     returning.set(currency, new Set());
-    everBuyers.set(currency, new Set());
-    everRevenue.set(currency, 0n);
-  }
-  for (const d of docs) {
-    everBuyers.get(d.currency)!.add(d.customer);
-    everRevenue.set(d.currency, everRevenue.get(d.currency)! + (lifetime.get(d.id) ?? 0n));
+    everBuyers.set(currency, e.customers);
+    everRevenue.set(currency, e.revenue);
   }
   for (const d of inWindow) {
     const slices: Array<[string, string]> = [

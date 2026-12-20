@@ -2,7 +2,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import { updateTraceContext } from "@/platform/trace";
 import { eq } from "drizzle-orm";
 import { systemDb } from "@/platform/db";
-import { pinRequestClock } from "@/platform/clock";
+import { noteRequestClock, pinRequestClock } from "@/platform/clock";
 import { timeTravels } from "@db/schema";
 import { z } from "zod";
 import { getBusinessByPublicId } from "@/modules/tenancy/service";
@@ -67,8 +67,9 @@ export async function resolveBusiness(req: FastifyRequest, reply: FastifyReply) 
       .from(timeTravels)
       .where(eq(timeTravels.businessId, business.id))
       .limit(1);
+    noteRequestClock(business.id, tm?.simulatedNow ?? null);
     if (tm?.simulatedNow) pinRequestClock(business.id, tm.simulatedNow);
-  }
+  } else noteRequestClock(business.id, null);
   return business;
 }
 
@@ -506,7 +507,11 @@ export function requirePerm(key: PermissionKey) {
       if (req.operatorPermissions?.has(key)) return;
       return missingPermission(reply, def, true);
     }
-    if (apiKeyHolds(def, req.apiKeyScope ?? null, req.apiKeyPermissions ?? null)) return;
+    if (
+      apiKeyHolds(def, req.apiKeyScope ?? null, req.apiKeyPermissions ?? null) &&
+      (!req.delegatedPermissions || req.delegatedPermissions.has(key))
+    )
+      return;
     return missingPermission(reply, def, false);
   };
   (fn as unknown as Tagged)[PERMISSION_TAG] = key;
@@ -517,7 +522,10 @@ export function requirePerm(key: PermissionKey) {
 export function callerHolds(req: FastifyRequest, key: PermissionKey): boolean {
   const def = permissionDef(key)!;
   if (req.hasOperator) return req.operatorPermissions?.has(key) ?? false;
-  return apiKeyHolds(def, req.apiKeyScope ?? null, req.apiKeyPermissions ?? null);
+  return (
+    apiKeyHolds(def, req.apiKeyScope ?? null, req.apiKeyPermissions ?? null) &&
+    (!req.delegatedPermissions || req.delegatedPermissions.has(key))
+  );
 }
 
 /** Declare an `authenticate` route open to every caller, and why. Checks nothing. */

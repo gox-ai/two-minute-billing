@@ -1,5 +1,5 @@
 ---
-title: "Payments"
+title: "Payments API"
 description: "What happens when a gateway says no."
 seo:
   title: "Payments API reference"

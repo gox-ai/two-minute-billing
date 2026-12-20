@@ -8,10 +8,20 @@ import {
   index,
   boolean,
   integer,
+  bigint,
+  jsonb,
+  date,
 } from "drizzle-orm/pg-core";
 import { organizations, businesses } from "./tenancy";
 import { customers } from "./customers";
 import { subscriptions } from "./subscriptions";
+
+export type CancelAnswer = {
+  key: string;
+  label: string;
+  kind: "text" | "yes_no";
+  answer: string;
+};
 
 /**
  * Customer-scoped portal sessions (P14 slice) — short-lived bearer tokens an
@@ -79,6 +89,10 @@ export const portalSessions = pgTable(
     forwardUrl: text("forward_url"),
     // 0551: the one website that may frame this session (`embedding` module). Null = hosted only.
     embedOrigin: text("embed_origin"),
+    /** Cancel-flow override from the merchant's app: `{skip_offers?, coupon?}` (0571). */
+    retention: jsonb("retention"),
+    /** A dashboard preview of the cancel flow: changes are refused or simulated (0577). */
+    preview: boolean("preview").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
@@ -113,13 +127,32 @@ export const retentionEvents = pgTable(
     subscriptionId: uuid("subscription_id")
       .notNull()
       .references(() => subscriptions.id, { onDelete: "cascade" }),
-    /** `offer_accepted` | `cancelled` */
+    /** `flow_started` | `offers_viewed` | `offer_accepted` | `cancelled` */
     kind: text("kind").notNull(),
     /** `pause` | `downgrade` | `discount` | `contact`; null for a cancellation. */
     offer: text("offer"),
     reasonCode: text("reason_code"),
     /** A cancellation that came after the flow showed offers. */
     offersShown: boolean("offers_shown").notNull().default(false),
+    /** The retention rule whose offers the flow showed; null = the default offers. */
+    ruleId: uuid("rule_id"),
+    /** The customer's own words at cancel. */
+    comment: text("comment"),
+    /** The subscription's MRR when the event was recorded, in its currency. */
+    mrrMinor: bigint("mrr_minor", { mode: "number" }),
+    /** A discount offer: what it takes off each month while it lasts. */
+    discountMrrMinor: bigint("discount_mrr_minor", { mode: "number" }),
+    currency: text("currency"),
+    /** The rule experiment arm the customer saw: `a`, `b` or `control` (0572). */
+    variant: text("variant"),
+    /** The product the customer named when they left for a competitor. */
+    competitor: text("competitor"),
+    /** Who took the offer: `customer` (portal) or `staff` (cancel dialog) (0573). */
+    actor: text("actor").notNull().default("customer"),
+    /** `offers_viewed`: the offer kinds the flow showed (0573). */
+    offers: text("offers").array(),
+    /** `cancelled`: the follow-up answers, `[{ key, label, kind, answer }]` (0599). */
+    answers: jsonb("answers").$type<CancelAnswer[]>(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
@@ -152,3 +185,176 @@ export const portalLoginCodes = pgTable(
   },
   (t) => [index("portal_login_codes_lookup_idx").on(t.businessId, t.emailHash, t.createdAt)],
 );
+
+/**
+ * Retention rules: which offers the portal cancel flow shows, by reason and by who is
+ * cancelling. Checked in `position` order; the first enabled rule whose conditions all
+ * match wins. No match = the business's default offers (`storefront_config.retention_*`).
+ */
+export const retentionRules = pgTable(
+  "retention_rules",
+  {
+    id: uuid("id")
+      .default(sql`uuid_v7()`)
+      .primaryKey(),
+    publicId: text("public_id").notNull(), // rrl_…
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    businessId: uuid("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    position: integer("position").notNull().default(0),
+    enabled: boolean("enabled").notNull().default(true),
+    /** `RetentionConditions` (src/modules/retention/rules.ts); every set key must match. */
+    conditions: jsonb("conditions").notNull().default({}),
+    /** `RetentionRuleOffers`: at most one offer of each kind. */
+    offers: jsonb("offers").notNull().default({}),
+    /** `RetentionExperiment`: a control group and/or a variant B; null = no test (0572). */
+    experiment: jsonb("experiment"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    resourceVersion: bigint("resource_version", { mode: "number" }).notNull().default(1),
+  },
+  (t) => [
+    uniqueIndex("retention_rules_public_id_uq").on(t.publicId),
+    index("retention_rules_business_idx").on(t.businessId, t.position),
+  ],
+);
+
+/**
+ * Comment themes for a business and date range: an AI run, made only when a member asks for
+ * one in the Retention report. The newest row for the range is shown (0573).
+ */
+export const retentionCommentThemes = pgTable(
+  "retention_comment_themes",
+  {
+    id: uuid("id")
+      .default(sql`uuid_v7()`)
+      .primaryKey(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    businessId: uuid("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    startDay: date("start_day").notNull(),
+    endDay: date("end_day").notNull(),
+    commentCount: integer("comment_count").notNull(),
+    /** `CommentTheme[]` (src/modules/retention/themes.ts). */
+    themes: jsonb("themes").notNull(),
+    model: text("model").notNull(),
+    createdBy: uuid("created_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("retention_comment_themes_lookup_idx").on(
+      t.businessId,
+      t.startDay,
+      t.endDay,
+      t.createdAt,
+    ),
+  ],
+);
+
+/**
+ * Win-back offers: a coupon for a customer who cancelled or whose subscription ended. Checked
+ * in `position` order; the first enabled offer whose conditions all match is shown (0578).
+ */
+export const winbackOffers = pgTable(
+  "winback_offers",
+  {
+    id: uuid("id")
+      .default(sql`uuid_v7()`)
+      .primaryKey(),
+    publicId: text("public_id").notNull(), // wbo_…
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    businessId: uuid("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    position: integer("position").notNull().default(0),
+    enabled: boolean("enabled").notNull().default(true),
+    /** `WinbackConditions` (src/modules/retention/winback.ts); every set key must match. */
+    conditions: jsonb("conditions").notNull().default({}),
+    coupon: text("coupon").notNull(),
+    /** Days the offer stays open after it is first shown. */
+    validDays: integer("valid_days").notNull().default(14),
+    /** Months before the same customer can get another win-back offer. */
+    waitMonths: integer("wait_months").notNull().default(12),
+    showInPortal: boolean("show_in_portal").notNull().default(true),
+    /** Not read since 0597 (`email_days` replaced it); dropped by a later migration. */
+    emailAfterDays: integer("email_after_days").default(14),
+    /** Days after the cancel to email the offer, ascending, at most 5; null = no email (0597). */
+    emailDays: integer("email_days")
+      .array()
+      .default(sql`'{1,3,5}'`),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    resourceVersion: bigint("resource_version", { mode: "number" }).notNull().default(1),
+  },
+  (t) => [
+    uniqueIndex("winback_offers_public_id_uq").on(t.publicId),
+    index("winback_offers_business_idx").on(t.businessId, t.position),
+  ],
+);
+
+/** One win-back offer shown to one customer: open until `expires_at`, or claimed (0578). */
+export const winbackGrants = pgTable(
+  "winback_grants",
+  {
+    id: uuid("id")
+      .default(sql`uuid_v7()`)
+      .primaryKey(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    businessId: uuid("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    subscriptionId: uuid("subscription_id")
+      .notNull()
+      .references(() => subscriptions.id, { onDelete: "cascade" }),
+    offerId: uuid("offer_id").references(() => winbackOffers.id, { onDelete: "set null" }),
+    coupon: text("coupon").notNull(),
+    /** `in_term`: cancelled, plan still running. `ended`: the subscription ended. */
+    state: text("state").notNull(),
+    mrrMinor: bigint("mrr_minor", { mode: "number" }),
+    currency: text("currency").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    /** `ended`: the restart checkout minted for the claim (cosess_…). */
+    checkoutSession: text("checkout_session"),
+    claimedAt: timestamp("claimed_at", { withTimezone: true }),
+    /** When the win-back email for this grant was queued (0579). */
+    emailedAt: timestamp("emailed_at", { withTimezone: true }),
+    /** Emails of the sequence sent for this grant (0597). */
+    emailsSent: integer("emails_sent").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("winback_grants_customer_idx").on(t.customerId, t.createdAt),
+    index("winback_grants_business_idx").on(t.businessId, t.createdAt),
+  ],
+);
+
+/** The win-back email sweep's memory, one row per cancelled subscription (0579, 0597). */
+export const winbackEmailChecks = pgTable("winback_email_checks", {
+  subscriptionId: uuid("subscription_id")
+    .primaryKey()
+    .references(() => subscriptions.id, { onDelete: "cascade" }),
+  organizationId: uuid("organization_id")
+    .notNull()
+    .references(() => organizations.id, { onDelete: "cascade" }),
+  businessId: uuid("business_id")
+    .notNull()
+    .references(() => businesses.id, { onDelete: "cascade" }),
+  /** done (final) | sent (look again) | not_due | no_offer. */
+  outcome: text("outcome").notNull(),
+  checkedAt: timestamp("checked_at", { withTimezone: true }).defaultNow().notNull(),
+});

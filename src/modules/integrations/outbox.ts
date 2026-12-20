@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, lte, sql } from "drizzle-orm";
 import { afterCommit, systemDb, withTenant, type Tx } from "@/platform/db";
 import { scanBusinessFilter } from "@/platform/clock";
+import { requestMemo } from "@/platform/request-memo";
 import { runBounded } from "@/platform/concurrency";
 import { config } from "@/platform/config";
 import { createLogger } from "@/platform/logger";
@@ -37,16 +38,19 @@ type Event = typeof events.$inferSelect;
  */
 export async function enqueueIntegrationDeliveries(tx: Tx, event: EventRow): Promise<void> {
   if (!event.businessId) return;
-  const conns = await tx
-    .select({ id: integrationConnections.id, provider: integrationConnections.provider })
-    .from(integrationConnections)
-    .where(
-      and(
-        eq(integrationConnections.businessId, event.businessId),
-        eq(integrationConnections.status, "active"),
-        eq(integrationConnections.enabled, true),
+  const businessId = event.businessId;
+  const conns = await requestMemo(`integration-connections:${businessId}`, () =>
+    tx
+      .select({ id: integrationConnections.id, provider: integrationConnections.provider })
+      .from(integrationConnections)
+      .where(
+        and(
+          eq(integrationConnections.businessId, businessId),
+          eq(integrationConnections.status, "active"),
+          eq(integrationConnections.enabled, true),
+        ),
       ),
-    );
+  );
   // The mapping decides which events have a partner call at all; read it here rather than from
   // a stored list, so a mapping that gains an event type needs no backfill.
   const due = conns.filter((c) =>

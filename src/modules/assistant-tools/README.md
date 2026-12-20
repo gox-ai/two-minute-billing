@@ -61,6 +61,10 @@ None (read-only).
 - The SDK (`@modelcontextprotocol/sdk` 1.32.2) negotiates up to protocol 2025-11-25.
 
 ## Changelog
+- **2026-12-14** — `stripInvisible` also strips every format/private-use character, variation
+  selectors and blank fillers, in keys as well as values, and removes live `pstk_`/`cstk_`/
+  `psst_` tokens. `query_records` `where` is bounded (20 paths, lists ≤ 100) and compiled to
+  Set lookups. `/mcp` refuses JSON-RPC batches.
 - **2026-11-18 (feat/customer-zero-balances)** — `credit_balances` in `get_customer` maps the
   API's `balances[]` only. The API now lists a used-up currency at 0 itself, so the fallback that
   added zero rows from the excess-payments list is gone. Billy sees the same rows.

@@ -37,7 +37,7 @@ const sheet = menus.map((m) => ({ label: m.label, value: m.value, menu: m }));
  */
 const ui = {
   // 64px on phones, 80px from 860px up, as on the other Two Minute sites.
-  root: "top-(--mk-campaign-h) [--ui-header-height:4rem] min-[860px]:[--ui-header-height:5rem] bg-default/85 backdrop-blur-md border-b border-muted shadow-[0_1px_12px_-6px_rgb(16_24_40/0.12)]",
+  root: "mk-site-header top-(--mk-campaign-h) [--ui-header-height:4rem] min-[860px]:[--ui-header-height:5rem] bg-default/85 backdrop-blur-md border-b border-muted shadow-[0_1px_12px_-6px_rgb(16_24_40/0.12)]",
   center: "min-[860px]:flex flex-1 justify-start min-[860px]:ml-6",
   toggle: "min-[860px]:hidden size-11 justify-center",
   content: "min-[860px]:hidden mk-sheet",
@@ -108,7 +108,12 @@ const sheetUi = {
       >
         Sign in
       </UButton>
-      <UButton :to="signUp" size="lg" class="hidden whitespace-nowrap min-[860px]:inline-flex">
+      <UButton
+        :to="signUp"
+        size="lg"
+        class="hidden whitespace-nowrap min-[860px]:inline-flex"
+        data-skald-cta="nav_signup"
+      >
         Start for free
       </UButton>
     </template>
@@ -156,7 +161,9 @@ const sheetUi = {
       </NuxtLink>
       <!-- The slideover is phone and tablet only: 44px touch targets. -->
       <div class="mt-6 flex flex-col gap-2">
-        <UButton :to="signUp" block size="lg" class="min-h-12">Start for free</UButton>
+        <UButton :to="signUp" block size="lg" class="min-h-12" data-skald-cta="nav_signup_mobile">
+          Start for free
+        </UButton>
         <UButton :to="signIn" color="neutral" variant="outline" block size="lg" class="min-h-12">
           Sign in
         </UButton>

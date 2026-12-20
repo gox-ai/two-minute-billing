@@ -1,0 +1,654 @@
+/* Scoped styles of pages/pricing.vue (loaded with <style scoped src>, rule 124: files under 1,000 lines). */
+
+.pr-head {
+  display: grid;
+  gap: 0.5rem;
+  max-width: 60ch;
+  margin-bottom: 1.75rem;
+}
+.pr-vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---------- Hero: centred answer, then the calculator ---------- */
+.pr-hero {
+  padding-block: 2rem 4rem;
+  text-align: center;
+}
+.pr-hero-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.pr-h1 {
+  max-width: 24ch;
+  margin: 1.25rem auto 0;
+  font-size: 2.25rem;
+  line-height: 1.06;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+@media (min-width: 640px) {
+  .pr-h1 {
+    font-size: 2.5rem;
+  }
+}
+.pr-lede {
+  max-width: 62ch;
+  margin: 0.75rem auto 0;
+  font-size: 1.0625rem;
+  line-height: 1.6;
+  color: var(--ui-text-muted);
+  text-wrap: pretty;
+}
+
+/* Cloud (the calculator) beside the agreement above the top step. */
+.pr-plans {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+  gap: 1.25rem;
+  max-width: 67.5rem;
+  margin: 2rem auto 0;
+  text-align: left;
+}
+.pr-fail {
+  display: block;
+  text-align: center;
+  font-size: 0.875rem;
+  color: var(--ui-text-muted);
+}
+.pr-plan {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 1.75rem;
+  border: 1px solid var(--ui-border);
+  border-radius: 16px;
+  background: var(--mk-card);
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+/* The card that fits the volume: indigo border, drawn inside so nothing shifts. */
+.pr-plan-on {
+  border-color: var(--ui-primary);
+  box-shadow:
+    inset 0 0 0 1px var(--ui-primary),
+    0 10px 30px rgb(78 78 218 / 0.08);
+}
+.pr-plan-name {
+  margin-bottom: 1.125rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--ui-text-highlighted);
+}
+.pr-q {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  font-size: 0.9375rem;
+  color: var(--ui-text-muted);
+}
+.pr-q output {
+  font-size: 1.125rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text-highlighted);
+}
+
+/* Labels on the thumb's travel: each is placed inline with calc(13px + (100% - 26px) * p). */
+.pr-marks {
+  position: relative;
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text-muted);
+}
+.pr-marks span {
+  position: absolute;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+/* Fees over their parts; your fee in the action colour. */
+.pr-fees {
+  height: 1.25rem;
+  margin-top: 1rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--ui-text-toned);
+}
+.pr-fees .pr-on {
+  font-weight: 700;
+  color: var(--ui-primary);
+}
+.pr-limits {
+  height: 1.125rem;
+  margin: 0.125rem 0 1.25rem;
+  font-size: 0.75rem;
+  color: var(--ui-text-toned);
+}
+.pr-limits .pr-range {
+  display: none;
+  font-weight: 600;
+  color: var(--ui-primary);
+}
+
+/*
+ * The slider: one part per billing range behind a transparent range input. Past parts are pale,
+ * the part you are in fills up to the thumb. The input is 44px tall, so the thumb is easy to hit.
+ */
+.pr-track {
+  position: relative;
+  height: 34px;
+  margin-top: 0.25rem;
+}
+.pr-parts {
+  position: absolute;
+  top: 12px;
+  right: 13px;
+  left: 13px;
+  display: flex;
+  gap: 3px;
+  height: 10px;
+}
+.pr-parts i {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--ui-border-accented);
+}
+.pr-parts i:first-child {
+  border-radius: 999px 3px 3px 999px;
+}
+.pr-parts i:last-child {
+  border-radius: 3px 999px 999px 3px;
+}
+.pr-parts i.pr-past {
+  background: color-mix(in oklab, var(--ui-primary) 40%, var(--mk-card));
+}
+.pr-parts i.pr-on {
+  background: color-mix(in oklab, var(--ui-primary) 18%, var(--mk-card));
+}
+.pr-parts b {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: var(--ui-primary);
+}
+.pr-parts i.pr-past b {
+  background: transparent;
+}
+.pr-slider {
+  position: absolute;
+  z-index: 1;
+  top: -5px;
+  right: 0;
+  left: 0;
+  display: block;
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  background: transparent;
+  appearance: none;
+  cursor: grab;
+}
+.pr-slider:active {
+  cursor: grabbing;
+}
+.pr-slider::-webkit-slider-runnable-track {
+  height: 44px;
+  background: transparent;
+}
+.pr-slider::-moz-range-track,
+.pr-slider::-moz-range-progress {
+  background: transparent;
+}
+.pr-slider::-webkit-slider-thumb {
+  width: 26px;
+  height: 26px;
+  margin-top: 9px;
+  border: 2px solid var(--ui-primary);
+  border-radius: 50%;
+  background: var(--mk-white);
+  box-shadow: 0 2px 6px rgb(15 23 42 / 0.25);
+  appearance: none;
+}
+.pr-slider::-moz-range-thumb {
+  box-sizing: border-box;
+  width: 26px;
+  height: 26px;
+  border: 2px solid var(--ui-primary);
+  border-radius: 50%;
+  background: var(--mk-white);
+  box-shadow: 0 2px 6px rgb(15 23 42 / 0.25);
+}
+/* Keyboard focus: a faint band behind the track, and a ring on the thumb. */
+.pr-slider:focus-visible {
+  outline: none;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--ui-primary) 8%, transparent);
+}
+.pr-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 5px color-mix(in oklab, var(--ui-primary) 25%, transparent);
+}
+.pr-slider:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 5px color-mix(in oklab, var(--ui-primary) 25%, transparent);
+}
+
+.pr-price {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  height: 3.75rem;
+}
+.pr-price b {
+  font-size: 3.75rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text-highlighted);
+}
+.pr-price span {
+  font-size: 1rem;
+  color: var(--ui-text-muted);
+}
+.pr-share {
+  min-height: 1.25rem;
+  margin-top: 0.5rem;
+  font-size: 0.875rem;
+  color: var(--ui-text-muted);
+}
+.pr-share a {
+  font-weight: 600;
+  color: var(--ui-primary);
+}
+/* First-visit hint: beside the card title. */
+.pr-volume-hint {
+  top: 1.75rem;
+  right: 1.75rem;
+}
+/* On a phone the card title fills the row: the hint moves into the top padding. */
+@media (max-width: 40rem) {
+  .pr-volume-hint {
+    top: 0.375rem;
+    right: 1rem;
+  }
+}
+/* Above the top the main button is Contact us, at the height of Start for free. */
+.pr-contact {
+  min-height: 3rem;
+}
+@media (max-width: 40rem) {
+  .pr-q label {
+    font-size: 0.875rem;
+    white-space: nowrap;
+  }
+  .pr-q output {
+    font-size: 1rem;
+    white-space: nowrap;
+  }
+}
+/* Two lines are always held for the note, so the card never changes height while you drag. */
+.pr-cmp {
+  min-height: calc(2 * 1.6em);
+  margin-top: 1.375rem;
+  font-size: 0.875rem;
+  line-height: 1.6;
+  color: var(--ui-text-toned);
+}
+.pr-gap {
+  display: block;
+}
+.pr-cmp b {
+  color: var(--ui-text-highlighted);
+}
+
+/* Check marks: an SVG drawn through a mask, in the action colour. */
+.pr-checks {
+  font-size: 0.875rem;
+  color: var(--ui-text-toned);
+}
+.pr-checks li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5625rem;
+}
+.pr-checks li::before {
+  content: "";
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 3px;
+  background: var(--ui-primary);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M2.5 7.5l3 3 6-7' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.pr-incl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5625rem 1.25rem;
+  margin-top: 1.375rem;
+  padding-top: 1.125rem;
+  border-top: 1px solid var(--ui-border);
+}
+.pr-bfline {
+  margin-top: 1.25rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--mk-lime-text);
+}
+.pr-cta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  margin-top: 1.375rem;
+}
+.pr-bfline + .pr-cta {
+  margin-top: 0.75rem;
+}
+.pr-cta .mk-cta-reason {
+  margin: 0;
+}
+
+.pr-agree {
+  align-self: start;
+}
+.pr-agree-big {
+  margin-bottom: 0.375rem;
+  font-size: 1.875rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ui-text-highlighted);
+}
+.pr-agree-d {
+  font-size: 0.875rem;
+  line-height: 1.55;
+  color: var(--ui-text-muted);
+}
+.pr-agree-list {
+  display: grid;
+  gap: 0.5625rem;
+  margin-top: 1.125rem;
+  padding-top: 1.125rem;
+  border-top: 1px solid var(--ui-border);
+}
+.pr-agree-btn {
+  justify-content: center;
+  margin-top: 1.375rem;
+}
+.pr-calc-btns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+/* ---------- Proof: every feature, then what the price covers and Cloud or self-hosted ---------- */
+.pr-groups {
+  display: grid;
+  align-items: stretch;
+  gap: 0.875rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (min-width: 1024px) {
+  .pr-groups {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.pr-grp {
+  display: grid;
+  align-content: start;
+  gap: 0.6rem;
+  min-width: 0;
+  padding: 1.125rem;
+  border: 1px solid var(--ui-border);
+  border-radius: 14px;
+  background: var(--mk-card);
+}
+.pr-grp h3 {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--ui-text-highlighted);
+}
+.pr-grp ul {
+  display: grid;
+  gap: 0.3rem;
+  font-size: 0.84rem;
+  color: var(--ui-text-muted);
+}
+.pr-ico {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 10px;
+  font-size: 1.15rem;
+}
+.pr-ico-billing {
+  background: var(--mk-cyan-soft);
+  color: var(--mk-cyan);
+}
+.pr-ico-growth {
+  background: var(--mk-lime-soft);
+  color: var(--mk-lime-deep);
+}
+.pr-ico-plain {
+  border: 1px solid var(--mk-plain-line);
+  background: var(--mk-plain-soft);
+  color: var(--mk-plain);
+}
+.pr-proof-row {
+  display: grid;
+  gap: 0.875rem;
+  margin-top: 0.875rem;
+}
+@media (min-width: 1024px) {
+  .pr-proof-row {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  }
+}
+.pr-card {
+  display: grid;
+  align-content: start;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 1.5rem;
+  border: 1px solid var(--ui-border);
+  border-radius: 16px;
+  background: var(--mk-card);
+}
+.pr-card .mk-kicker {
+  margin-bottom: -0.5rem;
+}
+.pr-card-h {
+  font-size: 1.1875rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ui-text-highlighted);
+}
+.pr-mini {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+.pr-mini thead th {
+  padding: 0 1rem 0.5rem 0;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--ui-text-muted);
+  vertical-align: bottom;
+}
+.pr-mini td,
+.pr-mini tbody th {
+  padding: 0.6rem 1rem 0.6rem 0;
+  border-top: 1px solid var(--ui-border);
+  vertical-align: top;
+  color: var(--ui-text-toned);
+}
+.pr-mini tbody th {
+  width: 6.5rem;
+  font-weight: 400;
+  color: var(--ui-text-muted);
+}
+.pr-ways thead th {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--ui-text-highlighted);
+}
+.pr-ways thead small {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--ui-text-muted);
+}
+.pr-ways thead th:nth-child(2) small {
+  color: var(--ui-primary);
+}
+.pr-note {
+  font-size: 0.875rem;
+  line-height: 1.55;
+  color: var(--ui-text-muted);
+}
+
+/* ---------- FAQ: always open, two columns ---------- */
+.pr-faq {
+  display: grid;
+  margin-top: 2rem;
+  column-gap: 3rem;
+}
+@media (min-width: 1024px) {
+  .pr-faq {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+.pr-faq > div {
+  padding-block: 1.375rem;
+  border-top: 1px solid var(--ui-border);
+}
+.pr-faq h3 {
+  margin-bottom: 0.375rem;
+  font-size: 1.0625rem;
+  font-weight: 600;
+  color: var(--ui-text-highlighted);
+}
+.pr-faq p {
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  color: var(--ui-text-toned);
+}
+
+/* ---------- Close ---------- */
+.pr-close-fold {
+  padding-top: 0;
+}
+.pr-close {
+  display: grid;
+  gap: 1.5rem;
+  padding: 1.75rem 1.375rem;
+  border: 1px solid var(--mk-accent-line);
+  border-radius: 16px;
+  background: var(--mk-accent-soft);
+}
+@media (min-width: 1024px) {
+  .pr-close {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    gap: 3rem;
+    padding: 2.75rem 3rem;
+  }
+}
+.pr-close-d {
+  max-width: 48ch;
+  margin: 0.75rem 0 1.375rem;
+  color: var(--ui-text-muted);
+}
+.pr-close-ent {
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: 1rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--mk-accent-line);
+  font-size: 0.9375rem;
+  color: var(--ui-text-toned);
+}
+@media (min-width: 1024px) {
+  .pr-close-ent {
+    padding: 0 0 0 2.5rem;
+    border-top: 0;
+    border-left: 1px solid var(--mk-accent-line);
+  }
+}
+.pr-foot {
+  margin-top: 0.875rem;
+  text-align: center;
+  font-size: 0.875rem;
+  color: var(--ui-text-muted);
+}
+
+/* ---------- Phone: the cards stack; your fee above the slider, your range below ---------- */
+@media (max-width: 819px) {
+  .pr-plans {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pr-fees span:not(.pr-on),
+  .pr-limits .pr-limit {
+    display: none;
+  }
+  .pr-limits .pr-range {
+    display: inline;
+  }
+  .pr-share,
+  .pr-cta .mk-cta-reason {
+    min-height: calc(2 * 1.5em);
+    line-height: 1.5;
+  }
+  .pr-cmp {
+    min-height: calc(3 * 1.6em);
+  }
+}
+@media (max-width: 639px) {
+  .pr-hero {
+    padding-top: 1rem;
+  }
+  .pr-h1 {
+    font-size: 1.875rem;
+  }
+  .pr-plan {
+    padding: 1.25rem 1.125rem;
+  }
+  .pr-incl {
+    grid-template-columns: 1fr;
+  }
+  .pr-calc-btns {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .pr-calc-btns :deep(.mk-start-cta),
+  .pr-calc-btns > a {
+    width: 100%;
+    justify-content: center;
+  }
+  .pr-card {
+    padding: 1.25rem;
+  }
+  .pr-mini tbody th {
+    width: 5.25rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pr-plan {
+    transition: none;
+  }
+}

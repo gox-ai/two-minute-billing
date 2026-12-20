@@ -8,7 +8,13 @@ import {
   embedCredential,
   fetchFrameAncestor,
 } from "@/lib/storefront-embed";
-import { buildCsp, cspHeaderNameFor } from "@/lib/csp-policy.mjs";
+import {
+  ANALYTICS_PREFIXES,
+  STOREFRONT_PREFIXES,
+  buildCsp,
+  cspHeaderNameFor,
+  under,
+} from "@/lib/csp-policy.mjs";
 
 const API_BASE = process.env.TMBILLING_API_URL ?? "http://localhost:4000";
 
@@ -59,6 +65,9 @@ const PUBLIC = [
   // their checkout session and hands it to /checkout through the same cookie exchange.
   "/buy",
   "/pricing",
+  // "No more offers" from an offer email's footer: the signed token in the path is the
+  // only credential, and the reader has no session.
+  "/unsubscribe",
   // A gateway POSTs the buyer back here (cross-site, so no cookie at all); the handler
   // only answers a 303 to a same-origin path.
   "/gateway-return",
@@ -109,7 +118,29 @@ async function storefront(req: NextRequest) {
   if (origin) headers.set(EMBED_ORIGIN_HEADER, origin);
   const res = NextResponse.next({ request: { headers } });
   if (origin)
-    res.headers.set(cspHeaderNameFor(), buildCsp({ storefront: true, frameAncestor: origin }));
+    res.headers.set(
+      cspHeaderNameFor(),
+      buildCsp({ storefront: true, frameAncestor: origin, issuer: true }),
+    );
+  return res;
+}
+
+/**
+ * A per-response nonce for every operator page (pentest C-M2). Next reads it from the request's
+ * CSP header and stamps its own scripts; our layouts read `x-nonce` for theirs. The response
+ * carries the same policy, replacing the config's fallback.
+ */
+function withNonce(req: NextRequest, headers: Headers) {
+  const nonce = btoa(crypto.randomUUID());
+  const csp = buildCsp({
+    storefront: false,
+    nonce,
+    analytics: under(req.nextUrl.pathname, ANALYTICS_PREFIXES),
+  });
+  headers.set("x-nonce", nonce);
+  headers.set("content-security-policy", csp);
+  const res = NextResponse.next({ request: { headers } });
+  res.headers.set(cspHeaderNameFor(), csp);
   return res;
 }
 
@@ -121,7 +152,10 @@ export default async function proxy(req: NextRequest) {
   // Prefix match with an explicit boundary: `startsWith(p + '/')` rather than
   // `startsWith(p)`, or `/logins-are-fun` would inherit `/login`'s exemption.
   if (PUBLIC.some((p) => pathname === p || pathname.startsWith(p + "/"))) {
-    return NextResponse.next();
+    if (under(pathname, STOREFRONT_PREFIXES)) return NextResponse.next();
+    const headers = new Headers(req.headers);
+    headers.delete("x-nonce");
+    return withNonce(req, headers);
   }
   if (req.cookies.get(SESSION_COOKIE)?.value) {
     // Pass the pathname down to the server components (audit M3.1). `requireUser()` needs it
@@ -136,7 +170,7 @@ export default async function proxy(req: NextRequest) {
     // The query too, so a session that expired on the server returns to the same tab and
     // filters after sign-in (`lib/sign-in-url.ts`). Kept apart: `x-tmb-path` is compared exactly.
     headers.set("x-tmb-search", req.nextUrl.search);
-    return NextResponse.next({ request: { headers } });
+    return withNonce(req, headers);
   }
 
   // A server action POST gets 401, not a redirect. There is no browser navigation to

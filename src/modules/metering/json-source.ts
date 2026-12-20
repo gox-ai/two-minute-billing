@@ -16,14 +16,31 @@ export class JsonNumber {
 }
 
 /**
+ * Largest exponent `expandExponent` writes out. Money stops at 10^12 and usage at 12 decimals,
+ * so 64 leaves room; an unbounded one turns `1e100000000` (11 bytes) into a 100 MB string.
+ */
+export const MAX_EXPONENT = 64;
+
+export class ExponentTooLargeError extends RangeError {
+  constructor() {
+    super(`A number has an exponent larger than ${MAX_EXPONENT}. Write the number without it.`);
+    this.name = "ExponentTooLargeError";
+  }
+}
+
+/**
  * `1.5e-3` → `0.0015`, `-2E+2` → `-200`. Exact: digits are moved, never computed. A number
- * with no exponent comes back as written.
+ * with no exponent comes back as written. Throws `ExponentTooLargeError` past `MAX_EXPONENT`.
  */
 export function expandExponent(src: string): string {
   const m = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(src);
   if (!m) return src;
   const [, sign, int, frac = "", exp] = m;
   if (exp === undefined) return src;
+  // Checked on the digit count before parseInt: "1e" + 400 digits parses to Infinity.
+  const digitsOnly = exp.replace(/^[+-]/, "").replace(/^0+(?=\d)/, "");
+  if (digitsOnly.length > 3 || parseInt(digitsOnly, 10) > MAX_EXPONENT)
+    throw new ExponentTooLargeError();
   const e = parseInt(exp, 10);
   const digits = int! + frac;
   const point = int!.length + e;

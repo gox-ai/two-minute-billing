@@ -607,3 +607,25 @@ export function attachedChargesForPlan(
   }
   return out;
 }
+
+/** What the customer would be offered instead of cancelling (same as the portal shows). */
+export type StaffRetentionOffer =
+  | { offer: "pause"; months: number | null; customer_chooses: boolean }
+  | {
+      offer: "downgrade";
+      plan: string;
+      amount_minor: number;
+      includes: string[];
+      interval: string;
+      interval_count: number;
+      starts: "now" | "end_of_term";
+      starts_at?: string | null;
+    }
+  | { offer: "discount"; summary: string }
+  | { offer: "contact"; url: string };
+
+export type StaffRetentionOffers = {
+  rule: string | null;
+  currency: string;
+  offers: StaffRetentionOffer[];
+};

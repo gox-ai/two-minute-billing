@@ -37,7 +37,9 @@ import {
   saveSmtpSettings,
   sendTestEmail,
   SmtpConfigError,
+  testSmtpConnection,
 } from "@/modules/emails/smtp-service";
+import { config } from "@/platform/config";
 import { getEmailActivity } from "@/modules/emails/service";
 import { businesses, emailMessages } from "@db/schema";
 import { publicId } from "@/platform/ids";
@@ -155,6 +157,8 @@ async function newBusiness(name: string) {
 }
 
 async function main() {
+  // The sinks listen on loopback; the SSRF block below turns the guard back on.
+  config.ALLOW_PRIVATE_OUTBOUND_URLS = "TRUE";
   const sink = await startSmtpSink();
 
   // ── 1. Credentials round-trip through the encryption envelope ───────────────
@@ -758,6 +762,83 @@ async function main() {
       activity,
     );
   }
+
+  // ── SSRF: a tenant's relay is dialed only at a public address (CWE-918, CWE-209) ──
+  config.ALLOW_PRIVATE_OUTBOUND_URLS = "FALSE";
+  let bannerConns = 0;
+  const banner = net.createServer((s) => {
+    bannerConns++;
+    s.end("+OK internal-cache secret_token=BANNER-7731\r\n");
+  });
+  await new Promise<void>((res) => banner.listen(0, "127.0.0.1", res));
+  const bannerPort = (banner.address() as net.AddressInfo).port;
+  const ssrf = await newBusiness("SMTP SSRF Co");
+  for (const host of ["127.0.0.1", "localhost", "0x7f.1", "::1", "169.254.169.254", "10.0.0.5"]) {
+    let e: unknown = null;
+    try {
+      await saveSmtpSettings(ssrf.orgId, ssrf.bizId, {
+        enabled: true,
+        host,
+        port: bannerPort,
+        encryption: "none",
+        password: "x",
+      });
+    } catch (x) {
+      e = x;
+    }
+    ok(
+      `SSRF: saving SMTP host ${host} is refused`,
+      e instanceof SmtpConfigError && /private or local/.test((e as Error).message),
+      (e as Error)?.message,
+    );
+  }
+  // A row stored before the check, or a name that now resolves privately: the dial refuses.
+  await systemDb
+    .update(businesses)
+    .set({
+      smtpConfig: {
+        enabled: true,
+        host: "127.0.0.1",
+        port: bannerPort,
+        encryption: "none",
+        username: null,
+      },
+      smtpCredentialsEnc: writeSmtpPassword("x"),
+    })
+    .where(eq(businesses.id, ssrf.bizId));
+  const dialRefused = await testSmtpConnection(ssrf.orgId, ssrf.bizId);
+  ok(
+    "SSRF: test-connection to a stored private host fails without dialing it",
+    !dialRefused.ok && bannerConns === 0 && /private or local/.test(dialRefused.error ?? ""),
+    { dialRefused, bannerConns },
+  );
+  let sendErr: unknown = null;
+  try {
+    const [ssrfRow] = await systemDb.select().from(businesses).where(eq(businesses.id, ssrf.bizId));
+    await resolveMailer(ssrfRow).send({
+      to: "nobody@example.com",
+      from: "billing@example.com",
+      subject: "x",
+      html: "x",
+      text: "x",
+      idempotencyKey: `ssrf-${Date.now()}`,
+    });
+  } catch (x) {
+    sendErr = x;
+  }
+  ok("SSRF: a real send through that transport never dials it", !!sendErr && bannerConns === 0, {
+    sendErr: (sendErr as Error)?.message,
+    bannerConns,
+  });
+  config.ALLOW_PRIVATE_OUTBOUND_URLS = "TRUE";
+  const reached = await testSmtpConnection(ssrf.orgId, ssrf.bizId);
+  ok(
+    "SSRF: a test-connection error never echoes the server's greeting",
+    !reached.ok && bannerConns > 0 && !(reached.error ?? "").includes("BANNER-7731"),
+    reached,
+  );
+  invalidateMailer(ssrf.bizId);
+  await new Promise<void>((res) => banner.close(() => res()));
 
   closeAllMailers();
   await sink.close();

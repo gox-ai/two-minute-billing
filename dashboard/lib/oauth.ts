@@ -57,7 +57,9 @@ export async function oauthWrite(
   path: string,
   method: "POST" | "DELETE",
   body?: unknown,
-): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; message: string }> {
+): Promise<
+  { ok: true; body: Record<string, unknown> } | { ok: false; message: string; stepUp: boolean }
+> {
   const res = await fetch(`${BASE}${path}`, {
     method,
     headers: {
@@ -69,6 +71,10 @@ export async function oauthWrite(
   });
   const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (res.ok) return { ok: true, body: json };
-  const message = (json.error as { message?: string } | undefined)?.message;
-  return { ok: false, message: message ?? "We could not complete the request. Try again." };
+  const error = json.error as { message?: string; type?: string } | undefined;
+  return {
+    ok: false,
+    message: error?.message ?? "We could not complete the request. Try again.",
+    stepUp: error?.type === "step_up_required",
+  };
 }

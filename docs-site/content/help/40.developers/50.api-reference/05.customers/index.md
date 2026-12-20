@@ -1,5 +1,5 @@
 ---
-title: "Customers"
+title: "Customers API"
 description: "The payer: who they are, where they are (which decides their tax), and what they are owed."
 seo:
   title: "Customers API reference"

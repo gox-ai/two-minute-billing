@@ -20,6 +20,8 @@ export interface PortalMe {
   return_url?: string | null;
   /** The one website that may frame this session (embedded portal), or null. */
   embed_origin?: string | null;
+  /** A dashboard preview of the cancel flow: nothing changes. */
+  preview?: boolean;
   customer: {
     id: string;
     /**
@@ -211,13 +213,15 @@ export type PortalInvoiceCollection =
 
 /** The provider-side challenge, in the same shapes the add-card flow already handles. */
 export interface PortalNextAction {
-  mode: "redirect" | "checkout" | "client_secret" | "sdk" | "form_post";
+  mode: "redirect" | "checkout" | "client_secret" | "sdk" | "form_post" | "upi_qr";
   approvalUrl?: string;
   clientSecret?: string;
   publishableKey?: string;
   checkout?: RazorpayCheckoutDescriptor;
   sdk?: GatewaySdkDescriptor;
   formPost?: FormPostDescriptor;
+  /** mode: 'upi_qr' — a single-use UPI QR to show; `closesAt` is Unix seconds. */
+  upiQr?: { imageUrl: string; closesAt: number | null };
 }
 
 export interface PortalGateway {
@@ -231,6 +235,13 @@ export interface PortalGateway {
   apple_pay_hosted?: boolean;
   /** `payment_form_early`, Stripe only: the card form mounts before the setup exists. */
   publishable_key?: string;
+  /**
+   * Pay now, RazorPay in INR: UPI app buttons on phones / a UPI QR on computers (the
+   * checkout settings), with the public key the page starts a payment with.
+   */
+  upi_apps?: { key_id: string; phones: boolean; computers: boolean };
+  /** Card brands this gateway takes once but cannot save for automatic payments (amex). */
+  cards_without_autopay?: string[];
 }
 
 /** Mirrors serializeInvoice (src/modules/invoicing/serialize.ts) — buyer view. */
@@ -660,6 +671,11 @@ export interface PortalSubscription {
   cancel_at_period_end: boolean;
   cancels_at: string | null;
   /**
+   * The card brand that cannot pay automatically (`amex`), when that is why this subscription
+   * renews by invoice. Null otherwise. Adding a card that can pay automatically clears it.
+   */
+  autopay_unavailable_brand?: string | null;
+  /**
    * The next invoice, tax included, as the document will state it. **Null when there will
    * not be one** — a cancelling subscription, or one whose billing-cycle cap is spent — so
    * the page must not invent a date for it.
@@ -825,7 +841,13 @@ export const portalSubscriptionLifecycle = (
   token: PortalAuth,
   sub: string,
   action: PortalLifecycleAction,
-  body: { reason_code?: string; reason?: string; offers_shown?: boolean } = {},
+  body: {
+    reason_code?: string;
+    reason?: string;
+    offers_shown?: boolean;
+    competitor?: string;
+    answers?: Record<string, string>;
+  } = {},
 ) =>
   portalFetch<{
     object: string;
@@ -1010,6 +1032,8 @@ export const portalListGateways = (
     unattended_debit_limit_minor?: number | null;
     /** `storefront_config.payment_form_early`. */
     payment_form_early?: boolean;
+    /** What a card in a gateway's `cards_without_autopay` does: pays each invoice, or is refused. */
+    cards_without_autopay?: "pay_each_invoice" | "refuse";
     /** The currency the list is for. */
     currency?: string | null;
   }>(
@@ -1116,6 +1140,8 @@ export const portalCollectInvoice = (
     save_text_version?: string;
     /** The rail of the selected new-method row (`new_methods[].method`). */
     method_type?: string;
+    /** On a computer: pay by a UPI QR shown on the page (`upi_qr_on_computers`). */
+    upi_qr?: boolean;
   } = {},
 ) =>
   portalFetch<PortalInvoiceCollection>(token, `/portal/v1/invoices/${invoice}/collect`, {
@@ -1154,6 +1180,8 @@ export interface PortalPayOptions {
       checked: boolean;
       text: string;
       text_version: string;
+      /** Card brands this gateway cannot save (Razorpay: `amex`): pay with one unsaved. */
+      cannot_save_brands?: string[];
     } | null;
   }>;
 }
@@ -1696,6 +1724,8 @@ export type PortalRetentionOffer =
       plan: string;
       /** The plan plus the mandatory add-ons it brings. */
       amount_minor: number;
+      /** Today's price on the same basis; null when unknown. */
+      current_minor?: number | null;
       /** Names of the mandatory add-ons included in `amount_minor`. */
       includes: string[];
       interval: string | null;
@@ -1703,15 +1733,53 @@ export type PortalRetentionOffer =
       starts: "now" | "end_of_term";
       starts_at: string | null;
     }
-  | { offer: "discount"; summary: string }
+  | {
+      offer: "discount";
+      summary: string;
+      percent_off?: number | null;
+      amount_off_minor?: number | null;
+      /** Payments the discount covers; null = every payment. */
+      payments?: number | null;
+      free?: boolean;
+      /** Today's price per period, before tax and discounts; null when it cannot be stated. */
+      price_minor?: number | null;
+      discounted_minor?: number | null;
+      saving_minor?: number | null;
+      starts_at?: string | null;
+    }
   | { offer: "contact"; url: string };
 
 export interface PortalCancelFlow {
   object: "portal_cancel_flow";
   currency: string;
   reason: "off" | "optional" | "required";
-  reasons: Array<{ code: string; label: string }>;
+  reasons: Array<{
+    code: string;
+    label: string;
+    category?: string | null;
+    /** Follow-up questions to ask once the customer selects this reason. */
+    questions?: Array<{ key: string; label: string; kind: "text" | "yes_no"; required: boolean }>;
+  }>;
+  /** After a competitor reason, ask which product: these names, plus Other. */
+  competitors?: string[];
+  /** The business's own step titles; null = the built-in text. */
+  copy?: { reason_title: string | null; offers_title: string | null; confirm_title: string | null };
+  /** Offers depend on the reason: ask it first, then load the offers for it. */
+  reason_first: boolean;
   offers: PortalRetentionOffer[];
+  /** The retention rule the offers came from; null = the default offers. */
+  rule: string | null;
+  /** The plan's features the customer loses (empty unless the business shows them). */
+  lost_benefits: string[];
+  /** Whole months since the subscription started. */
+  months_subscribed?: number;
+  /** One line from the business's app for this session. */
+  note?: string | null;
+  interval?: string | null;
+  interval_count?: number;
+  /** The business's today (ISO). */
+  today?: string;
+  timezone?: string | null;
   timing: "immediately" | "end_of_term";
   period_end: string | null;
   status: string;
@@ -1719,19 +1787,66 @@ export interface PortalCancelFlow {
   can_undo: boolean;
 }
 
-export const portalCancelFlow = (token: PortalAuth, sub: string) =>
+export const portalCancelFlow = (token: PortalAuth, sub: string, reasonCode?: string) =>
   portalFetch<PortalCancelFlow>(
     token,
-    `/portal/v1/subscriptions/${encodeURIComponent(sub)}/cancel_flow`,
+    `/portal/v1/subscriptions/${encodeURIComponent(sub)}/cancel_flow${
+      reasonCode ? `?reason_code=${encodeURIComponent(reasonCode)}` : ""
+    }`,
   );
 
 export const portalTakeRetentionOffer = (
   token: PortalAuth,
   sub: string,
-  body: { offer: PortalRetentionOffer["offer"]; months?: number; reason_code?: string },
+  body: {
+    offer: PortalRetentionOffer["offer"];
+    months?: number;
+    reason_code?: string;
+    competitor?: string;
+  },
 ) =>
   portalFetch<{ object: string; offer: string; url?: string; starts?: string }>(
     token,
     `/portal/v1/subscriptions/${encodeURIComponent(sub)}/retention_offer`,
     { method: "POST", body },
   );
+
+/** The customer's win-back offer (`/portal/v1/winback`); `offer: null` = none now. */
+export interface PortalWinbackOffer {
+  object: "winback_offer";
+  offer: string | null;
+  state?: "in_term" | "ended";
+  subscription?: string;
+  plan?: string | null;
+  summary?: string;
+  percent_off?: number | null;
+  amount_off_minor?: number | null;
+  /** Payments the discount covers; null = every payment. */
+  payments?: number | null;
+  free?: boolean;
+  price_minor?: number | null;
+  discounted_minor?: number | null;
+  saving_minor?: number | null;
+  currency?: string;
+  interval?: string | null;
+  interval_count?: number;
+  months_subscribed?: number;
+  period_end?: string | null;
+  ended_at?: string | null;
+  expires_at?: string | null;
+  included?: string[];
+  timezone?: string | null;
+}
+
+export const portalWinback = (token: PortalAuth) =>
+  portalFetch<PortalWinbackOffer>(token, "/portal/v1/winback");
+
+export type PortalWinbackClaim =
+  | { object: "winback_claim"; state: "in_term"; subscription: string }
+  | { object: "winback_claim"; state: "ended"; subscription: string; url: string };
+
+export const portalClaimWinback = (token: PortalAuth, returnUrl: string, cancelUrl: string) =>
+  portalFetch<PortalWinbackClaim>(token, "/portal/v1/winback/claim", {
+    method: "POST",
+    body: { return_url: returnUrl, cancel_url: cancelUrl },
+  });

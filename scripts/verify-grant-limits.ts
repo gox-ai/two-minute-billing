@@ -2,7 +2,7 @@
  * Limits on free credit (0495, `credit_config.grant_limits`): a wallet `granted` top-up,
  * promotional credit and a promotional credit grant are refused above the maximum; above the
  * alert amount they are written to the audit log and queue a "Large free credit grant"
- * notification. Unset means no limit.
+ * notification. Not set = the default (about US$5,000, alert above US$500; 2026-12-14).
  *
  *   pnpm verify:grant-limits
  */
@@ -13,7 +13,12 @@ import { publicId } from "@/platform/ids";
 import { buildApp } from "@/index";
 import { createOrganization, createBusiness } from "@/modules/tenancy/service";
 import { createCustomer } from "@/modules/customers/service";
-import { addPromotionalCredits, BalanceError } from "@/modules/customers/balances";
+import {
+  addPromotionalCredits,
+  BalanceError,
+  setPromotionalCredits,
+} from "@/modules/customers/balances";
+import { createManualPaidGrant } from "@/modules/credits/paid-grant";
 import { createPromotionalGrant, CreditRuleError } from "@/modules/credits/service";
 import { topUpWallet, WalletError } from "@/modules/wallet/service";
 import { runWithClockScope } from "@/platform/clock";
@@ -136,19 +141,51 @@ const bell = () =>
       ),
   );
 
-// ── Unset: no limit, no audit (today's behaviour) ─────────────────────────────
+// ── Not set: the default, US$5,000 for one grant, alert above US$500 ─────────
 {
+  const big = 10_000_000; // US$100,000
+  const w = await refusal(() => granted(big));
   ok(
-    "unset: a large granted top-up is allowed",
-    (await refusal(() => granted(10_000_000))) === null,
+    "default: a granted top-up above US$5,000 is refused",
+    w instanceof WalletError && /maximum for one grant is \$5,000\.00/.test(w.message),
+    w?.message,
   );
   ok(
-    "unset: large promotional credit is allowed",
-    (await refusal(() => promo(10_000_000))) === null,
+    "default: promotional credit above it is refused",
+    (await refusal(() => promo(big))) instanceof BalanceError,
   );
-  ok("unset: a large credit grant is allowed", (await refusal(() => grant(10_000_000n))) === null);
-  ok("unset: nothing is audited as a large grant", (await largeGrantAudits()).length === 0);
-  ok("unset: no notification is queued", (await queued()).length === 0);
+  ok(
+    "default: a credit grant above it is refused",
+    (await refusal(() => grant(BigInt(big)))) instanceof CreditRuleError,
+  );
+  ok(
+    "default: at US$5,000 a granted top-up is allowed",
+    (await refusal(() => granted(500_000))) === null,
+  );
+  const audits = await largeGrantAudits();
+  ok("default: above US$500 it is audited", audits.length === 1, audits.length);
+  const carried = await refusal(() =>
+    topUpWallet({
+      organizationId: orgId,
+      businessId: biz.id,
+      customer,
+      amountMinor: big,
+      currency: "USD",
+      type: "granted",
+      carriedOver: true,
+    }),
+  );
+  ok(
+    "a migrated balance (carriedOver) is not a new grant: no limit",
+    carried === null,
+    carried?.message,
+  );
+  ok("…and not audited", (await largeGrantAudits()).length === 1);
+  // Start the next block from no audit rows and no queue, as it counts them.
+  await systemDb
+    .delete(auditLogs)
+    .where(and(eq(auditLogs.businessId, biz.id), eq(auditLogs.action, "credit.large_grant")));
+  await systemDb.delete(notificationQueue).where(eq(notificationQueue.businessId, biz.id));
 }
 
 // ── A maximum of 100.00 and an alert above 50.00 ──────────────────────────────
@@ -216,6 +253,61 @@ await systemDb
     after.length === before.length &&
       after.reduce((n, r) => n + r.groupCount, 0) === before.reduce((n, r) => n + r.groupCount, 0),
     after.map((r) => [r.title, r.groupCount]),
+  );
+}
+
+// ── No way around the maximum (pentest S-M2) ─────────────────────────────────
+{
+  const other = await createCustomer({
+    organizationId: orgId,
+    businessId: biz.id,
+    email: `grants-set-${RUN}@example.com`,
+  });
+  const set = (amountMinor: number) =>
+    setPromotionalCredits({
+      organizationId: orgId,
+      businessId: biz.id,
+      customer: other,
+      amountMinor,
+      currency: "USD",
+    });
+  const s1 = await refusal(() => set(100_000_000_000));
+  ok(
+    "promotional credit set above the maximum is refused",
+    s1 instanceof BalanceError,
+    s1?.message,
+  );
+  ok("set within the maximum is allowed", (await refusal(() => set(9_000))) === null);
+  ok(
+    "set raising it by more than the maximum is refused",
+    (await refusal(() => set(19_001))) instanceof BalanceError,
+  );
+  ok("set lowering it is always allowed", (await refusal(() => set(0))) === null);
+  const paid = (amount: bigint, priceMinor: bigint) =>
+    createManualPaidGrant({
+      organizationId: orgId,
+      businessId: biz.id,
+      customerPublicId: other.publicId,
+      unitKey: null,
+      currency: "USD",
+      amount,
+      priceMinor,
+      taxTreatment: "taxed_at_purchase",
+      markPaid: { method: "cash" },
+    });
+  const p1 = await refusal(() => paid(10_000_000_000n, 1n));
+  ok(
+    "a paid grant whose face is far above its price is refused",
+    p1 instanceof CreditRuleError,
+    p1?.message,
+  );
+  ok(
+    "a paid grant at its price is allowed",
+    (await refusal(() => paid(50_000n, 50_000n))) === null,
+  );
+  ok(
+    "a paid grant giving away up to the maximum is allowed",
+    (await refusal(() => paid(60_000n, 50_000n))) === null,
   );
 }
 

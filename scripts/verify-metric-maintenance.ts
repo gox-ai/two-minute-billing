@@ -13,7 +13,8 @@ import {
   cancelSubscription,
   reactivateSubscriptionWithOptions,
 } from "@/modules/subscriptions/service";
-import { loadLapses } from "@/modules/metrics/snapshots";
+import { endOfDay, loadLapses } from "@/modules/metrics/snapshots";
+import { computeBusinessAnalytics } from "@/modules/metrics/analytics";
 import { computeMetricPeriod } from "@/modules/metrics/daily/compute";
 import { bulkFillMetricDays } from "@/modules/metrics/daily/bulk-fill";
 import {
@@ -25,7 +26,7 @@ import {
 import { recordTransaction } from "@/modules/transactions/service";
 import { businessesWithBillingActivity } from "@/modules/metrics/daily/cron";
 import { createManualInvoice, voidInvoice } from "@/modules/invoicing/ops";
-import { events, invoices, metricDaily, mrrMovements } from "@db/schema";
+import { events, invoices, metricDaily, mrrMovements, subscriptions } from "@db/schema";
 
 let pass = 0;
 let fail = 0;
@@ -442,6 +443,102 @@ ok(
   (await ordersOn(recentDay)) === "0",
   await ordersOn(recentDay),
 );
+
+// ── 4. a currency moved after the cancel leaves the history in the old one ────────────
+// A cancelled subscription can change currency (edit_cancelled, a reactivation). The days it
+// earned on must keep its old currency, or the drift scan flags them and a restate rewrites them.
+{
+  const fxBiz = await createBusiness({
+    organizationId: orgId,
+    name: "Currency move",
+    defaultCurrency: "INR",
+    livemode: "test",
+  });
+  const fxCustomer = await createCustomer({
+    organizationId: orgId,
+    businessId: fxBiz.id,
+    email: "fx@example.com",
+  });
+  await vaultPaymentMethod({
+    organizationId: orgId,
+    businessId: fxBiz.id,
+    customer: fxCustomer,
+    token: "tok_4242",
+  });
+  const fxProduct = await createProduct({
+    organizationId: orgId,
+    businessId: fxBiz.id,
+    name: "Pro",
+  });
+  const inr = await createPrice({
+    organizationId: orgId,
+    businessId: fxBiz.id,
+    productId: fxProduct.id,
+    type: "recurring",
+    model: "flat",
+    currency: "INR",
+    amountMinor: 1079900,
+    interval: "month",
+  });
+  const sub = await createSubscription({
+    organizationId: orgId,
+    businessId: fxBiz.id,
+    customerId: fxCustomer.id,
+    now: new Date(now.getTime() - 40 * 86_400_000),
+    items: [{ price: inr, quantity: 1 }],
+  });
+  await cancelSubscription({
+    organizationId: orgId,
+    businessId: fxBiz.id,
+    subscriptionId: sub.subscription.id,
+    atPeriodEnd: false,
+    now: new Date(now.getTime() - 20 * 86_400_000),
+  });
+  const earnedDay = shift(today, -30);
+  const book = async () =>
+    (
+      await withTenant(orgId, (tx) => computeMetricPeriod(tx, fxBiz.id, "day", earnedDay, now))
+    ).filter((r) => r.dim === "" && (r.measure === "active_subscriptions" || r.measure === "mrr"));
+  const read = (rows: Awaited<ReturnType<typeof book>>, measure: string, currency: string) =>
+    String(rows.find((r) => r.measure === measure && r.currency === currency)?.value ?? "0");
+  const before = await book();
+  ok(
+    "a day it earned counts it in INR",
+    read(before, "active_subscriptions", "INR") === "1",
+    before,
+  );
+  // What edit_cancelled does to the row: its lines, and so its currency, move to USD.
+  await systemDb
+    .update(subscriptions)
+    .set({ currency: "USD" })
+    .where(eq(subscriptions.id, sub.subscription.id));
+  const after = await book();
+  ok(
+    "…and after the row moves to USD the same day still counts it in INR",
+    read(after, "active_subscriptions", "INR") === "1" &&
+      read(after, "active_subscriptions", "USD") === "0",
+    after,
+  );
+  ok(
+    "…with its MRR still in INR, never added to USD",
+    read(after, "mrr", "INR") === read(before, "mrr", "INR") && read(after, "mrr", "USD") === "0",
+    after,
+  );
+  // The live analytics reader rebuilds the same day (this business has no stored days).
+  const live = (currency: string) =>
+    computeBusinessAnalytics(orgId, fxBiz.id, { currency, now: endOfDay(earnedDay) });
+  const [inInr, inUsd] = [await live("INR"), await live("USD")];
+  ok(
+    "…and live analytics counts it in INR that day, not USD",
+    inInr.kpis.active_subscriptions.value === 1 && inUsd.kpis.active_subscriptions.value === 0,
+    { inr: inInr.kpis.active_subscriptions, usd: inUsd.kpis.active_subscriptions },
+  );
+  ok(
+    "…with its live MRR in INR and none in USD",
+    inInr.kpis.mrr.value > 0 && inUsd.kpis.mrr.value === 0,
+    { inr: inInr.kpis.mrr, usd: inUsd.kpis.mrr },
+  );
+}
 
 console.log(
   `\n${fail === 0 ? "✅" : "❌"} METRIC MAINTENANCE: ${fail === 0 ? "PASS" : "FAIL"} (${pass}/${pass + fail})`,

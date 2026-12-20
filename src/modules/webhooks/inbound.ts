@@ -554,6 +554,15 @@ async function applyProviderEvent(
         provider: providerKey,
         charge: ev.providerChargeId ?? null,
       });
+    // Our charge request is still committing its row; the retry books it. Past the wait it
+    // becomes the ours_unattributed alert, so nothing real is downgraded here.
+    else if (e instanceof OwnChargeNotBookedYetError)
+      log.info("a capture of ours arrived before its row; retrying", {
+        event: "own_charge_not_booked_yet",
+        type: ev.type,
+        provider: providerKey,
+        charge: ev.providerChargeId ?? null,
+      });
     else
       log.error(e, { event: "inbound_event_apply_failed", type: ev.type, provider: providerKey });
   }
@@ -1007,10 +1016,16 @@ async function captureAccountedFor(
 /** How long after its claim a consumed intent's capture is left to the consume to book. */
 export const CONSUME_IN_FLIGHT_MS = 2 * 60 * 1000;
 
+/**
+ * In the stored error of an event that waits for our own write to book (the two errors below).
+ * The gateway-errors alert matches it, so a retry still inside its wait is not counted.
+ */
+export const STILL_BOOKING_MARK = "is still being booked";
+
 /** A capture its own consume is still booking: retried, not booked as stray money. */
 export class CaptureInFlightError extends Error {
   constructor(intent: string) {
-    super(`The capture of ${intent} is still being booked by its own request; retrying.`);
+    super(`The capture of ${intent} ${STILL_BOOKING_MARK} by its own request; retrying.`);
     this.name = "CaptureInFlightError";
   }
 }
@@ -1024,15 +1039,15 @@ export class CaptureInFlightError extends Error {
 export const UNBOOKED_OWN_CHARGE_WAIT_MS = 15 * 60_000;
 
 /**
- * Gateways measured sending the capture before our charge call returned. Elsewhere an
- * unmatched tagged capture (a PayPal order, for one) is not our write in progress, so it is
- * handled at once as before.
+ * Gateways measured sending the capture before our charge call returned (Stripe: 1–7 s
+ * ahead of our commit on every charge). Elsewhere an unmatched tagged capture (a PayPal
+ * order, for one) is not our write in progress, so it is handled at once as before.
  */
-const CAPTURE_MAY_BEAT_OUR_ROW = new Set(["razorpay"]);
+const CAPTURE_MAY_BEAT_OUR_ROW = new Set(["razorpay", "stripe"]);
 
 export class OwnChargeNotBookedYetError extends Error {
   constructor(charge: string) {
-    super(`The charge ${charge} carries our tag and is still being booked; retrying.`);
+    super(`The charge ${charge} carries our tag and ${STILL_BOOKING_MARK}; retrying.`);
     this.name = "OwnChargeNotBookedYetError";
   }
 }
@@ -1209,6 +1224,9 @@ async function reconcileUnmatchedCapture(
       businessId: pi.businessId,
       intentPublicId: pi.publicId,
       graceMs: 0,
+      // This signed event names the payment: the completion reads it rather than waiting on
+      // a gateway list that may not show it yet (a RazorPay UPI QR's payments list).
+      chargeId,
     });
     if (outcome === "completed" || outcome === "in_progress") return "processed";
   }
@@ -4015,6 +4033,7 @@ export async function rearmReversedInvoice(
           rail: paymentMethods.mandateRail,
           type: paymentMethods.type,
           issuerCountry: paymentMethods.issuerCountry,
+          issuedInIndia: paymentMethods.issuedInIndia,
           issuerZones: countries.timezones,
         })
         .from(paymentMethods)
@@ -4042,6 +4061,7 @@ export async function rearmReversedInvoice(
     dueDate: dunningAnchor(inv0),
     mandateRail: retryRail,
     issuerCountry: railRow?.issuerCountry ?? null,
+    issuedInIndia: railRow?.issuedInIndia ?? null,
     adaptiveTiming: dunningCfg.adaptiveTiming,
     timezone: biz?.timezone ?? null,
     issuerZones: railRow?.issuerZones ?? null,

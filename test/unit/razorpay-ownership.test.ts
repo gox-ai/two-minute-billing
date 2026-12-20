@@ -366,6 +366,7 @@ describe("every RazorPay object we create carries notes.tmbilling_ref", () => {
       "/customers",
       "/subscription_registration/auth_links",
       "/payments/:id/refund",
+      "/payments/qr_codes", // createUpiQrIntent (asserted in razorpay-upi-qr.test.ts)
     ]);
     /**
      * Exempt, each for a measured reason — see the comments at the call sites:
@@ -376,12 +377,14 @@ describe("every RazorPay object we create carries notes.tmbilling_ref", () => {
      *    ownership readback below.
      *  · `/payments/:id/capture` — takes amount + currency only; there is no note bag.
      *  · `/webhooks` — merchant configuration, not an object a webhook is ever about.
+     *  · `/payments/qr_codes/:id/close` — closes a QR we created (and tagged); makes nothing.
      */
     const EXEMPT = new Set([
       "/payments/create/recurring",
       "/payments/create/upi",
       "/payments/:id/capture",
       "/webhooks",
+      "/payments/qr_codes/:id/close",
     ]);
     const unclassified = [...found].filter((p) => !TAGGED.has(p) && !EXEMPT.has(p));
     expect(unclassified).toEqual([]);

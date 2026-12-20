@@ -17,15 +17,17 @@ import {
   countsAsUsage,
   bucketOf,
   countsTowardJoined,
+  dayOf,
   groupValuesOf,
   pgTextArray,
   rowsOf,
   uuidFloor,
   uuidFloorSql,
   uuidMs,
+  uniqueKeyOf,
   valueOf,
 } from "./usage-sql";
-import { bumpRollupVersion, upsertRollups } from "./rollup-sql";
+import { bumpRollupVersion, upsertRollups, upsertUniqueDays } from "./rollup-sql";
 import { markDirtyOnIngest } from "@/modules/usage-controls/dirty";
 
 const log = createLogger("metering.ingest");
@@ -703,6 +705,29 @@ export async function voidUsageEvent(input: {
                 and ${countsTowardJoined("e", "m")}`),
           )
         : [];
+    // The unique-day rows it was folded into (0585).
+    const affectedKeys =
+      ev.customer_public_id && watermarkUuid
+        ? rowsOf<{
+            meter_id: string;
+            customer_id: string;
+            day: Date;
+            gv: string[];
+            cur: string;
+            key: string;
+          }>(
+            await tx.execute(sql`
+              select m.id as meter_id, e.customer_id, ${dayOf(sql`e."timestamp"`)} as day,
+                ${groupValuesOf("e", sql`m.group_by`)} as gv, coalesce(e.currency, '') as cur,
+                ${uniqueKeyOf(sql`(e.properties ->> m.unique_property)`)} as key
+              from usage_events e
+              join meters m on m.business_id = e.business_id and m.event_name = e.event_name
+              where ${evWhere} and e.customer_id is not null
+                and not m.recurring and m.aggregation = 'unique'
+                and e.id >= ${uuidFloorSql(sql`m.folded_from`)} and e.id < ${watermarkUuid}::uuid
+                and ${countsTowardJoined("e", "m")}`),
+          )
+        : [];
 
     // Credits the event took and no settlement drew yet go back (0526). No row = no cost.
     const [spent] = rowsOf<{ x: number }>(
@@ -748,6 +773,31 @@ export async function voidUsageEvent(input: {
             and coalesce(e.currency, '') = ${a.cur}
             and ${groupValuesOf("e", sql`m.group_by`)} = ${gv}::text[]
             and ${countsTowardJoined("e", "m")}`,
+      );
+    }
+    for (const a of affectedKeys) {
+      const day = new Date(a.day).toISOString();
+      const gv = pgTextArray(a.gv);
+      await tx.execute(sql`
+        delete from usage_unique_days
+        where business_id = ${input.businessId} and customer_id = ${a.customer_id}
+          and meter_id = ${a.meter_id} and day_start = ${day}::timestamptz
+          and group_values = ${gv}::text[] and currency = ${a.cur} and key = ${a.key}`);
+      await upsertUniqueDays(
+        tx,
+        sql`select * from (select e.organization_id, e.business_id, e.customer_id, m.id as meter_id,
+            ${dayOf(sql`e."timestamp"`)} as day, ${groupValuesOf("e", sql`m.group_by`)} as gv,
+            coalesce(e.currency, '') as cur,
+            ${uniqueKeyOf(sql`(e.properties ->> m.unique_property)`)} as key, e.amount, e.cost
+          from usage_events e join meters m on m.id = ${a.meter_id}
+          where e.business_id = ${input.businessId} and e.customer_id = ${a.customer_id}
+            and e.event_name = m.event_name and ${countsAsUsage("e")}
+            and e."timestamp" >= ${day}::timestamptz
+            and e."timestamp" < ${day}::timestamptz + interval '1 day'
+            and e.id >= ${uuidFloorSql(sql`m.folded_from`)} and e.id < ${watermarkUuid}::uuid
+            and coalesce(e.currency, '') = ${a.cur}
+            and ${groupValuesOf("e", sql`m.group_by`)} = ${gv}::text[]
+            and ${countsTowardJoined("e", "m")}) h where h.key = ${a.key}`,
       );
     }
     log.info("usage event voided", {

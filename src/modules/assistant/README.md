@@ -56,11 +56,13 @@ they had clicked.
 
 ## Data model
 `assistant_settings` (on by default; 0507 `allowance_warned_month`; 0508 `actions_enabled`, `money_actions_enabled`, both off), `organizations.assistant_allowance_usd_cents` (0507, read only), `assistant_conversations`, `assistant_messages`,
-`assistant_usage` (append-only; `billed_to` platform | organization; `cost_fixed12` from the
-model price book, null when unpriced). 0508: `assistant_messages.extras` (suggestions, question,
+`assistant_usage` (one row per turn, written as `provider = 'pending'` when the turn starts and
+completed when it ends, failed turns included; `provider = 'none'` for a turn that never reached
+a model; `billed_to` platform | organization; `cost_fixed12` from the model price book, null when
+unpriced). 0508: `assistant_messages.extras` (suggestions, question,
 proposal, attachments) + `feedback`/`feedback_comment`/`feedback_at`; `assistant_attachments`
 (screenshots, `bytea`, ≤ 10 MB, deleted with the conversation and after 90 days by
-`retention_sweep`); `assistant_actions` (one row per proposal: the request as sent, tier,
+`retention_sweep`, or after 24 h when never sent with a question); `assistant_actions` (one row per proposal: the request as sent, tier,
 status, idempotency key, the card shown, the result). 0512: `support_requests` (SR-<number>
 from `support_request_number_seq`, status open | waiting | resolved, the kept context, the
 member's Idempotency-Key, last member/staff reply, `member_unread_at`) and `support_messages`
@@ -103,7 +105,9 @@ Self-hosted, every support route is 404, `status.support` is null and the model 
   next turn's history carries what was asked or prepared. Follow-ups (`suggest_follow_ups`)
   are chips, not steps.
 - **Screenshots only** (user decision, safety): PNG, JPEG, WebP judged by their bytes; never
-  PDF, CSV or SVG. Treated as data, never instructions.
+  PDF, CSV or SVG. Treated as data, never instructions. Uploads: 20 per member and 200 per
+  organization in 10 minutes (`assistant_attachment` scope); at most 50 MB of unsent uploads
+  per member. 429 for both.
 - **Cloud: the allowance per plan** (Free $0.10, $29 $0.60, $99 $2, $299 $6, agreement $6 of our
   model cost a month, the same dollars in every currency) is written to the organization row
   by account billing (every minute for a plan change, every 15 minutes for all) and replaces
@@ -119,8 +123,10 @@ Self-hosted, every support route is 404, `status.support` is null and the model 
 - Scope is enforced, not hoped for: off-topic, harmful and prompt-extraction requests go through
   the `decline_request` tool, so each decline is a recorded step (`assistant_declined` log);
   5 declines by one member in 24 h log `assistant_abuse_suspected` (error level, alertable).
-- Per member: 30 questions per 10 minutes and 200 per 24 hours, read from `assistant_usage`
-  (the shared rate-limit counters are swept after 2 h, too short for a day). 429 + Retry-After.
+- Per member: 30 questions per 10 minutes, 200 per 24 hours and 3 running at once, read from
+  `assistant_usage` (the shared rate-limit counters are swept after 2 h, too short for a day).
+  `startTurn` counts the turn before the model is called, under a lock per member, so turns in
+  flight and turns that fail count too. 429 + Retry-After.
 - Docs links and dashboard paths in an answer must be ones a tool returned
   (`unverified_links`); others render as plain text, like unverified figures.
 - Source is a reference, never an answer (`leaks.ts`): `search_source` is assistant-only (not
@@ -129,6 +135,16 @@ Self-hosted, every support route is 404, `status.support` is null and the model 
   paths and camelCase identifiers found in that source. API examples from the docs stay.
 
 ## Changelog
+- **2026-12-17** — Action lines show INR with Indian grouping (₹1,00,000.00) via `moneyLocale`.
+- **2026-12-15 (fix/security-assistant-2026-12)** — Pentest A-M4, A-M6, S-M8. A shared chat is
+  text only: record cards are left out for every reader, because a card from `get_customer`,
+  `query_records` or `read_api` holds records beyond its tool's declared permission. A turn
+  is counted when it starts (`startTurn`: a lock per member, then the limits, then a pending
+  usage row), so parallel questions cannot pass the burst limit; `finishTurn` writes its
+  tokens on success, error and timeout (summed per step), and the route settles a turn that
+  never reached a model. New: 3 turns at once per member. Screenshots: a rate limit per member
+  and organization, a 50 MB cap on unsent uploads, and unsent uploads deleted after 24 h.
+  Gates: `verify:billy` § M, `verify:assistant-history` H5–H6.
 - **2026-11-24** — "Show me" opens a closed menu first. The map records, per screen, the
   menu each control is reached through (`menus`: a `DropdownMenu` trigger or a `MoreMenu` label);
   `resolveGuide` puts it on the step as `menu`. The runner points at the trigger ("First, select
@@ -229,7 +245,7 @@ Self-hosted, every support route is 404, `status.support` is null and the model 
   organization, with a keyset cursor over pinned-then-activity order. A rename, pin, archive or
   share never moves `updated_at`; archiving unpins; pinning or a new message brings an archived
   chat back. The shared read leaves out the owner's screenshots, support draft, chips, prepared
-  changes and rating, and record cards from tools the reader's role cannot use. Gate:
+  changes and rating, and (since 2026-12-15) every record card. Gate:
   `verify:assistant-history` (mock model, no provider calls).
 - **2026-11-10 (fix/show-me-gaps)** — Several exact matches: the step's `say` picks a field
   (enter a value, a number) or an option (select, switch to), then the named row, then the first

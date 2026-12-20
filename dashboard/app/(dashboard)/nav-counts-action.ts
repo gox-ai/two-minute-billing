@@ -5,10 +5,13 @@ import { listDisputes } from "@/lib/api/disputes";
 import { getBillingModels } from "@/lib/api/billing-models";
 import type { BillingModelId } from "@/lib/billing-models";
 import { allows, requireUser } from "@/lib/session";
+import { getBusinessSetup } from "@/lib/setup-readiness";
 
 export interface NavCounts {
   retries?: number;
   disputes?: number;
+  /** Setup steps still open; absent when none are, or the member hid Get started. */
+  setupLeft?: number;
   /** The billing models the business has; absent when unknown, so no report is hidden. */
   models?: BillingModelId[];
 }
@@ -23,7 +26,7 @@ export interface NavCounts {
 export async function navCountsAction(biz: string): Promise<NavCounts> {
   if (!/^biz_[A-Za-z0-9]+$/.test(biz)) return {};
   const user = await requireUser();
-  const [retries, disputes, models] = await Promise.all([
+  const [retries, disputes, models, setup] = await Promise.all([
     // The "Needs attention" segment of Retries: what the badge sends the operator to.
     allows(user, "invoices:view", "ops")
       ? listRetries(biz, { limit: 1, activeOnly: true }).then(
@@ -39,10 +42,13 @@ export async function navCountsAction(biz: string): Promise<NavCounts> {
         )
       : undefined,
     allows(user, "reports:view", "ops") ? getBillingModels(biz) : null,
+    allows(user, "settings:view") ? getBusinessSetup(biz) : null,
   ]);
+  const setupLeft = setup && !setup.hidden ? setup.total - setup.completed : 0;
   return {
     ...(models ? { models } : {}),
     ...(retries != null ? { retries } : {}),
     ...(disputes != null ? { disputes } : {}),
+    ...(setupLeft > 0 ? { setupLeft } : {}),
   };
 }

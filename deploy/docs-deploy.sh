@@ -131,7 +131,7 @@ say "Building docs-site"
 export NUXT_PUBLIC_EDITION="${NUXT_PUBLIC_EDITION:-cloud}"
 # Prerendered pages bake the public keys in at build time; the server's root .env reaches only
 # server-rendered pages and /api/*. Set them in deploy/docs-deploy.local to build with them.
-for key in NUXT_PUBLIC_APP_URL NUXT_PUBLIC_SITE_URL NUXT_PUBLIC_TURNSTILE_SITE_KEY NUXT_PUBLIC_GA_ID; do
+for key in NUXT_PUBLIC_APP_URL NUXT_PUBLIC_SITE_URL NUXT_PUBLIC_TURNSTILE_SITE_KEY NUXT_PUBLIC_GA_ID NUXT_PUBLIC_CLARITY_ID NUXT_PUBLIC_SKALD_URL; do
   if [[ -n "${!key:-}" ]]; then export "${key?}"; fi
 done
 # Marketing pages read the Free band from the plan catalogue while prerendering and fail
@@ -141,12 +141,19 @@ if [[ "$NUXT_PUBLIC_EDITION" == cloud ]]; then
     die "NUXT_PRICING_API_URL and NUXT_PRICING_BUSINESS must be set in deploy/docs-deploy.local (the public API base, not the server's local one)"
   export NUXT_PRICING_API_URL NUXT_PRICING_BUSINESS
 fi
-echo "  edition: $NUXT_PUBLIC_EDITION · analytics: ${NUXT_PUBLIC_GA_ID:-off}"
+echo "  edition: $NUXT_PUBLIC_EDITION · analytics: ${NUXT_PUBLIC_GA_ID:-off} · clarity: ${NUXT_PUBLIC_CLARITY_ID:-off} · skald: ${NUXT_PUBLIC_SKALD_URL:-off}"
 # Nuxt keeps prerendered fetches on disk between builds, keyed by name only: a stale "plans"
 # copy shipped the prices from before a reprice. Every deploy prerenders fresh.
 rm -rf "$ROOT/docs-site/node_modules/.cache/nuxt/.nuxt/cache/nitro/prerender"
 # The canonical build: regenerates the webhook and API references, then `nuxt build`.
-pnpm docs-site:build
+# A prerender request error still exits 0 (the page falls back to SSR without its share
+# image), so a build that logged any is refused.
+build_log="$(mktemp)"
+pnpm docs-site:build 2>&1 | tee "$build_log"
+prerender_errors="$(grep -c '\[request error\]' "$build_log" || true)"
+rm -f "$build_log"
+[[ "$prerender_errors" == 0 ]] ||
+  die "the prerender logged $prerender_errors request errors (an empty plan catalogue fails every marketing page) — rebuild"
 
 say "Checking the build"
 # The build machine's Node may differ from the server's. Only N-API binaries (sharp) are
@@ -174,12 +181,15 @@ for path in / "$CHECK_PATH"; do
   echo "  $path -> $code"
   [[ "$code" == 200 ]] || die "local build answered $code for $path"
 done
+# IndexNow, after the swap, compares this build's sitemap with the live one (deploy/indexnow.mjs).
+SITEMAP_DIR="$(mktemp -d)"
+curl -s "http://127.0.0.1:$SMOKE_PORT/sitemap.xml" -o "$SITEMAP_DIR/new.xml" || true
 kill "$SMOKE_PID" 2>/dev/null || true
 trap - EXIT
 
 say "Packaging"
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+trap 'rm -rf "$TMP" "$SITEMAP_DIR"' EXIT
 TGZ="docs-output-$SHA.tgz"
 tar -czf "$TMP/$TGZ" -C "$DOCS" .output
 SUM="$(sha256sum "$TMP/$TGZ" | cut -d' ' -f1)"
@@ -191,6 +201,12 @@ if [[ "$DRY_RUN" == 1 ]]; then
 fi
 
 # ------------------------------------------------------------------ ship + swap
+
+# The live sitemap before the swap: what IndexNow already knows.
+site_host="$(grep -om1 '<loc>https://[^/<]*' "$SITEMAP_DIR/new.xml" 2>/dev/null | sed 's#<loc>##' || true)"
+if [[ -n "$site_host" ]]; then
+  curl -s --max-time 20 "$site_host/sitemap.xml" -o "$SITEMAP_DIR/old.xml" || true
+fi
 
 say "Copying to $HOST"
 scp -q -P "$PORT" -o BatchMode=yes "$TMP/$TGZ" "$HOST:~/$TGZ"
@@ -230,3 +246,9 @@ rm -f \"\$HOME/$TGZ\"
 ls -d .output.prev-* 2>/dev/null | sort | head -n -1 | xargs -r rm -rf"
 
 say "Live: $SHA deployed to $PM2_NAME (previous build kept for --rollback)"
+
+# Tell IndexNow which pages are new or changed. INDEXNOW=0 skips it; a failure only warns.
+if [[ "${INDEXNOW:-1}" != 0 && -s "$SITEMAP_DIR/new.xml" && -s "$SITEMAP_DIR/old.xml" ]]; then
+  say "IndexNow"
+  node "$ROOT/deploy/indexnow.mjs" "$SITEMAP_DIR/old.xml" "$SITEMAP_DIR/new.xml" || true
+fi

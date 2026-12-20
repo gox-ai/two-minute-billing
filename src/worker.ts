@@ -35,7 +35,7 @@ import { requireCurrentSchema } from "./platform/selfhost/schema-check";
  * robustness review found (the bounded drain, the fatal handlers, the heartbeat) is fixed
  * here once.
  */
-const ROLES = ["billing", "all", "clock", "reports", "collect"] as const;
+const ROLES = ["billing", "all", "clock", "reports", "collect", "webhooks"] as const;
 type Role = (typeof ROLES)[number];
 
 function resolveRole(): Role {
@@ -68,6 +68,7 @@ let heartbeat: NodeJS.Timeout | undefined;
 let health: HealthServer | null = null;
 let stopping = false;
 let pump: { done: Promise<void> } | null = null;
+let webhookPool: { done: Promise<void>; stop(): void } | null = null;
 
 /**
  * When this process last got a heartbeat write ACCEPTED by Postgres — the freshness
@@ -191,11 +192,14 @@ async function finalize(code: number, reason: string): Promise<void> {
       log.error(e, { event: "shutdown_failed", stage: "runner.stop" });
     }
   }
-  // The pump stops claiming once `beginShutdown` ran; wait for its in-flight charges.
-  if (pump) {
+  // The pump and the pool stop claiming once `beginShutdown` ran; wait for their in-flight work.
+  // The pool releases rows it leased but did not start; the 60 s lease covers a forced exit.
+  webhookPool?.stop();
+  const loops = [pump?.done, webhookPool?.done].filter((p): p is Promise<void> => !!p);
+  if (loops.length > 0) {
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([
-      pump.done,
+      Promise.all(loops),
       new Promise((r) => (timer = setTimeout(r, config.WORKER_SHUTDOWN_TIMEOUT_MS))),
     ]);
     clearTimeout(timer);
@@ -397,6 +401,23 @@ if (role === "collect" || role === "billing" || role === "all") {
   });
 }
 
+// Webhook delivery pool: always on the `webhooks` role, on clock-running roles behind the setting.
+// `WEBHOOK_POOL_IN_FLIGHT=0` keeps a process out when a `webhooks` worker delivers instead.
+if (
+  config.WEBHOOK_POOL_IN_FLIGHT > 0 &&
+  (role === "webhooks" ||
+    (config.WEBHOOK_DELIVERY_POOL === "TRUE" &&
+      (role === "billing" || role === "all" || role === "clock")))
+) {
+  const { startWebhookDeliveryPool } = await import("./modules/webhooks/pool");
+  webhookPool = startWebhookDeliveryPool();
+  log.info("webhook delivery pool started", {
+    event: "webhook_pool_started",
+    lanes: config.WEBHOOK_POOL_IN_FLIGHT,
+    idleMs: config.WEBHOOK_POOL_IDLE_MS,
+  });
+}
+
 // For pm2's `wait_ready` (the cluster config): the old worker is stopped only once this one is
 // running the queue, so a restart never leaves the clock without a process. No-op without IPC.
 process.send?.("ready");
@@ -498,6 +519,23 @@ runner.events.on("worker:fatalError", ({ error, jobError }) => {
   });
   void finalize(1, "worker fatal error");
 });
+
+// The job pool can shut itself down while this process lives on: with a local queue
+// (WORKER_LOCAL_QUEUE_SIZE ≥ 1, production's setting) a fetch error such as "too many clients"
+// makes graphile shut the pool down gracefully, and its cron then retries forever with no pool
+// to run jobs (scale test 2026-12-03: 23 minutes, 5,600 renewals queued, nothing processed).
+// Exiting lets the supervisor start a fresh process.
+for (const ev of ["pool:gracefulShutdown", "pool:fatalError"] as const) {
+  runner.events.on(ev, (payload: { message?: string; error?: unknown }) => {
+    if (stopping) return;
+    log.fatal(payload?.error ?? new Error(payload?.message ?? ev), {
+      event: "worker_pool_shutdown",
+      reason: ev,
+      message: payload?.message ?? null,
+    });
+    void finalize(1, `queue pool stopped on its own (${ev})`);
+  });
+}
 
 // A listen failure degrades the worker to polling rather than killing it, so this is a
 // warning — but an invisible one is how "jobs are slow since the network blip" happens.

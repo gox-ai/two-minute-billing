@@ -276,6 +276,6 @@ describe("all customer-facing money formatters agree", () => {
     // Number.MAX_SAFE_INTEGER is ~9.007e15 minor units. An invoice is a tax document, so
     // its formatter takes bigint all the way rather than round-tripping through Number.
     const { formatMoney: doc } = await import("../../src/modules/invoicing/document");
-    expect(doc(9007199254740993n, "INR")).toBe("₹90,071,992,547,409.93");
+    expect(doc(9007199254740993n, "INR")).toBe("₹9,00,71,99,25,47,409.93");
   });
 });

@@ -21,10 +21,20 @@ loadRootEnv();
  * long-term answer and is not this change. Until then these headers are the boundary.
  */
 
-import { STOREFRONT_PATHS, buildCsp, cspHeaderNameFor } from "./lib/csp-policy.mjs";
+import {
+  ISSUER_PREFIXES,
+  STOREFRONT_PATHS,
+  buildCsp,
+  cspHeaderNameFor,
+} from "./lib/csp-policy.mjs";
 
+// The fallback for a response proxy.ts does not see; operator pages get a nonce policy there.
 const csp = buildCsp({ storefront: false });
-const storefrontCsp = buildCsp({ storefront: true });
+const storefrontCsp = (source) =>
+  buildCsp({
+    storefront: true,
+    issuer: ISSUER_PREFIXES.some((p) => source.startsWith(p + "/")),
+  });
 
 /**
  * `Referrer-Policy` is load-bearing here, not boilerplate.
@@ -227,7 +237,7 @@ const nextConfig = {
       ...STOREFRONT_PATHS.map((source) => ({
         source,
         headers: [
-          { key: cspHeaderName, value: storefrontCsp },
+          { key: cspHeaderName, value: storefrontCsp(source) },
           // A gateway's bank step runs in a popup that reports back to its sheet on this page.
           // `same-origin` cuts that link: the money is authorized and the page never hears.
           { key: "Cross-Origin-Opener-Policy", value: "same-origin-allow-popups" },

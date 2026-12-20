@@ -25,7 +25,7 @@ that ask for them. Slack joins the destinations later.
   lacks it gets nothing for that kind, checked when sending, so a role change applies at once.
 
 ## Catalogue (`catalogue.ts`, pure)
-`NotificationKind` — 26 kinds. Each entry: `group`, `label`, `help`, `tone`
+`NotificationKind` — 28 kinds. Each entry: `group`, `label`, `help`, `tone`
 (`destructive | warning | neutral`), `permission`, `amount` (has an amount limit),
 `source` (`event` types, `clock`, or `direct`), `derived` (a check on the loaded facts:
 `fraud_decline | first_invoice | live_subscription | merchant_account | portal`),
@@ -56,6 +56,8 @@ pause, resume, reactivate, restart, cancel, retention offer); every portal route
 | `subscription_reactivated` | `subscription_reactivated` | |
 | `trial_ending` | `subscription_trial_ending` | |
 | `customer_portal_change` | `subscription_changed`, `…_change_scheduled`, `…_paused`, `…_pause_scheduled`, `…_canceled`, `…_cancel_scheduled` with `source = 'portal'` | supersedes `subscription_cancelled`, `cancellation_scheduled` |
+| `cancellation_saved` | `subscription_retention_offer_accepted` | the offer, who applied it, the reason |
+| `winback_claimed` | `subscription_winback_offer_claimed` | kept (in term) or restarted (ended), and the coupon; Instant by default |
 | `large_renewal` | clock: yearly-or-longer subscriptions, 30 d and 7 d before `current_period_end` | |
 | `spend_limit_reached` | `spend_limit_reached` | |
 | `usage_alert` | `usage_alert_triggered`, `usage_threshold_reached` | |
@@ -264,6 +266,12 @@ with no threshold now means every amount (team alerts sent nothing for it).
 - Webhook URLs are secrets: stored encrypted, shown as `…` + last 6 characters.
 
 ## Changelog
+
+- **2026-12-17** — `shortMoney` shows INR with Indian grouping (₹1,00,000) via `moneyLocale`.
+- **2026-12-16** — `winback_claimed` (Instant by default): a customer took a win-back offer;
+  says kept (in term) or restarted (ended) and the coupon. A portal cancel's notification also
+  names the competitor from the cancel flow ("Leaving for: …", newest `retention_events` cancel).
+- **2026-12-14** — A push endpoint must be a public https host on 443 at save time, and the real transport dials through `guardedHttpsAgent`; a non-public endpoint settles as gone. The device test no longer echoes the push service's reply.
 - **2026-12-02** — Every email this module sends uses the branded operator layout: team alerts, lists, daily and weekly summaries (one section per business, red Failed figure), the team-alerts notice, the not-working notice, the destination confirm and test emails. `Member.name` and `RenderOptions.recipientName` feed the "Hi <name>," greeting (a destination has none). Subjects, recipients and idempotency keys did not change.
 - **2026-12-01** — Alerts name the plan by its display name (external name, else name), and a
   `billing_details_required` failure reads "The gateway needs the customer's billing name and

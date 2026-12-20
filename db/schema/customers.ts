@@ -165,25 +165,24 @@ export const customers = pgTable(
     // public_id must therefore also carry business_id: RLS scopes to the
     // ORGANIZATION, which may own several businesses.
     uniqueIndex("customers_biz_public_id_uq").on(t.businessId, t.publicId),
-    index("customers_business_idx").on(t.businessId),
     index("customers_dunning_policy_idx")
       .on(t.dunningPolicyId)
       .where(sql`dunning_policy_id IS NOT NULL`),
     index("customers_email_idx").on(t.businessId, t.email),
+    // Capped list total by active status (0594).
+    index("customers_biz_active_idx").on(t.businessId, t.active),
     // Keyset pagination for the customers list: newest-first within a business,
     // with public_id as the tiebreak so the cursor is total-ordered. Matches the
     // ORDER BY in listCustomersPage() exactly — without this a 50k-customer
     // business sorts the whole partition on every page.
     index("customers_business_created_idx").on(t.businessId, t.createdAt.desc(), t.publicId.desc()),
-    // Substring search (`ILIKE '%q%'`) on the six searched columns; needs pg_trgm (0348).
-    index("customers_search_trgm_idx").using(
+    // Substring search (`ILIKE '%q%'`) within one business: business_id plus the six searched
+    // columns as one expression, so one scan applies both (btree_gin + pg_trgm, 0582). Must match
+    // `customerSearchText()` in modules/customers/service.ts.
+    index("customers_search_biz_trgm_idx").using(
       "gin",
-      sql`public_id gin_trgm_ops`,
-      sql`email gin_trgm_ops`,
-      sql`first_name gin_trgm_ops`,
-      sql`last_name gin_trgm_ops`,
-      sql`company gin_trgm_ops`,
-      sql`phone gin_trgm_ops`,
+      t.businessId,
+      sql`(coalesce(public_id, '') || E'\\x1f' || coalesce(email, '') || E'\\x1f' || coalesce(first_name, '') || E'\\x1f' || coalesce(last_name, '') || E'\\x1f' || coalesce(company, '') || E'\\x1f' || coalesce(phone, '')) gin_trgm_ops`,
     ),
   ],
 );

@@ -68,6 +68,13 @@ const schema = z
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(4).default(0),
 
     /**
+     * Customers and subscriptions a file import writes per transaction. 1 = one row per
+     * transaction (the original behaviour); more = multi-row inserts, and a chunk that
+     * fails is retried row by row so a bad row still fails alone. Recommended: 200.
+     */
+    IMPORT_CHUNK_ROWS: z.coerce.number().int().min(1).max(2000).default(1),
+
+    /**
      * Screen new passwords against Have I Been Pwned's range API (audit M4).
      *
      * Default FALSE, and that is deliberate rather than lazy: the check reaches a third
@@ -245,6 +252,14 @@ const schema = z
       (v) => (v === "" ? undefined : v),
       z.string().url().optional(),
     ),
+    /**
+     * Cloud: Skald's lead hook, told about each new sign-up. Both unset = nothing is sent;
+     * self-hosted never sends. The secret signs each lead and is never logged.
+     */
+    SKALD_LEAD_URL: z.preprocess((v) => (v === "" ? undefined : v), z.string().url().optional()),
+    SKALD_LEAD_SECRET: z.preprocess((v) => (v === "" ? undefined : v), z.string().optional()),
+    /** Comma-separated email domains of our own staff and QA: their sign-ups go as test leads. */
+    SKALD_TEST_EMAIL_DOMAINS: z.string().default(""),
     /**
      * Cloud: the back-office's own address (backoffice/config.ts). Read here only for the link
      * in a support notice; unset = the notice has no link.
@@ -478,6 +493,32 @@ const schema = z
     CYBERSOURCE_TEST_SECRET_KEY: z.string().optional(),
     /** Charges per second per gateway account, per process (`gateway/charge-pace.ts`). 0 = off. */
     GATEWAY_CHARGES_PER_S: z.coerce.number().nonnegative().default(0),
+    /**
+     * One limit per gateway ACCOUNT shared by every process (`gateway/account-limit.ts`):
+     * requests/s and requests in flight, held in Postgres. FALSE = off (today's behaviour).
+     */
+    GATEWAY_ACCOUNT_LIMIT: z.enum(["TRUE", "FALSE"]).default("FALSE"),
+    /** The primary limit: request starts per second per account. */
+    GATEWAY_ACCOUNT_RPS_DEFAULT: z.coerce.number().positive().default(20),
+    /**
+     * Requests in flight per account. Keep it ≥ rps × the p95 charge latency, or it caps the
+     * account below the rate (40 at 2.7 s ≈ 15/s). Unset = rps × 6 (`IN_FLIGHT_PER_RPS`).
+     */
+    GATEWAY_ACCOUNT_IN_FLIGHT_DEFAULT: z.coerce.number().int().positive().max(1000).optional(),
+    /** Overrides, `stripe=25,gwa_…=100/600`: a gateway key or an account id = rps[/in flight]. */
+    GATEWAY_ACCOUNT_LIMITS: z.string().default(""),
+    /**
+     * A billing-clock charge with no slot after this is deferred (nothing booked) and retried
+     * after `GATEWAY_ACCOUNT_DEFER_MS`. Short: a lane waiting on a slot charges nothing.
+     */
+    GATEWAY_ACCOUNT_DEFER_AFTER_MS: z.coerce.number().int().nonnegative().default(2_000),
+    GATEWAY_ACCOUNT_DEFER_MS: z.coerce.number().int().positive().default(10_000),
+    /** Any other charge (a person waiting) waits this long, then goes ahead without a slot. */
+    GATEWAY_ACCOUNT_MAX_WAIT_MS: z.coerce.number().int().nonnegative().default(60_000),
+    /** A slot a crashed process held frees itself after this. Longer than any charge. */
+    GATEWAY_ACCOUNT_LEASE_MS: z.coerce.number().int().positive().default(120_000),
+    /** How long a gateway 429 without Retry-After pauses that account. */
+    GATEWAY_ACCOUNT_429_BACKOFF_MS: z.coerce.number().int().nonnegative().default(2_000),
 
     // Load-test profile for the TM Billing Test Gateway (scripts/loadtest). Off by default.
     // On, every tmtest charge waits a sampled gateway response time (log-normal through
@@ -580,6 +621,14 @@ const schema = z
      * commercial limits.
      */
     RATE_LIMIT_PER_MINUTE: z.coerce.number().int().nonnegative().default(600),
+    /**
+     * API-key requests one organization may have in flight per API process; past it, 429 +
+     * Retry-After: 1 (platform/org-admission.ts). The per-key limit above caps a rate, not
+     * concurrency: in the scale test one org at 10× the others, within its key limits, held the
+     * event loop and the pool and pushed everyone else's p95 to 15 s. Keep it at or under
+     * DB_POOL_MAX so no single org can hold the whole pool. 0 = no cap.
+     */
+    API_ORG_MAX_IN_FLIGHT: z.coerce.number().int().nonnegative().default(0),
 
     /**
      * ── Limits for the UNAUTHENTICATED surface (W3) ────────────────────────────
@@ -810,6 +859,14 @@ const schema = z
      * `ingest_rate_limit_per_second` overrides it. Raise only after the ingest load test.
      */
     USAGE_INGEST_RATE_PER_SECOND: z.coerce.number().int().nonnegative().default(100),
+    /**
+     * Usage ingest requests in flight per API process. Past it a request is refused before its
+     * body is read (503 + Retry-After) instead of queueing: the scale test saw one process take
+     * 21–25k events/s, queue to 20 s past ~1,000 in flight and crash near 2,000. 0 = no cap.
+     */
+    USAGE_INGEST_MAX_IN_FLIGHT: z.coerce.number().int().nonnegative().default(64),
+    /** One organization's share of the above (429 + Retry-After past it). 0 = no cap. */
+    USAGE_INGEST_ORG_MAX_IN_FLIGHT: z.coerce.number().int().nonnegative().default(32),
     /** Months of usage events kept live; older partitions are archived, then dropped. */
     USAGE_EVENTS_LIVE_MONTHS: z.coerce.number().int().min(2).default(25),
     /**
@@ -1021,6 +1078,28 @@ const schema = z
      * notice. If that ever matters, shard on the endpoint rather than lowering this.
      */
     TICK_EGRESS_CONCURRENCY: z.coerce.number().int().positive().max(100).default(1),
+    /**
+     * Webhook drains one worker process runs at once. 0 = no cap (today). Each commit's nudge is
+     * a job in the shared pool, ahead of renewals by priority, and holds its slot for the whole
+     * pass while it waits on subscribers: with 2 s receivers about 34 of 48 slots in the load
+     * test. Set 1, with `WEBHOOK_EGRESS_CONCURRENCY` sized to the delivery rate × latency.
+     */
+    WEBHOOK_DRAINS_PER_PROCESS: z.coerce.number().int().min(0).max(100).default(0),
+    /** POSTs in flight in one webhook drain. Unset = `TICK_EGRESS_CONCURRENCY`. */
+    WEBHOOK_EGRESS_CONCURRENCY: z.coerce.number().int().positive().max(500).optional(),
+    /**
+     * Deliver webhooks from a continuous pool (`modules/webhooks/pool.ts`) instead of nudged
+     * passes: each finished request claims the next due row, so a hung endpoint holds one slot,
+     * not a pass. TRUE: billing/all/clock workers run the pool and the nudge only wakes it. The
+     * `webhooks` worker role runs the pool whatever this says.
+     */
+    WEBHOOK_DELIVERY_POOL: z.enum(["TRUE", "FALSE"]).default("FALSE"),
+    /** Requests the pool keeps in flight per process. 0 = no pool here (it runs elsewhere). */
+    WEBHOOK_POOL_IN_FLIGHT: z.coerce.number().int().min(0).max(2000).default(64),
+    /** Most of those one business may hold. Unset = three quarters of `WEBHOOK_POOL_IN_FLIGHT`. */
+    WEBHOOK_POOL_PER_BUSINESS: z.coerce.number().int().positive().max(2000).optional(),
+    /** How often an idle pool looks for due rows (one indexed probe). A nudge wakes it sooner. */
+    WEBHOOK_POOL_IDLE_MS: z.coerce.number().int().min(50).max(60_000).default(250),
 
     /**
      * Size of this process's Postgres connection pool.
@@ -1045,6 +1124,29 @@ const schema = z
      * processes together reached 74 of 97 usable connections on production (2026-11-07).
      */
     DB_IDLE_TIMEOUT_S: z.coerce.number().int().min(0).max(3600).default(60),
+    /**
+     * A query or transaction on the pool while this async context already holds a pool
+     * transaction waits for a SECOND connection; with every connection held that way the
+     * pool deadlocks. `throw` / `warn` report it (platform/db.ts); unset = `warn` under
+     * NODE_ENV=test, otherwise off.
+     */
+    NESTED_TX_CHECK: z.enum(["off", "warn", "throw"]).optional(),
+    /**
+     * Prepare every parameterized statement once per connection (platform/db.ts). Off: each
+     * drizzle query is parsed, planned and described on every call.
+     */
+    DB_PREPARE_STATEMENTS: z.enum(["TRUE", "FALSE"]).default("FALSE"),
+    /**
+     * Statements with more parameters than this are not prepared. Each distinct text is a plan
+     * cached on every connection until it closes, and a list of N ids is a new text for each N,
+     * so long lists would grow the cache without bound. 0 = no cap.
+     */
+    DB_PREPARE_MAX_PARAMS: z.coerce.number().int().min(0).max(65535).default(32),
+    /**
+     * Close a pooled connection after this many seconds, freeing its cached plans. Unset = the
+     * driver's default (30–60 min). Set it with prepared statements on: 600 bounds the cache.
+     */
+    DB_MAX_LIFETIME_S: z.coerce.number().int().positive().max(86400).optional(),
 
     /**
      * Whether the egress scan's per-business share is DERIVED from how many businesses have
@@ -1166,6 +1268,59 @@ const schema = z
      * competition.
      */
     TICK_FAIR_SHARE_PER_BUSINESS: z.coerce.number().int().positive().default(50),
+    /**
+     * The 5-minute "today" analytics pass recomputes only businesses that may have moved:
+     * an event in the last 10 minutes, usage meters, or a today row that is missing or over
+     * an hour old (midnight, FX). FALSE = every business with billing history, every pass
+     * (~0.5 DB core constantly at 200 businesses / 1M subscriptions, scale test 2026-12-03).
+     */
+    METRIC_LIVE_CHANGED_ONLY: z.enum(["TRUE", "FALSE"]).default("FALSE"),
+    /**
+     * Businesses the analytics passes over every business (yesterday's close, the 35-day
+     * restate, today's 5-minute pass) work on at once. 1 = one at a time. A restate lane holds
+     * two pooled connections (its read transaction and its writes), the others one. All can
+     * overlap in one worker, and queue `metrics_live` runs either today's pass or the windows
+     * refresh: keep 3 × this + max(this, METRIC_WINDOWS_CONCURRENCY) ≤ DB_POOL_MAX − 4, so 4
+     * at a pool of 20. The restate's cache is split across lanes, so its ceiling stays put.
+     */
+    METRICS_NIGHTLY_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(1),
+    /**
+     * Split each business's nightly work into parts that share one pool of
+     * METRICS_NIGHTLY_CONCURRENCY lanes, largest business first, so idle lanes take parts of a
+     * big book. The restate runs chunks of this many trailing days, one part per coarse grain,
+     * then the cost fold and late days; the close runs the day and each coarse grain apart.
+     * Each part rereads the book once. A lane still holds the connections above. 0 = one
+     * business per lane (no split). 7 is a sensible value.
+     */
+    METRICS_NIGHTLY_SPLIT_DAYS: z.coerce.number().int().min(0).max(35).default(0),
+    /**
+     * The nightly restate skips a business whose stored trailing rows are whole, younger than
+     * METRIC_RESTATE_MAX_AGE_DAYS, and older than every change to its book (domain events,
+     * its fact tables' timestamps, imports). Businesses with meters or a test clock always
+     * restate (`daily/restate-skip.ts`). FALSE = every business, every night.
+     */
+    METRIC_RESTATE_CHANGED_ONLY: z.enum(["TRUE", "FALSE"]).default("FALSE"),
+    /** With the above: the longest a business goes without a full restate. */
+    METRIC_RESTATE_MAX_AGE_DAYS: z.coerce.number().int().min(1).max(30).default(7),
+    /**
+     * Businesses the 30-minute rolling-window refresh works on at once; one connection each,
+     * and each lane holds one business's book (the serial refresh peaked at 0.5–0.7 GB). Its own
+     * number: it takes turns with today's pass on `metrics_live` but overlaps the nightly pair
+     * (budget at METRICS_NIGHTLY_CONCURRENCY). 1 = one at a time.
+     */
+    METRIC_WINDOWS_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(1),
+    /**
+     * The rolling-window refresh skips a business with no event since its windows were written
+     * (businesses with meters always refresh; usage writes no event), and refreshes an unchanged
+     * one at least every 2 hours. FALSE = every business, every 30 minutes.
+     */
+    METRIC_WINDOWS_CHANGED_ONLY: z.enum(["TRUE", "FALSE"]).default("FALSE"),
+    /**
+     * Minutes between refreshes of the 90-day, 6-month and 12-month windows, which barely move
+     * within hours; they are always written once after each local midnight. 0 = every
+     * refresh. A long-window figure can be this old.
+     */
+    METRIC_LONG_WINDOWS_EVERY_MIN: z.coerce.number().int().min(0).max(1440).default(0),
 
     /**
      * How long a job may hold its lock before the ops page calls it ABANDONED rather than

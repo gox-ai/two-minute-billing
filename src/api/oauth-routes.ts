@@ -8,6 +8,7 @@
  * dashboard calls /auth/oauth/requests/:id/approve → we redirect to the client with a code →
  * the client exchanges it, with its PKCE verifier, at /oauth/token.
  */
+import { refuseUnlessSteppedUp, STEP_UP_MESSAGES } from "./step-up";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
@@ -266,6 +267,8 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
       }
       const parsed = parseRequest(decideBody, req.body ?? {});
       if (!parsed.success) return badRequest(reply, parsed.error);
+      // A grant outlives sign-out and a password change: a stolen session must not approve one.
+      if (await refuseUnlessSteppedUp(req, reply, member.userId, STEP_UP_MESSAGES.oauth)) return;
       const biz = await getBusinessByPublicId(member.organizationId, parsed.data.business);
       if (!biz || biz.status !== "active") {
         return reply.code(400).send({

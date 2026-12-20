@@ -10,8 +10,10 @@ import { and, eq, isNull } from "drizzle-orm";
 import { systemDb } from "@/platform/db";
 import { gatewayRequestLogs } from "@db/schema";
 import { currentGatewayLogContext } from "./log-context";
+import { parseRetryAfter } from "./gateway-http-class";
 import { currentEventContext } from "@/platform/event-context";
 import { createLogger } from "@/platform/logger";
+import { assertPublicUrl } from "@/platform/outbound";
 import { getSpanId, getTraceId } from "@/platform/trace";
 
 const log = createLogger("providers");
@@ -207,6 +209,26 @@ export async function flushGatewayRequestLogs(): Promise<void> {
   await Promise.allSettled([...inFlightLogInserts]);
 }
 
+type RateLimitListener = (accountKey: string, retryAfterMs: number | null) => void;
+const rateLimitListeners: RateLimitListener[] = [];
+
+/**
+ * Called on every logged gateway 429 with the account id (the gateway key when the call has no
+ * account) and the gateway's Retry-After. `providers/` may not import `modules/`, so the
+ * per-account limiter subscribes here.
+ */
+export function onGatewayRateLimited(fn: RateLimitListener): void {
+  rateLimitListeners.push(fn);
+}
+
+function retryAfterHeader(headers: unknown): string | null {
+  if (!headers || typeof headers !== "object") return null;
+  for (const [k, v] of Object.entries(headers as Record<string, unknown>))
+    if (k.toLowerCase() === "retry-after" && (typeof v === "string" || typeof v === "number"))
+      return String(v);
+  return null;
+}
+
 /**
  * Fire-and-forget insert into gateway_request_logs. Never blocks/fails the
  * caller. Exported so SDK-based adapters (e.g. stripe.ts, which can't route
@@ -218,6 +240,13 @@ export async function flushGatewayRequestLogs(): Promise<void> {
 export function logGatewayRequest(entry: GatewayLogInsert): void {
   const logCtx = currentGatewayLogContext();
   const evtCtx = currentEventContext();
+  if (entry.status === 429 && rateLimitListeners.length > 0) {
+    const key =
+      (entry.gatewayAccountId !== undefined ? entry.gatewayAccountId : logCtx?.gatewayAccountId) ??
+      entry.gatewayKey;
+    const retryAfterMs = parseRetryAfter(retryAfterHeader(entry.responseHeaders));
+    for (const fn of rateLimitListeners) fn(key, retryAfterMs);
+  }
   const pending = systemDb
     .insert(gatewayRequestLogs)
     .values({
@@ -362,6 +391,9 @@ export async function providerFetch(req: ProviderFetchRequest): Promise<Provider
   // Gateway Activity misreport what we actually sent.
   const headers = { "User-Agent": PROVIDER_APP_NAME, ...req.headers };
   try {
+    // Never a private address (SSRF): a stored host is the operator's typing, not ours.
+    // Unresolvable hosts pass, as `assertPublicUrl` documents; the refusal is never sent.
+    await assertPublicUrl(req.url);
     const res = await fetch(req.url, {
       method: req.method,
       headers,

@@ -24,6 +24,7 @@ import type { AnchorGranularity, ProrationGranularity } from "@db/schema/tenancy
 import { startOfDayInTz, startOfNextDayInTz } from "@/platform/clock";
 import type { Tx } from "@/platform/db";
 import { withTenant } from "@/platform/db";
+import { requestMemo } from "@/platform/request-memo";
 
 // Declared with the columns they type (db/schema/tenancy.ts) so tenancy — which writes
 // them — and this module, which reads them, cannot drift apart.
@@ -45,15 +46,17 @@ export const DEFAULT_BILLING_MODE: BillingMode = {
 
 /** Read a business's billing mode inside an existing transaction. */
 export async function billingModeFor(tx: Tx, businessId: string): Promise<BillingMode> {
-  const [b] = await tx
-    .select({
-      anchor: businesses.anchorGranularity,
-      proration: businesses.prorationGranularity,
-      timezone: businesses.timezone,
-    })
-    .from(businesses)
-    .where(eq(businesses.id, businessId))
-    .limit(1);
+  const [b] = await requestMemo(`billing-mode:${businessId}`, () =>
+    tx
+      .select({
+        anchor: businesses.anchorGranularity,
+        proration: businesses.prorationGranularity,
+        timezone: businesses.timezone,
+      })
+      .from(businesses)
+      .where(eq(businesses.id, businessId))
+      .limit(1),
+  );
   // A missing business keeps the old fallback behavior (treat as the default mode)
   // rather than throwing — these are read-only boundary decisions, and the callers
   // already tolerated `bizAlign` being undefined.
@@ -70,7 +73,9 @@ export async function loadBillingMode(
   organizationId: string,
   businessId: string,
 ): Promise<BillingMode> {
-  return withTenant(organizationId, (tx) => billingModeFor(tx, businessId));
+  return requestMemo(`billing-mode-row:${businessId}`, () =>
+    withTenant(organizationId, (tx) => billingModeFor(tx, businessId)),
+  );
 }
 
 /** True when this business reports term ends inclusively (…T23:59:59). */

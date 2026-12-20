@@ -25,6 +25,8 @@ export const dunningConfigObject = z.object({
       invoice: z.enum(["not_paid", "void", "write_off", "reverse"]),
       // 2.17: cancel now · cancel at term end · pause · keep, stop charging · keep billing.
       subscription: z.enum(FINAL_SUBSCRIPTION_ACTIONS),
+      // A late payment of the exhausted invoice: undo the end action, or keep it. Unset = keep.
+      on_late_payment: z.enum(["restore", "keep"]).optional(),
     })
     .optional(),
   // 2.48: a schedule per instrument kind; an absent kind uses `retries`.

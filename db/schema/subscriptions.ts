@@ -54,6 +54,14 @@ export type SubscriptionResetState = {
  * (BLUEPRINT §5): trialing → active → past_due → canceled, plus paused.
  * The engine owns period boundaries; the billing clock advances them (Phase 2.2).
  */
+export interface DunningEndActionMarker {
+  action: "cancel_at_term_end" | "pause" | "stop_charging";
+  invoice_id: string;
+  /** `stop_charging` only: the `auto_collection` value before (null = inherit). */
+  prev_auto_collection?: "on" | "off" | null;
+  at: string;
+}
+
 export const subscriptions = pgTable(
   "subscriptions",
   {
@@ -141,6 +149,9 @@ export const subscriptions = pgTable(
     commitmentSegments: jsonb("commitment_segments"),
     // Collection + commercial fields (CP-1/CP-4).
     autoCollection: text("auto_collection"), // on | off | null (inherit customer)
+    // 0570: the card brand that cannot pay automatically (amex on Razorpay), when that is why
+    // auto_collection is off. Cleared when automatic collection is on again.
+    autopayUnavailableBrand: text("autopay_unavailable_brand"),
     netTermDays: integer("net_term_days"),
     poNumber: text("po_number"),
     // Ship-to (0360): one of the customer's address-book rows; null = the customer's default.
@@ -154,6 +165,8 @@ export const subscriptions = pgTable(
     pauseSource: text("pause_source").$type<"operator" | "retention_offer">(),
     /** G3b (0497): reset clock state (pause start and shift, allowance changes). */
     resetState: jsonb("reset_state").$type<SubscriptionResetState>(),
+    /** 0600: the end action dunning applied at exhaustion; a late payment of `invoice_id` undoes it. */
+    dunningEndAction: jsonb("dunning_end_action").$type<DunningEndActionMarker>(),
     mrr: bigint("mrr", { mode: "bigint" }), // cached monthly-recurring-revenue (minor units)
     /**
      * The netted MRR this subscription last carried while it was EARNING (0271).
@@ -222,6 +235,8 @@ export const subscriptions = pgTable(
     // those are unique per source account, not globally. Lookups by public_id must
     // scope by business_id too.
     uniqueIndex("subscriptions_biz_public_id_uq").on(t.businessId, t.publicId),
+    // Case-insensitive id filters: `lower(public_id) = lower($id)` (0594).
+    index("subscriptions_biz_public_id_lower_idx").on(t.businessId, sql`lower(${t.publicId})`),
     index("subscriptions_customer_idx").on(t.customerId),
     // The billing clock scans by status + period end.
     index("subscriptions_due_idx").on(t.status, t.currentPeriodEnd),
@@ -293,6 +308,9 @@ export const subscriptionItems = pgTable(
   (t) => [
     uniqueIndex("subscription_items_public_id_uq").on(t.publicId),
     index("subscription_items_sub_idx").on(t.subscriptionId),
+    // 0591: INCLUDE (price_id), which drizzle cannot express. The plan of every subscription
+    // in a business (`resolveBusinessPlanProductIds`).
+    index("subscription_items_business_sub_idx").on(t.businessId, t.subscriptionId, t.id),
     index("subscription_items_next_credit_reset_idx")
       .on(t.nextCreditResetAt)
       .where(sql`next_credit_reset_at IS NOT NULL`),

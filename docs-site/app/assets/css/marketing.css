@@ -8,22 +8,46 @@
    fallback can follow.
 
    Colour follows meaning, never position (the same rule as the dashboard):
-   - Indigo #4e4eda (`--ui-primary`, `--mk-accent`): you can act on it, or it is selected.
+   - Indigo (`--ui-primary`, `--mk-accent`): you can act on it, or it is selected.
      Buttons, links, selected rows, focus. Nothing else.
    - Cyan (`--mk-cyan`, class `mk-billing`): running billing. Subscriptions, invoicing, checkout
      and portal, payments, tax, the billing engine; chart series that count billing operations.
      3.66:1 on white, so graphics only, never text in light mode.
    - Lime (class `mk-growth`): money won and growth. Recovery, reporting, MRR, revenue and their
      chart series, "new" badges, at most one highlight per view. Light mode uses the deep shade
-     #4d7c0f for icons and lines and `--mk-lime-soft` for stages. On a dark ground, small marks
-     (icons, dots, the badge fill with ink `--mk-lime-ink`) use the bright #bef264; large marks
-     (bars, lines, areas, stage tints) use the softer `--mk-lime-data` #9ccb4f.
+     `--mk-lime-deep` for icons and lines and `--mk-lime-soft` for stages. On a dark ground, small
+     marks (icons, dots, the badge fill with ink `--mk-lime-ink`) use the bright `--mk-lime`;
+     large marks (bars, lines, areas, stage tints) use the softer `--mk-lime-data`.
    - Neutral (the default): everything else. Long feature lists, benefit rows, process steps,
      generic and tool icons, other chart series.
    - Green, amber, red and blue are status only. Lime is never a success or paid state.
 --------------------------------------------------------------------------- */
 
 :root {
+  /* Fixed colours (the same in both themes): masks, the dark bands, the ink button, code. */
+  --mk-mask: #000;
+  --mk-white: #fff;
+  --mk-indigo-solid: #4e4eda;
+  --mk-indigo-edge: #3f3fc9;
+  --mk-indigo-press: #3939d6;
+  --mk-night: #0b1220;
+  --mk-night-deep: #070c17;
+  --mk-night-label: #8f9bb3;
+  --mk-night-accent: #a9a9f4;
+  --mk-night-text: #e6edf7;
+  --mk-night-head: #f4f7fb;
+  --mk-night-body: #d5dcea;
+  --mk-night-muted: #a9b4c7;
+  --mk-night-strong: #eaf0f8;
+  --mk-night-link: #7fd6e1;
+  --mk-ink-800: #1e293b;
+  --mk-ink-700: #334155;
+  --mk-ink-900: #0f172a;
+  --mk-code-bg: #0d1526;
+  --mk-code-text: #c7d3e6;
+  --mk-code-key: #5ed6e0;
+  --mk-code-muted: #6b7f9c;
+
   --font-sans:
     "Inter Variable", "Inter Text: Arial", "Inter Text: Segoe UI", "Inter Text: Helvetica Neue",
     "Inter Text: Noto Sans", ui-sans-serif, system-ui, sans-serif;
@@ -204,9 +228,9 @@ html {
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-/* Marketing pages sit on an 82rem container: 1248px of content inside its 32px padding. */
+/* Marketing pages sit on an 86rem container: 1312px of content inside its 32px padding. */
 .mk {
-  --ui-container: 82rem;
+  --ui-container: 86rem;
   /* Text greys of the other Two Minute sites: neutral gray, not Nuxt UI's blue-tinted slate. */
   --ui-text-highlighted: #212121;
   --ui-text-toned: #374151;
@@ -356,8 +380,8 @@ a.mk-card:hover {
     0 1px 2px rgb(16 24 40 / 0.04);
 }
 .mk-fade {
-  -webkit-mask-image: linear-gradient(to bottom, #000 62%, transparent 100%);
-  mask-image: linear-gradient(to bottom, #000 62%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, var(--mk-mask) 62%, transparent 100%);
+  mask-image: linear-gradient(to bottom, var(--mk-mask) 62%, transparent 100%);
 }
 
 /* A dark rounded card inside a light page: developers, the final call. */
@@ -365,11 +389,11 @@ a.mk-card:hover {
   position: relative;
   overflow: hidden;
   border-radius: 0.75rem;
-  background: #0b1220;
+  background: var(--mk-night);
   color: var(--mk-band-text);
 }
 .dark .mk-dark {
-  background: #070c17;
+  background: var(--mk-night-deep);
   box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08);
 }
 .mk-dark .mk-muted {
@@ -377,10 +401,10 @@ a.mk-card:hover {
 }
 .mk-dark .mk-kicker,
 .mk-band .mk-kicker {
-  color: #8f9bb3;
+  color: var(--mk-night-label);
 }
 .mk-dark .mk-accent {
-  color: #a9a9f4;
+  color: var(--mk-night-accent);
 }
 
 /* A full-width dark band: security, integrations, the developers page. */
@@ -418,35 +442,35 @@ section[data-orientation="vertical"] [data-slot="headline"].mk-kicker {
 }
 
 /* The primary filled button (app.config maps UButton primary/solid here): solid, a thin
-   edge, no glow. White on #4e4eda is 4.63:1. */
+   edge, no glow. White on `--mk-indigo-solid` is 4.63:1. */
 .mk-btn {
-  color: #fff;
-  background: #4e4eda;
+  color: var(--mk-white);
+  background: var(--mk-indigo-solid);
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.18),
-    0 0 0 1px #3f3fc9;
+    0 0 0 1px var(--mk-indigo-edge);
 }
 .mk-btn:hover,
 .mk-btn:active {
-  color: #fff;
-  background: #3939d6;
+  color: var(--mk-white);
+  background: var(--mk-indigo-press);
 }
 /* The ink button: the self-hosted door, beside the orange one. */
 .mk-btn-ink {
-  color: #fff;
-  background: #0b1220;
+  color: var(--mk-white);
+  background: var(--mk-night);
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.12),
-    0 0 0 1px #0b1220;
+    0 0 0 1px var(--mk-night);
 }
 .mk-btn-ink:hover {
-  color: #fff;
-  background: #1e293b;
+  color: var(--mk-white);
+  background: var(--mk-ink-800);
 }
 .dark .mk-btn-ink {
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.16),
-    0 0 0 1px #334155;
+    0 0 0 1px var(--mk-ink-700);
 }
 
 /* Meaning classes: set on any ancestor; icons, tiles and stages inside take its colour. */
@@ -487,12 +511,12 @@ section[data-orientation="vertical"] [data-slot="headline"].mk-kicker {
   box-shadow: inset 0 0 0 1px var(--mk-mark-line);
 }
 .mk-tile-ink {
-  color: #fff;
-  background: #0f172a;
+  color: var(--mk-white);
+  background: var(--mk-ink-900);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14);
 }
 .dark .mk-tile-ink {
-  background: #1e293b;
+  background: var(--mk-ink-800);
 }
 
 /* A "new" badge: the lime fill with dark ink (11.19:1), the same in both themes. */
@@ -531,12 +555,14 @@ section[data-orientation="vertical"] [data-slot="headline"].mk-kicker {
 
 /* Code shown as product, not as documentation. */
 .mk-code {
-  background: #0d1526;
-  color: #c7d3e6;
+  background: var(--mk-code-bg);
+  color: var(--mk-code-text);
   border-radius: 0.5rem;
   font-size: 0.8125rem;
   line-height: 1.7;
   overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .mk-dark .mk-code {
   background: rgb(255 255 255 / 0.04);
@@ -544,13 +570,13 @@ section[data-orientation="vertical"] [data-slot="headline"].mk-kicker {
 }
 /* Keys cyan (the API is running billing), values neutral. */
 .mk-code .k {
-  color: #5ed6e0;
+  color: var(--mk-code-key);
 }
 .mk-code .s {
-  color: #c7d3e6;
+  color: var(--mk-code-text);
 }
 .mk-code .c {
-  color: #6b7f9c;
+  color: var(--mk-code-muted);
 }
 
 /* A secondary button on a dark band: the neutral outline paints white in light mode. */
@@ -559,7 +585,7 @@ section[data-orientation="vertical"] [data-slot="headline"].mk-kicker {
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.2);
 }
 .mk-band-btn:hover {
-  color: #fff;
+  color: var(--mk-white);
   background: rgb(255 255 255 / 0.08);
 }
 
@@ -727,12 +753,21 @@ section[data-orientation="vertical"] [data-slot="headline"].mk-kicker {
 html:has(.mk-campaign-bar) {
   --mk-campaign-h: 2.25rem;
 }
+/* Anchors clear the sticky header (64px, 80px from 860px) and the campaign bar, plus a gap. */
+html {
+  scroll-padding-top: calc(var(--mk-campaign-h) + 4rem + 1rem);
+}
+@media (min-width: 860px) {
+  html {
+    scroll-padding-top: calc(var(--mk-campaign-h) + 5rem + 1rem);
+  }
+}
 .mk-campaign-bar {
   position: sticky;
   top: 0;
   z-index: 50;
   height: var(--mk-campaign-h);
-  color: #fff;
+  color: var(--mk-white);
   background: var(--mk-campaign);
   border-bottom: 1px solid var(--mk-campaign-edge);
 }
@@ -753,4 +788,9 @@ html:has(.mk-campaign-bar) {
   color: var(--mk-lime-ink);
   font-size: 0.75rem;
   font-weight: 700;
+}
+/* Links in running text show by more than colour (WCAG 1.4.1). Nav, buttons and cards stay plain. */
+.mk-main p a:not([class*="btn"], [role="button"], .no-underline, .mk-link) {
+  text-decoration-line: underline;
+  text-underline-offset: 3px;
 }

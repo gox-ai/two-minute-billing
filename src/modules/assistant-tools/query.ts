@@ -32,37 +32,70 @@ const same = (a: unknown, b: unknown) =>
     ? a.toLowerCase() === b.toLowerCase()
     : a === b || (a !== null && a !== undefined && String(a) === String(b));
 
+/** One key per value that `same` treats as equal, so a list is a Set lookup, not a scan. */
+const norm = (x: unknown) =>
+  x === null ? "\u0000null" : x === undefined ? "\u0000undefined" : String(x).toLowerCase();
+const listSet = (xs: unknown) => new Set((Array.isArray(xs) ? xs : [xs]).map(norm));
+
+type Check = (v: unknown) => boolean;
+const compiled = new WeakMap<object, Array<[string, Check]>>();
+
+/** Each path's test, built once per `where` (a call evaluates it for up to 5,000 rows). */
+function compile(where: Record<string, unknown>): Array<[string, Check]> {
+  return Object.entries(where).map(([path, want]): [string, Check] => {
+    if (Array.isArray(want)) {
+      const set = listSet(want);
+      return [path, (v) => set.has(norm(v))];
+    }
+    if (want && typeof want === "object") {
+      const o = want as Row;
+      const inSet = "in" in o ? listSet(o.in) : null;
+      const outSet = "not_in" in o ? listSet(o.not_in) : null;
+      const contains = "contains" in o ? String(o.contains).toLowerCase() : null;
+      return [
+        path,
+        (v) => {
+          if ("is_present" in o && (v !== null && v !== undefined && v !== "") !== !!o.is_present)
+            return false;
+          if (inSet && !inSet.has(norm(v))) return false;
+          if (outSet && outSet.has(norm(v))) return false;
+          if (
+            contains !== null &&
+            !String(v ?? "")
+              .toLowerCase()
+              .includes(contains)
+          )
+            return false;
+          const n = typeof v === "number" ? v : typeof v === "string" ? v : null;
+          for (const [op, test] of [
+            ["gt", (x: number | string, y: number | string) => x > y],
+            ["gte", (x: number | string, y: number | string) => x >= y],
+            ["lt", (x: number | string, y: number | string) => x < y],
+            ["lte", (x: number | string, y: number | string) => x <= y],
+          ] as const) {
+            if (op in o) {
+              const y = o[op] as number | string;
+              if (n === null || !test(n, typeof n === "number" ? Number(y) : String(y)))
+                return false;
+            }
+          }
+          return true;
+        },
+      ];
+    }
+    return [path, (v) => same(v, want)];
+  });
+}
+
 /**
  * `where`: each key a dot path, each value a scalar (equal, strings case-insensitive), a list
  * (one of), or an operator object: `{in, not_in, gt, gte, lt, lte, contains, is_present}`.
  */
 export function matchesWhere(row: unknown, where: Record<string, unknown> | undefined): boolean {
-  for (const [path, want] of Object.entries(where ?? {})) {
-    const v = getPath(row, path);
-    if (Array.isArray(want)) {
-      if (!want.some((w) => same(v, w))) return false;
-    } else if (want && typeof want === "object") {
-      const o = want as Row;
-      if ("is_present" in o && (v !== null && v !== undefined && v !== "") !== !!o.is_present)
-        return false;
-      if ("in" in o && !(o.in as unknown[]).some((w) => same(v, w))) return false;
-      if ("not_in" in o && (o.not_in as unknown[]).some((w) => same(v, w))) return false;
-      if ("contains" in o && !String(v ?? "").toLowerCase().includes(String(o.contains).toLowerCase()))
-        return false;
-      const n = typeof v === "number" ? v : typeof v === "string" ? v : null;
-      for (const [op, test] of [
-        ["gt", (x: number | string, y: number | string) => x > y],
-        ["gte", (x: number | string, y: number | string) => x >= y],
-        ["lt", (x: number | string, y: number | string) => x < y],
-        ["lte", (x: number | string, y: number | string) => x <= y],
-      ] as const) {
-        if (op in o) {
-          const y = o[op] as number | string;
-          if (n === null || !test(n, typeof n === "number" ? Number(y) : String(y))) return false;
-        }
-      }
-    } else if (!same(v, want)) return false;
-  }
+  if (!where) return true;
+  let checks = compiled.get(where);
+  if (!checks) compiled.set(where, (checks = compile(where)));
+  for (const [path, check] of checks) if (!check(getPath(row, path))) return false;
   return true;
 }
 

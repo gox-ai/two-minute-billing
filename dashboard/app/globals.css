@@ -737,7 +737,19 @@ main:has([data-embed-root]) {
 /* An overlay: the loader's close button (32px, 10px from the top and right) shares the top
    row with the brand mark, so the page starts at the same 10px and the row leaves it room. */
 main:has([data-embed-mode="overlay"]) {
-  padding-top: 10px;
+  padding: 10px 24px 24px;
+}
+/* The loader shows a phone a full-screen sheet below 600px. */
+@media (max-width: 599px) {
+  main:has([data-embed-mode="overlay"]) {
+    padding: 10px 16px 16px;
+  }
+}
+/* A wordmark sits beside its line, not over it: the row is the close button's height. */
+main:has([data-embed-mode="overlay"]) [data-sf-brand] {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.75rem;
 }
 main:has([data-embed-mode="overlay"]) [data-sf-header],
 main:has([data-embed-mode="overlay"]) [data-sf-test-strip] {
@@ -2116,4 +2128,16 @@ main[data-swiping="settle"] {
   to {
     clip-path: inset(var(--rv-t, 0) var(--rv-r, 0) var(--rv-b, 0) var(--rv-l, 0) round 26px);
   }
+}
+
+/*
+  The retention pages (cancel flow, win-back) in a business's frame: the page IS the modal, so
+  the frame loses the hosted page's ground and outer space. The loader draws the close button.
+*/
+main:has([data-modal-page][data-framed]) {
+  min-height: auto;
+  padding: 0;
+}
+body:has([data-modal-page][data-framed]) {
+  background: var(--card);
 }

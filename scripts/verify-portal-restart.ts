@@ -1,7 +1,8 @@
 /**
  * Portal restart of an ENDED subscription (`storefront_config.allow_restart`):
  *  - setting unset → no `restart` block, the route refuses (403), today's 409 on /reactivate
- *  - each refusal: not ended, window closed, open invoices, manual collection, plan archived
+ *  - each refusal: not ended, window closed, open invoices, plan archived
+ *  - auto collection off: offered; the checkout charges first and the setting stays off
  *  - another customer's portal session cannot restart it (404)
  *  - the restart checkout charges first even when the business lets reactivations dun:
  *    a decline keeps it cancelled and the session open; a good card restarts it
@@ -259,14 +260,14 @@ ok(
 );
 await systemDb.update(invoices).set({ status: "paid" }).where(eq(invoices.id, paidInv!.id));
 
-// Collected by invoice: pay-first cannot hold, so the portal does not offer it.
+// Collected by invoice: still offered, because the restart checkout charges first.
 await systemDb
   .update(subscriptions)
   .set({ autoCollection: "off" })
   .where(eq(subscriptions.id, other.sub.id));
 ok(
-  "manual collection: refused",
-  (await restartBlock(tokOther, other.sub.publicId))?.reason === "manual_collection",
+  "auto collection off: offered",
+  (await restartBlock(tokOther, other.sub.publicId))?.allowed === true,
 );
 await systemDb
   .update(subscriptions)
@@ -783,6 +784,52 @@ ok(
     `links: a revoked link leaves the list and no longer opens (revoke ${revoked.status}, ${(after.json.data as unknown[]).length} left)`,
     revoked.status === 200 && (after.json.data as unknown[]).length === 0 && !gone,
   );
+}
+
+// ── Auto collection off: the restart checkout charges the term, renewals stay on invoice ──
+{
+  await setStorefront({ allow_restart: true });
+  const m = await endedSubscriber("restart-manual@example.com");
+  await systemDb
+    .update(subscriptions)
+    .set({ autoCollection: "off" })
+    .where(eq(subscriptions.id, m.sub.id));
+  const tokM = await portalToken(m.customerId);
+  const mMint = await restart(tokM, m.sub.publicId);
+  ok(`auto collection off: restart mints (201, got ${mMint.status})`, mMint.status === 201);
+  const mctx = await resolveCheckoutSession(String(mMint.json.url).split("/checkout/s/")[1]!);
+
+  let mDecline = "";
+  try {
+    await completeCheckout(mctx!, { paymentMethodToken: "tok_4000000000000341" });
+  } catch (e) {
+    mDecline = (e as Error).message;
+  }
+  const [mAfterDecline] = await withTenant(orgId, (tx) =>
+    tx.select().from(subscriptions).where(eq(subscriptions.id, m.sub.id)),
+  );
+  ok(
+    `auto collection off, decline: refused and still cancelled (${mDecline}; ${mAfterDecline?.status})`,
+    /did not reactivate the subscription/.test(mDecline) && mAfterDecline?.status === "cancelled",
+  );
+
+  await completeCheckout(mctx!, { paymentMethodToken: "tok_4242" });
+  const [mSub] = await withTenant(orgId, (tx) =>
+    tx.select().from(subscriptions).where(eq(subscriptions.id, m.sub.id)),
+  );
+  const [mInv] = await withTenant(orgId, (tx) =>
+    tx
+      .select()
+      .from(invoices)
+      .where(eq(invoices.subscriptionId, m.sub.id))
+      .orderBy(desc(invoices.createdAt))
+      .limit(1),
+  );
+  ok(
+    `auto collection off: restarted and the new term is paid (${mSub?.status}, ${mInv?.status})`,
+    mSub?.status === "active" && mInv?.status === "paid" && Number(mInv.amountDueMinor) > 0,
+  );
+  ok("auto collection off: the setting stays off for renewals", mSub?.autoCollection === "off");
 }
 
 await app.close();

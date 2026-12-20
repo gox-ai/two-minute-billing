@@ -22,7 +22,9 @@ import {
   getCustomerByPublicId,
   listCustomersPage,
   CustomerError,
+  cardExpiringSoon,
 } from "@/modules/customers/service";
+import { apiStatusIsActiveSql, apiStatusSql } from "@/modules/subscriptions/status-sql";
 import { serializeCustomer } from "@/modules/customers/serialize";
 import { createContact, listContacts } from "@/modules/customers/contacts";
 import { advancePeriod } from "@/modules/subscriptions/service";
@@ -1372,6 +1374,65 @@ async function bill(
     const no = (await ids(f, "false")).size;
     ok(`D9: ${f} and its negation partition every customer`, yes + no === everyone);
   }
+
+  // The sargable rewrites must keep the original rules on every input, NULLs included.
+  const flags = ["true", "false", "null"];
+  const statusRows = ["'active'", "'cancelled'", "'paused'", "null"].flatMap((st) =>
+    flags.flatMap((cape) =>
+      ["null", "now()"].flatMap((csa) =>
+        ["null", "0", "3"].map(
+          (rbc) => `(${st}, ${cape}::boolean, ${csa}::timestamptz, ${rbc}::int)`,
+        ),
+      ),
+    ),
+  );
+  const [statusDiff] = (await withTenant(orgId, (tx) =>
+    tx.execute(sql`select count(*)::int as n from (values ${sql.raw(statusRows.join(", "))})
+      as subscriptions(status, cancel_at_period_end, cancel_scheduled_at, remaining_billing_cycles)
+      where coalesce(${apiStatusSql} = 'active', false) <> coalesce(${apiStatusIsActiveSql}, false)`),
+  )) as unknown as Array<{ n: number }>;
+  ok(
+    "D9: apiStatusIsActiveSql = (apiStatusSql = 'active') on all 72 flag combinations",
+    statusDiff?.n === 0,
+  );
+  const [expiryDiff] = (await withTenant(orgId, (tx) =>
+    tx.execute(sql`select count(*)::int as n from (
+        select y, m from generate_series(extract(year from now())::int - 1, extract(year from now())::int + 1) y,
+          generate_series(1, 12) m
+        union all select null, 6 union all select 2030, null) as payment_methods(exp_year, exp_month)
+      where coalesce(${cardExpiringSoon}, false) <> coalesce(payment_methods.exp_year IS NOT NULL
+        AND payment_methods.exp_month IS NOT NULL
+        AND make_timestamptz(payment_methods.exp_year, payment_methods.exp_month, 1, 0, 0, 0, 'UTC')
+          + interval '1 month' - interval '1 microsecond' between now() and now() + interval '90 days', false)`),
+  )) as unknown as Array<{ n: number }>;
+  ok(
+    "D9: cardExpiringSoon's index bounds drop no card the exact rule keeps (36 months + NULLs)",
+    expiryDiff?.n === 0,
+  );
+  const planOf = (query: ReturnType<typeof sql>) =>
+    withTenant(orgId, async (tx) => {
+      await tx.execute(sql`set local enable_seqscan = off`);
+      const rows = (await tx.execute(sql`explain ${query}`)) as unknown as Array<
+        Record<string, string>
+      >;
+      return rows.map((r) => Object.values(r)[0]).join("\n");
+    });
+  ok(
+    "D9: expiring cards are found through payment_methods_expiry_idx (0594)",
+    (
+      await planOf(
+        sql`select ${paymentMethods.customerId} from ${paymentMethods} where ${cardExpiringSoon}`,
+      )
+    ).includes("payment_methods_expiry_idx"),
+  );
+  ok(
+    "D9: a case-insensitive subscription id lookup uses subscriptions_biz_public_id_lower_idx (0594)",
+    (
+      await planOf(
+        sql`select id from subscriptions where business_id = ${biz.id} and lower(public_id) = lower('SUB_X')`,
+      )
+    ).includes("subscriptions_biz_public_id_lower_idx"),
+  );
 }
 
 // ── D10: API params — credit annotations/history, excess transaction, allocations,

@@ -44,8 +44,8 @@ export interface MarketingSeoOptions {
   /** Questions this page shows. Only visible questions go in the FAQ schema. */
   faq?: FaqItem[];
   /**
-   * Offers for the SoftwareApplication node. Only / and /pricing pass them: those pages carry
-   * the full node, every other page refers to it by @id so its offers cannot drift.
+   * Offers for the SoftwareApplication node. Only /, /pricing and the /compare pages pass them
+   * (useCatalogOffers): those carry the full node, every other page refers to it by @id.
    */
   offers?: MaybeRefOrGetter<SchemaOffer[] | undefined>;
   /** The blog index: a CollectionPage with a Blog node. */
@@ -58,6 +58,8 @@ export interface MarketingSeoOptions {
    * icon until the next deploy prerenders it.
    */
   card?: boolean;
+  /** A legal page's hand-set "last changed" day (ISO), used instead of the git date. */
+  dateModified?: string;
 }
 
 export interface BlogPostingSeo {
@@ -100,6 +102,12 @@ export function useMarketingSeo(o: MarketingSeoOptions) {
   const home = `${base}/`;
   const pageTitle = o.fullTitle ?? `${o.title} | ${SITE_NAME}`;
   const repo = useRepoUrl();
+  // The breadcrumb trail, also read by MkBreadcrumbs so the visible trail equals the markup.
+  const crumbs = useState<Crumb[]>("mk-crumbs", () => []);
+  crumbs.value =
+    path === "/"
+      ? []
+      : [{ name: "Home", path: "/" }, ...(o.parents ?? []), { name: o.crumb ?? o.title, path }];
   // Filled by plugins/seo-head.ts from the git history of this page's file.
   const dates = useState<{ path: string; m?: string } | null>("tm-page-seo");
 
@@ -131,7 +139,6 @@ export function useMarketingSeo(o: MarketingSeoOptions) {
     ogType: o.article ? "article" : "website",
     ...(o.article
       ? {
-          articlePublishedTime: o.article.datePublished,
           articleModifiedTime: o.article.dateModified ?? o.article.datePublished,
           articleSection: o.article.section,
           articleAuthor: [SITE_NAME],
@@ -143,6 +150,13 @@ export function useMarketingSeo(o: MarketingSeoOptions) {
     twitterCard: "summary_large_image",
     twitterTitle: pageTitle,
     twitterDescription: o.description,
+  });
+
+  // The page as Markdown, for AI answer engines (server/plugins/marketing-markdown.ts).
+  useHead({
+    link: MARKETING_ROUTES.includes(path)
+      ? [{ rel: "alternate", type: "text/markdown", href: `${base}${markdownTwinPath(path)}` }]
+      : [],
   });
 
   if (icon) {
@@ -229,7 +243,11 @@ export function useMarketingSeo(o: MarketingSeoOptions) {
       isPartOf: { "@id": ids.website },
       // A post is about its topic, not the product.
       ...(o.article ? {} : { about: { "@id": ids.software } }),
-      ...(dates.value?.path === route.path && dates.value.m ? { dateModified: dates.value.m } : {}),
+      ...(o.dateModified
+        ? { dateModified: o.dateModified }
+        : dates.value?.path === route.path && dates.value.m
+          ? { dateModified: dates.value.m }
+          : {}),
     };
     if (o.faq?.length) {
       page.mainEntity = o.faq.map((q) => ({
@@ -238,13 +256,13 @@ export function useMarketingSeo(o: MarketingSeoOptions) {
         acceptedAnswer: { "@type": "Answer", text: q.content },
       }));
     }
-    if (path !== "/") {
+    {
       page.breadcrumb = { "@id": ids.crumbs };
-      const trail: Crumb[] = [
-        { name: "Home", path: "/" },
-        ...(o.parents ?? []),
-        { name: o.crumb ?? o.title, path },
-      ];
+      // The homepage's trail is Home alone.
+      const trail: Crumb[] =
+        path === "/"
+          ? [{ name: "Home", path: "/" }]
+          : [{ name: "Home", path: "/" }, ...(o.parents ?? []), { name: o.crumb ?? o.title, path }];
       nodes.push({
         "@type": "BreadcrumbList",
         "@id": ids.crumbs,
@@ -277,7 +295,7 @@ export function useMarketingSeo(o: MarketingSeoOptions) {
         "@id": `${url}#article`,
         headline: a.headline,
         description: o.description,
-        datePublished: a.datePublished,
+        // Last-updated only, never a published date (owner, 2026-12-16).
         dateModified: a.dateModified ?? a.datePublished,
         articleSection: a.section,
         inLanguage: "en",

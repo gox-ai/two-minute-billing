@@ -19,6 +19,9 @@ import {
   type PortalChangeResult,
   portalSubscriptionLifecycle,
   portalRestartSubscription,
+  portalWinback,
+  portalClaimWinback,
+  type PortalWinbackOffer,
   portalCancelFlow,
   portalTakeRetentionOffer,
   type PortalCancelFlow,
@@ -263,6 +266,8 @@ export async function portalPayInvoiceAction(
   save?: { keep: boolean; textVersion: string },
   /** The rail of the new-method row the buyer selected: the gateway's form is pinned to it. */
   methodType?: string,
+  /** On a computer: pay by a UPI QR shown on the page. */
+  upiQr?: boolean,
 ): Promise<{ ok: true; result: PortalInvoiceCollection } | { ok: false; error: string }> {
   const token = await portalAuthFor(session);
   if (!token) return { ok: false, error: NO_SESSION };
@@ -281,6 +286,7 @@ export async function portalPayInvoiceAction(
         }
       : {}),
     ...(methodType && !paymentIntent && !paymentMethod ? { method_type: methodType } : {}),
+    ...(upiQr && !paymentIntent && !paymentMethod ? { upi_qr: true } : {}),
     ...((await headers()).get(EMBED_HEADER) === "1"
       ? {
           // Embedded: see `portalBeginSetupAction`.
@@ -715,9 +721,15 @@ export async function portalSubscriptionLifecycleAction(
   action: PortalLifecycleAction,
   reasonCode?: string,
   offersShown?: boolean,
+  /** The customer's own words about why they cancel. */
+  comment?: string,
+  competitor?: string,
+  /** Answers to the reason's follow-up questions, by question key. */
+  answers?: Record<string, string>,
 ): Promise<{ ok: boolean; error?: string }> {
   const token = await portalAuthFor(session);
   if (!token) return { ok: false, error: "This link is expired. Ask for a new link." };
+  const words = comment?.trim().slice(0, 200);
   const res = await portalSubscriptionLifecycle(
     token,
     sub,
@@ -726,6 +738,9 @@ export async function portalSubscriptionLifecycleAction(
       ? {
           ...(reasonCode ? { reason_code: reasonCode } : {}),
           ...(offersShown ? { offers_shown: true } : {}),
+          ...(words ? { reason: words } : {}),
+          ...(competitor ? { competitor } : {}),
+          ...(answers && Object.keys(answers).length > 0 ? { answers } : {}),
         }
       : {},
   );
@@ -759,10 +774,12 @@ export async function portalCancelFlowAction(
   /** The session the page shows (`?s=`): see `readSessionToken`. */
   session: string,
   sub: string,
+  /** The offers for this reason (when the business offers by reason). */
+  reasonCode?: string,
 ): Promise<{ ok: boolean; data?: PortalCancelFlow; error?: string }> {
   const token = await portalAuthFor(session);
   if (!token) return { ok: false, error: EXPIRED };
-  const res = await portalCancelFlow(token, sub);
+  const res = await portalCancelFlow(token, sub, reasonCode);
   return res.ok && res.data
     ? { ok: true, data: res.data }
     : { ok: false, error: res.error ?? "We could not load the cancel options." };
@@ -775,6 +792,8 @@ export async function portalTakeRetentionOfferAction(
   offer: PortalRetentionOffer["offer"],
   months?: number,
   reasonCode?: string,
+  /** The product the customer leaves for, after a competitor reason. */
+  competitor?: string,
 ): Promise<{ ok: boolean; url?: string; starts?: string; error?: string }> {
   const token = await portalAuthFor(session);
   if (!token) return { ok: false, error: EXPIRED };
@@ -782,6 +801,7 @@ export async function portalTakeRetentionOfferAction(
     offer,
     ...(months !== undefined ? { months } : {}),
     ...(reasonCode ? { reason_code: reasonCode } : {}),
+    ...(competitor ? { competitor } : {}),
   });
   revalidatePath(PORTAL_PATH);
   return res.ok && res.data
@@ -833,4 +853,36 @@ export async function portalLoginVerifyAction(
   await keepPortalSession(res.data.token, res.data.id ?? null);
   revalidatePath(PORTAL_PATH);
   return { ok: true };
+}
+
+/** The customer's win-back offer now; showing it starts the offer's validity. */
+export async function portalWinbackAction(
+  session: string,
+): Promise<{ ok: boolean; data?: PortalWinbackOffer; error?: string }> {
+  const token = await portalAuthFor(session);
+  if (!token) return { ok: false, error: EXPIRED };
+  const res = await portalWinback(token);
+  return res.ok && res.data
+    ? { ok: true, data: res.data }
+    : { ok: false, error: res.error ?? "We could not load your offer." };
+}
+
+/**
+ * Claim the win-back offer. In term the plan continues with the discount (no payment now);
+ * ended returns the checkout URL where the customer pays the first discounted payment.
+ */
+export async function portalClaimWinbackAction(
+  session: string,
+  origin: string,
+  /** The page to come back to after the checkout (the portal, or the win-back page). */
+  backPath: string = PORTAL_PATH,
+): Promise<{ ok: true; url: string | null } | { ok: false; error: string }> {
+  const token = await portalAuthFor(session);
+  if (!token) return { ok: false, error: EXPIRED };
+  const back = `${origin}${backPath}?s=${encodeURIComponent(session)}`;
+  const res = await portalClaimWinback(token, `${back}&claimed=1`, back);
+  revalidatePath(PORTAL_PATH);
+  if (!res.ok || !res.data)
+    return { ok: false, error: res.error ?? "We could not apply your offer." };
+  return { ok: true, url: res.data.state === "ended" ? res.data.url : null };
 }

@@ -60,6 +60,7 @@ invoice_amount|each_specified_item, item constraints), coupon sets, coupon codes
   returns each population counted directly off the status.
 
 ## Changelog
+- **2026-12-08** — `couponItemIndexes` takes the page's constraint rows (`couponConstraintRows`) and the items' prices, so a list page reads item constraints once, not per subscription. Gate: `verify:coupons` (billing-period block).
 - **2026-11-10** — `coupon.update` audit rows carry `item_constraints` (normalized) before and after.
 - **2026-11-10** — A redeemed coupon's `item_constraints` may only grow (`scopeRemovals` refuses a
   removal and names it). A scope change recomputes MRR for the coupon's active holders.

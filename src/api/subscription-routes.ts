@@ -41,7 +41,11 @@ import { LIMITS, clientResultField, metadataField } from "./limits";
 import { authenticate } from "@/platform/auth";
 import { idempotency, idempotencyOnSend } from "@/platform/idempotency";
 import { businessWallClock } from "@/platform/clock";
-import { getCustomerByPublicId, getCustomerById } from "@/modules/customers/service";
+import {
+  getCustomerByPublicId,
+  getCustomerById,
+  getCustomerIdsByPublicIds,
+} from "@/modules/customers/service";
 import { getPriceByPublicId } from "@/modules/catalog/service";
 import { computeLineAmount, type PriceSnapshot } from "@/modules/catalog/pricing";
 import {
@@ -1843,10 +1847,7 @@ export async function registerSubscriptionRoutes(app: FastifyInstance) {
       let customerId: string | undefined;
       let customerIds: string[] | undefined;
       if (wanted.length > 0) {
-        const found = await Promise.all(
-          wanted.map((pid) => getCustomerByPublicId(req.organization!.id, business.id, pid)),
-        );
-        const ids = found.filter((c) => c != null).map((c) => c!.id);
+        const ids = await getCustomerIdsByPublicIds(req.organization!.id, business.id, wanted);
         // No such customer → an empty page, not the whole business.
         if (ids.length === 0)
           return { object: "list", data: [], has_more: false, next_cursor: null, total: 0 };

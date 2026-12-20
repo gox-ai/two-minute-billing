@@ -72,6 +72,10 @@ export const payments = pgTable(
       .where(sql`payment_request_id IS NOT NULL`),
     index("payments_invoice_idx").on(t.invoiceId),
     index("payments_customer_idx").on(t.customerId),
+    // 0588: INCLUDE (customer_id, currency), which drizzle cannot express.
+    index("payments_business_created_idx").on(t.businessId, t.createdAt),
+    // 0593: INCLUDE (customer_id). Currencies seen, by loose index scan.
+    index("payments_business_currency_idx").on(t.businessId, t.currency, t.createdAt),
     index("payments_payment_method_idx")
       .on(t.paymentMethodId)
       .where(sql`payment_method_id IS NOT NULL`),

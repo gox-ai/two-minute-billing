@@ -4,12 +4,14 @@ import {
   CARD_LIMIT_CODE,
 } from "@/modules/invoicing/card-limit";
 import { gatewayAddressRules } from "@/modules/gateway/address-rules";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { enforceMetadataRules } from "@/modules/metadata-rules/service";
 import { and, desc, eq, gt, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { customerCouponCapMessage } from "@/modules/coupons/customer-cap";
-import { systemDb, withTenant, type Tx } from "@/platform/db";
+import { systemDb, withTenant, withTenantReads, type Tx } from "@/platform/db";
+import { requestMemo } from "@/platform/request-memo";
 import { notDeleted } from "@/modules/subscriptions/deleted-sql";
 import { meterBillingConflict } from "@/modules/subscriptions/meter-billing";
 import { reactivationCurrency } from "@/modules/subscriptions/currency-switch";
@@ -87,7 +89,13 @@ import {
   type CreditDestination,
 } from "@/modules/subscriptions/estimate";
 import { resolveDifferentialAgainstPlanTx } from "@/modules/subscriptions/items";
-import { isMeteredPrice, packAwareLineAmount, type PriceSnapshot } from "@/modules/catalog/pricing";
+import {
+  TIER_MODELS,
+  deAlignSnapshotFromCycle,
+  isMeteredPrice,
+  packAwareLineAmount,
+  type PriceSnapshot,
+} from "@/modules/catalog/pricing";
 import {
   railsOverCeilingCap,
   resolveMandateHeadroomConfig,
@@ -149,6 +157,7 @@ import {
   authorizeFromGateway,
   captureRefused,
   consumePaymentIntent,
+  closeOpenPaymentIntent,
   createPaymentIntent,
   getPaymentIntent,
   resumeVerdictFromGateway,
@@ -1348,9 +1357,11 @@ export interface CheckoutPrefill {
  */
 export async function resolveCheckoutSession(token: string): Promise<CheckoutContext | null> {
   if (!token.startsWith("cstk_")) return null;
+  // Resolve and touch last_used_at in one statement (no bump_row_version trigger — the service
+  // stamps updated_at). A token's hash names one session.
   const [s] = await systemDb
-    .select()
-    .from(checkoutSessions)
+    .update(checkoutSessions)
+    .set({ lastUsedAt: new Date(), updatedAt: new Date() })
     .where(
       and(
         // The link's own token, or the one a reminder email carried (E6).
@@ -1362,13 +1373,8 @@ export async function resolveCheckoutSession(token: string): Promise<CheckoutCon
         isNull(checkoutSessions.revokedAt),
       ),
     )
-    .limit(1);
+    .returning();
   if (!s) return null;
-  // Touch last_used_at (no bump_row_version trigger — the service stamps updated_at).
-  await systemDb
-    .update(checkoutSessions)
-    .set({ lastUsedAt: new Date(), updatedAt: new Date() })
-    .where(eq(checkoutSessions.id, s.id));
   // Same base-`db` reasoning as above: the org isn't established until the token
   // resolves, so the item read can't go through withTenant yet. Scoped by the
   // session id, which is itself only reachable via the (hashed) token.
@@ -1434,6 +1440,44 @@ export async function recordCheckoutSetupIntent(
   );
 }
 
+/**
+ * The brand of a card the buyer just tried in the gateway's form for this session's setup,
+ * when the session offers to take that brand once (`pay_once_offer`). Null otherwise, and when
+ * the payment is not this session's: the answer is only about the buyer's own attempt.
+ */
+export async function payOnceBrandForAttempt(
+  ctx: CheckoutContext,
+  providerPaymentId: string,
+): Promise<string | null> {
+  if (ctx.mode !== "create") return null;
+  const [row] = await withTenant(ctx.organizationId, (tx) =>
+    tx
+      .select({ intent: paymentIntents, account: gatewayAccounts })
+      .from(checkoutSessions)
+      .innerJoin(paymentIntents, eq(paymentIntents.publicId, checkoutSessions.setupPaymentIntent))
+      .innerJoin(gatewayAccounts, eq(gatewayAccounts.id, paymentIntents.gatewayAccountId))
+      .where(eq(checkoutSessions.id, ctx.sessionId))
+      .limit(1),
+  );
+  if (!row?.intent.intentAtGateway) return null;
+  const adapter = resolveAdapter(row.account);
+  const brands = adapter.capabilities.cardBrandsWithoutAutopay ?? [];
+  if (brands.length === 0 || !adapter.paymentCardBrand) return null;
+  const found = await adapter.paymentCardBrand(providerPaymentId).catch((e: unknown) => {
+    log.warn("could not read the card brand of a failed checkout payment", {
+      event: "pay_once_brand_unread",
+      error: (e as Error)?.message,
+    });
+    return null;
+  });
+  if (!found?.brand || found.intentAtGateway !== row.intent.intentAtGateway) return null;
+  if (!brands.includes(found.brand)) return null;
+  const biz = await getBusinessById(ctx.organizationId, ctx.businessId);
+  return resolveStorefrontConfig(biz).cardsWithoutAutopay === "pay_each_invoice"
+    ? found.brand
+    : null;
+}
+
 /** Stamp the first time the buyer reached the payment step — the funnel's third step. */
 export async function markCheckoutPaymentStarted(ctx: CheckoutContext): Promise<void> {
   await withTenant(ctx.organizationId, (tx) =>
@@ -1468,8 +1512,13 @@ export interface CheckoutConsentRecord {
 export async function resolveCheckoutConsent(
   ctx: CheckoutContext,
   answer: CheckoutConsentAnswer | undefined,
+  /** Pay once (`CheckoutCompleteInput.payOnce`): nothing is charged automatically, so no mandate text. */
+  opts: { payOnce?: boolean } = {},
 ): Promise<CheckoutConsentRecord> {
-  const consent = (await getCheckoutView(ctx))?.consent;
+  const view = await withCheckoutQuote(() =>
+    withTenantReads(ctx.organizationId, () => checkoutConsentView(ctx)),
+  );
+  const consent = view && opts.payOnce ? { ...view, recurring_text: null } : view;
   if (!consent) return { recurringText: null, termsAccepted: false, marketing: null };
   if (consent.recurring_text && answer?.recurring !== true)
     throw new CheckoutError("Select the box to agree to the recurring charge.");
@@ -1681,18 +1730,28 @@ export async function recordCheckoutChargeIntent(
   intentPublicId: string,
   input: CheckoutCompleteInput,
   consent: { answer: CheckoutConsentAnswer; ip: string | null } | null,
+  /** The `next_action.mode` the buyer was sent to, recorded for the authentication funnel. */
+  authMode?: string | null,
 ): Promise<void> {
   const completion: CheckoutChargeCompletion = {
     ...(input.paymentMethodToken ? { paymentMethodToken: input.paymentMethodToken } : {}),
     ...(input.paymentMethodId ? { paymentMethodId: input.paymentMethodId } : {}),
     ...(input.gatewayAccountId ? { gatewayAccountId: input.gatewayAccountId } : {}),
     ...(input.poNumber ? { poNumber: input.poNumber } : {}),
+    ...(input.upiQr ? { upiQr: true } : {}),
+    ...(input.payOnce ? { payOnce: input.payOnce } : {}),
     consent: consent ? { ...consent, at: new Date().toISOString() } : null,
   };
   await withTenant(ctx.organizationId, (tx) =>
     tx
       .update(checkoutSessions)
-      .set({ chargePaymentIntent: intentPublicId, chargeCompletion: completion })
+      .set({
+        chargePaymentIntent: intentPublicId,
+        chargeCompletion: completion,
+        authRequestedAt: sql`coalesce(${checkoutSessions.authRequestedAt}, app_now())`,
+        authRequestCount: sql`${checkoutSessions.authRequestCount} + 1`,
+        authMode: authMode ?? null,
+      })
       .where(eq(checkoutSessions.id, ctx.sessionId)),
   );
 }
@@ -1727,8 +1786,19 @@ async function resumableChargeIntent(
     (c.paymentMethodToken ?? null) !== (input.paymentMethodToken ?? null) ||
     (c.paymentMethodId ?? null) !== (input.paymentMethodId ?? null) ||
     (c.gatewayAccountId ?? null) !== (input.gatewayAccountId ?? null)
-  )
+  ) {
+    await closeReplacedCharge(ctx, s.intent);
     return null;
+  }
+  // A UPI QR and the gateway's own sheet are different charges: the buyer switched, so the
+  // old one closes (a QR stays payable until it does) and a new one is made.
+  if (
+    Boolean(c.upiQr) !== Boolean(input.upiQr) ||
+    (c.payOnce ?? null) !== (input.payOnce ?? null)
+  ) {
+    await closeReplacedCharge(ctx, s.intent);
+    return null;
+  }
   const intent = await getPaymentIntent(ctx.organizationId, ctx.businessId, s.intent);
   if (
     !intent ||
@@ -1754,6 +1824,25 @@ async function resumableChargeIntent(
   if (attempt?.errorCode) return null;
   const verdict = await resumeVerdictFromGateway(ctx.organizationId, ctx.businessId, intent);
   return verdict === "closed" ? null : { intent, verdict };
+}
+
+/**
+ * Close the open charge a new one replaces, where the gateway can (a UPI QR): otherwise the
+ * buyer could still pay the old one. Nothing is held on it, so there is nothing to release.
+ * A failure is logged, not thrown: the QR also closes at its own time.
+ */
+async function closeReplacedCharge(ctx: CheckoutContext, intentPublicId: string): Promise<void> {
+  try {
+    const intent = await getPaymentIntent(ctx.organizationId, ctx.businessId, intentPublicId);
+    if (!intent || intent.purpose !== "payment" || intent.status === "consumed") return;
+    await closeOpenPaymentIntent(ctx.organizationId, ctx.businessId, intent);
+  } catch (e) {
+    log.warn("could not close the charge a new one replaced", {
+      event: "replaced_charge_close_failed",
+      intent: intentPublicId,
+      error: e instanceof Error ? e.message : String(e),
+    });
+  }
 }
 
 /** The open charge, when it asks for exactly what is due now; else null and the caller mints. */
@@ -1783,6 +1872,8 @@ export async function completeCheckoutForPaymentIntent(input: {
   intentPublicId: string;
   /** 0 when the gateway already captured: there is no challenge left for the buyer to show. */
   graceMs?: number;
+  /** The payment the signed webhook named (`CheckoutCompleteInput.gatewayChargeId`). */
+  chargeId?: string;
 }): Promise<"completed" | "in_progress" | "skipped" | "no_session" | "failed"> {
   const [s] = await withTenant(input.organizationId, (tx) =>
     tx
@@ -1805,7 +1896,9 @@ export async function completeCheckoutForPaymentIntent(input: {
   const fields = { session: s.publicId, intent: input.intentPublicId };
   let consent: CheckoutConsentRecord;
   try {
-    consent = await resolveCheckoutConsent(ctx, completion.consent?.answer);
+    consent = await resolveCheckoutConsent(ctx, completion.consent?.answer, {
+      payOnce: Boolean(completion.payOnce),
+    });
   } catch (e) {
     log.warn("checkout not completed from its payment intent: no consent", {
       event: "checkout_webhook_consent_missing",
@@ -1822,7 +1915,9 @@ export async function completeCheckoutForPaymentIntent(input: {
       ...(completion.paymentMethodId ? { paymentMethodId: completion.paymentMethodId } : {}),
       ...(completion.gatewayAccountId ? { gatewayAccountId: completion.gatewayAccountId } : {}),
       ...(completion.poNumber ? { poNumber: completion.poNumber } : {}),
+      ...(completion.payOnce ? { payOnce: completion.payOnce } : {}),
       paymentIntentId: input.intentPublicId,
+      ...(input.chargeId ? { gatewayChargeId: input.chargeId } : {}),
     });
     if (completion.consent)
       await recordCheckoutConsent(
@@ -1935,7 +2030,76 @@ export async function completeCheckoutForSetupIntent(input: {
   }
 }
 
-/** Resolve a context's item lines to full price rows + product kind. */
+/**
+ * One quote: the read-only pricing of a session (the page's figures, the consent sentence,
+ * the mandate size) against ONE instant, each identical estimate made once. A scope may
+ * hold writes to the session's own bookkeeping (consent, setup intent), never to anything
+ * a quote reads (items, prices, the customer, tax), so a repeat could only answer the same.
+ */
+const quoteScope = new AsyncLocalStorage<{
+  now: Map<string, Promise<Date>>;
+  reads: Map<string, Promise<unknown>>;
+}>();
+
+export function withCheckoutQuote<T>(fn: () => Promise<T>): Promise<T> {
+  return quoteScope.getStore() ? fn() : quoteScope.run({ now: new Map(), reads: new Map() }, fn);
+}
+
+/** The business clock, read once per quote. */
+async function quoteNow(businessId: string): Promise<Date> {
+  const q = quoteScope.getStore();
+  if (!q) return businessWallClock(businessId);
+  let p = q.now.get(businessId);
+  if (!p) {
+    p = businessWallClock(businessId);
+    q.now.set(businessId, p);
+    p.catch(() => q.now.delete(businessId));
+  }
+  return new Date((await p).getTime());
+}
+
+async function quoteRead<T>(key: string, read: () => Promise<T>): Promise<T> {
+  const q = quoteScope.getStore();
+  if (!q) return read();
+  let p = q.reads.get(key) as Promise<T> | undefined;
+  if (!p) {
+    p = Promise.resolve(read());
+    q.reads.set(key, p);
+    p.catch(() => q.reads.delete(key));
+  }
+  return structuredClone(await p);
+}
+
+type NewSubscriptionEstimateInput = Parameters<typeof estimateNewSubscription>[0];
+
+/** `estimateNewSubscription`, once per identical input in a quote. */
+function quoteEstimate(input: NewSubscriptionEstimateInput) {
+  const key = JSON.stringify(
+    [
+      input.businessId,
+      input.customerId,
+      input.now.getTime(),
+      input.items.map((i) => [
+        i.price.id,
+        i.quantity,
+        i.customAmountMinor,
+        i.customTiers,
+        i.freeQuantity,
+      ]),
+      // Absent and empty price the same (`peekCouponCodes`).
+      input.couponCodes ?? [],
+      input.attachedCouponCodes ?? [],
+      input.manualDiscount ?? null,
+    ],
+    (_k, v: unknown) => (typeof v === "bigint" ? v.toString() : v),
+  );
+  return quoteRead(`estimate:${key}`, () => estimateNewSubscription(input));
+}
+
+/**
+ * Resolve a context's item lines to full price rows + product kind. Memoized per request:
+ * no checkout route writes a price.
+ */
 async function resolveContextItems(ctx: CheckoutContext): Promise<
   Array<{
     price: typeof prices.$inferSelect;
@@ -1945,6 +2109,11 @@ async function resolveContextItems(ctx: CheckoutContext): Promise<
     productPublicId: string;
   }>
 > {
+  const key = `checkout-items:${ctx.organizationId}:${JSON.stringify(ctx.items.map((l) => [l.priceId, l.quantity]))}`;
+  return requestMemo(key, () => readContextItems(ctx));
+}
+
+async function readContextItems(ctx: CheckoutContext): ReturnType<typeof resolveContextItems> {
   return withTenant(ctx.organizationId, async (tx) => {
     const out: Array<{
       price: typeof prices.$inferSelect;
@@ -1953,18 +2122,22 @@ async function resolveContextItems(ctx: CheckoutContext): Promise<
       productName: string;
       productPublicId: string;
     }> = [];
+    // One read for every line, then walked in line order.
+    const found = ctx.items.length
+      ? await tx
+          .select({
+            price: prices,
+            kind: products.kind,
+            productName: sql<string>`coalesce(${products.externalName}, ${products.name})`,
+            productPublicId: products.publicId,
+          })
+          .from(prices)
+          .innerJoin(products, eq(products.id, prices.productId))
+          .where(inArray(prices.id, [...new Set(ctx.items.map((l) => l.priceId))]))
+      : [];
+    const byId = new Map(found.map((r) => [r.price.id, r]));
     for (const line of ctx.items) {
-      const [row] = await tx
-        .select({
-          price: prices,
-          kind: products.kind,
-          productName: sql<string>`coalesce(${products.externalName}, ${products.name})`,
-          productPublicId: products.publicId,
-        })
-        .from(prices)
-        .innerJoin(products, eq(products.id, prices.productId))
-        .where(eq(prices.id, line.priceId))
-        .limit(1);
+      const row = byId.get(line.priceId);
       if (!row) throw new CheckoutError("A price on this checkout no longer exists");
       out.push({
         price: row.price,
@@ -2076,7 +2249,14 @@ function amountSummary(shape: RatingSummaryShape): string {
   if (shape.model === "percentage" && shape.percentageBps != null) {
     return `${(shape.percentageBps / 100).toFixed(2)}%`;
   }
-  if (shape.amountMinor == null) return shape.model; // usage/tiered/etc. — no single flat amount
+  // A tier table has no single amount: say how it bills, never the model's name ("stairstep").
+  if (shape.amountMinor == null && TIER_MODELS.has(shape.model)) {
+    if (shape.type === "one_time" || !shape.interval) return "One-time payment";
+    return shape.intervalCount > 1
+      ? `Billed every ${shape.intervalCount} ${shape.interval}s`
+      : `Billed every ${shape.interval}`;
+  }
+  if (shape.amountMinor == null) return shape.model; // usage etc. — no single flat amount
   // Via the platform helper, NOT a local `/100`: the divisor is the currency's
   // exponent, so a ¥1000 plan reads ¥1,000 rather than JPY 10.00 — a 100× misquote on
   // the page a buyer agrees a price on. It also renders symbol-first and grouped, the
@@ -2149,6 +2329,11 @@ export interface CheckoutView {
    */
   allow_coupons: boolean;
   /**
+   * How many more codes the buyer may enter: `max_customer_coupon_codes` less the codes they
+   * entered (the add refuses past it). The page hides its code field at 0.
+   */
+  coupon_codes_left: number;
+  /**
    * Code → why completion would refuse it (expired, not yet valid, used up…), for codes
    * still to be applied. Those codes are left out of every figure on the page, so the
    * quote never includes a discount the confirm will not give.
@@ -2201,6 +2386,19 @@ export interface CheckoutView {
   layout: "steps" | "one_page";
   /** Put Apple Pay / Google Pay above the form where the gateway supports them. */
   wallets_first: boolean;
+  /**
+   * UPI on the page for a purchase priced in INR whose payment goes through RazorPay with UPI
+   * allowed: `phones` = app buttons (`upi_app_buttons`), `computers` = a UPI QR
+   * (`upi_qr_on_computers`). `key_id` is RazorPay's public key. Null = both off.
+   */
+  upi_apps: { key_id: string; phones: boolean; computers: boolean } | null;
+  /**
+   * A subscription signup whose gateway takes these card brands one-time only (Razorpay:
+   * `amex`): the buyer may pay the first invoice once and pay each next invoice
+   * (`storefront_config.cards_without_autopay`). Null = not offered.
+   */
+  /** `brands` for the routed account; `gateway_accounts` per account the buyer can pick. */
+  pay_once_offer: { brands: string[]; gateway_accounts: Record<string, string[]> } | null;
   /**
    * The billing details already on the session's customer, so the details step can PREFILL
    * rather than present a blank form.
@@ -2600,7 +2798,7 @@ async function projectRecurringPayment(ctx: CheckoutContext): Promise<ProjectedR
     const composition = await projectedComposition(ctx, desired);
     const recurring = composition.filter((c) => c.price.type === "recurring");
     if (recurring.length === 0) return null;
-    const now = await businessWallClock(ctx.businessId);
+    const now = await quoteNow(ctx.businessId);
     // A change keeps the coupons already on the subscription (less any the session's
     // replace list drops); they are priced as invoicing prices them, never re-checked.
     const attached =
@@ -2613,7 +2811,7 @@ async function projectRecurringPayment(ctx: CheckoutContext): Promise<ProjectedR
     const coupons = await couponSpansFor(ctx, allCodes, attached);
     const split = splitCouponsByDuration(coupons.spans);
     const estimate = (codes: string[]) =>
-      estimateNewSubscription({
+      quoteEstimate({
         organizationId: ctx.organizationId,
         businessId: ctx.businessId,
         customerId,
@@ -2725,7 +2923,7 @@ async function projectSchedule(
 > {
   const plan = desired.find((d) => d.price.type === "recurring" && d.price.interval)?.price;
   if (!plan?.interval) return {};
-  const wall = await businessWallClock(ctx.businessId);
+  const wall = await quoteNow(ctx.businessId);
   const mode = await loadBillingMode(ctx.organizationId, ctx.businessId);
   const start = alignTermStart(wall, mode);
   const startDay = localDatePartsInTz(start, mode.timezone).day;
@@ -2747,12 +2945,14 @@ async function projectSchedule(
   }
   const own =
     ctx.resultingCustomerId &&
-    (await withTenant(ctx.organizationId, (tx) =>
-      tx
-        .select({ mode: customers.billingDateMode })
-        .from(customers)
-        .where(eq(customers.id, ctx.resultingCustomerId!))
-        .limit(1),
+    (await quoteRead(`billing-date-mode:${ctx.resultingCustomerId}`, () =>
+      withTenant(ctx.organizationId, (tx) =>
+        tx
+          .select({ mode: customers.billingDateMode })
+          .from(customers)
+          .where(eq(customers.id, ctx.resultingCustomerId!))
+          .limit(1),
+      ),
     ).then((r) => r[0]?.mode === "manually_set"));
   if (own) return { firstChargeAt: wall.toISOString() };
   const after = (n: number) => {
@@ -2812,12 +3012,12 @@ async function projectFirstPayment(
       };
     }
     if (!customerId) return null;
-    const est = await estimateNewSubscription({
+    const est = await quoteEstimate({
       organizationId: ctx.organizationId,
       businessId: ctx.businessId,
       customerId,
       items: desired.map((d) => ({ price: d.price, quantity: d.quantity })),
-      now: await businessWallClock(ctx.businessId),
+      now: await quoteNow(ctx.businessId),
       couponCodes: ctx.couponCodes,
     });
     const promo = est.promotional_discount_minor ?? 0;
@@ -2863,7 +3063,7 @@ async function projectFirstPayment(
  */
 export async function checkoutFirstChargeMinor(ctx: CheckoutContext): Promise<bigint | null> {
   if (ctx.mode !== "create") return null;
-  const due = await projectFirstPayment(ctx);
+  const due = await withTenantReads(ctx.organizationId, () => projectFirstPayment(ctx));
   return due && !due.trial && due.amountDueMinor > 0 ? BigInt(due.amountDueMinor) : null;
 }
 
@@ -2987,6 +3187,13 @@ export async function resolveSessionMandateRequirement(
    */
   opts: { immediateDebitMinor?: bigint } = {},
 ): Promise<CheckoutMandateRequirement | null> {
+  return withTenantReads(ctx.organizationId, () => sessionMandateRequirement(ctx, opts));
+}
+
+async function sessionMandateRequirement(
+  ctx: CheckoutContext,
+  opts: { immediateDebitMinor?: bigint },
+): Promise<CheckoutMandateRequirement | null> {
   // A purchase is paid once and leaves nothing to debit later, so it sizes no mandate.
   if (ctx.mode === "purchase") return null;
   const desired = await resolveContextItems(ctx);
@@ -2995,7 +3202,7 @@ export async function resolveSessionMandateRequirement(
   const customerId = ctx.resultingCustomerId;
   if (!customerId) return null;
 
-  const now = await businessWallClock(ctx.businessId);
+  const now = await quoteNow(ctx.businessId);
   let largestDebit = 0n;
 
   // (1) What this session collects immediately.
@@ -3039,7 +3246,7 @@ export async function resolveSessionMandateRequirement(
   const recurring = composition.filter((c) => c.price.type === "recurring");
   if (recurring.length > 0) {
     try {
-      const est = await estimateNewSubscription({
+      const est = await quoteEstimate({
         organizationId: ctx.organizationId,
         businessId: ctx.businessId,
         customerId,
@@ -3055,7 +3262,7 @@ export async function resolveSessionMandateRequirement(
   // A signup with only one-time lines, or an estimator that refused everything.
   if (largestDebit <= 0n && ctx.mode === "create") {
     try {
-      const est = await estimateNewSubscription({
+      const est = await quoteEstimate({
         organizationId: ctx.organizationId,
         businessId: ctx.businessId,
         customerId,
@@ -3951,16 +4158,102 @@ async function purchaseView(ctx: CheckoutContext): Promise<CheckoutPurchaseView 
   };
 }
 
-export async function getCheckoutView(sessionCtx: CheckoutContext): Promise<CheckoutView | null> {
+/** The session priced without the coupon codes it refuses; `coupons` still lists them. */
+function withoutRefusedCodes(
+  sessionCtx: CheckoutContext,
+  refusals: Record<string, string>,
+): CheckoutContext {
+  return Object.keys(refusals).length > 0
+    ? { ...sessionCtx, couponCodes: sessionCtx.couponCodes.filter((c) => !(c in refusals)) }
+    : sessionCtx;
+}
+
+interface ConsentBase {
+  period: BillingPeriod | null;
+  trial: { count: number; unit: string } | null;
+  termsUrl: string | null;
+  privacyUrl: string | null;
+  termsRequired: boolean;
+  marketingOffered: boolean;
+}
+
+/** What the consent boxes ask, before the recurring amount is known. */
+function consentBaseOf(
+  ctx: CheckoutContext,
+  rows: Array<{
+    kind: string;
+    price: typeof prices.$inferSelect;
+  }>,
+  storefrontConfig: ReturnType<typeof resolveStorefrontConfig>,
+): ConsentBase {
+  const plan = rows.find((r) => r.price.type === "recurring")?.price;
+  return {
+    period:
+      ctx.mode === "create" && storefrontConfig.recurringConsent ? recurringPeriod(rows) : null,
+    trial:
+      plan?.trialPeriod && plan.trialPeriod > 0
+        ? { count: plan.trialPeriod, unit: plan.trialPeriodUnit ?? "day" }
+        : null,
+    termsUrl: storefrontConfig.termsUrl,
+    privacyUrl: storefrontConfig.privacyUrl,
+    termsRequired: storefrontConfig.requireTerms && ctx.mode !== "change",
+    marketingOffered: storefrontConfig.marketingConsent && ctx.mode !== "change",
+  };
+}
+
+function consentViewOf(
+  businessName: string,
+  base: ConsentBase,
+  nextPayment: CheckoutNextPayment | null,
+): CheckoutConsentView {
+  return {
+    recurring_text: base.period
+      ? recurringConsentText(businessName, base.period, nextPayment, base.trial)
+      : null,
+    terms_url: base.termsUrl,
+    privacy_url: base.privacyUrl,
+    terms_required: base.termsRequired,
+    marketing_offered: base.marketingOffered,
+  };
+}
+
+/**
+ * The consent part of `getCheckoutView`, from the same helpers and the same projection, without
+ * the page's other figures (due today, the customer, the gateways). Null where the view is.
+ */
+async function checkoutConsentView(
+  sessionCtx: CheckoutContext,
+): Promise<CheckoutConsentView | null> {
+  const ctx = withoutRefusedCodes(sessionCtx, await sessionCouponRefusals(sessionCtx));
+  const biz = await getBusinessById(ctx.organizationId, ctx.businessId);
+  if (!biz) return null;
+  let rows: Awaited<ReturnType<typeof resolveContextItems>>;
+  try {
+    rows = await resolveContextItems(ctx);
+  } catch (e) {
+    // A price vanished: the view is null, so is this.
+    if (e instanceof CheckoutError) return null;
+    throw e;
+  }
+  const base = consentBaseOf(ctx, rows, resolveStorefrontConfig(biz));
+  // The amount appears only in the recurring sentence.
+  const next = base.period ? ((await projectRecurringPayment(ctx))?.next ?? null) : null;
+  return consentViewOf(biz.name, base, next);
+}
+
+export function getCheckoutView(sessionCtx: CheckoutContext): Promise<CheckoutView | null> {
+  return withCheckoutQuote(() =>
+    withTenantReads(sessionCtx.organizationId, () => checkoutView(sessionCtx)),
+  );
+}
+
+async function checkoutView(sessionCtx: CheckoutContext): Promise<CheckoutView | null> {
   const [refusals, addressRules] = await Promise.all([
     sessionCouponRefusals(sessionCtx),
     gatewayAddressRules(sessionCtx.organizationId, sessionCtx.businessId),
   ]);
   // Every figure below is priced without the refused codes; `coupons` still lists them.
-  const ctx =
-    Object.keys(refusals).length > 0
-      ? { ...sessionCtx, couponCodes: sessionCtx.couponCodes.filter((c) => !(c in refusals)) }
-      : sessionCtx;
+  const ctx = withoutRefusedCodes(sessionCtx, refusals);
   const base = await withTenant(ctx.organizationId, async (tx) => {
     const [biz] = await tx
       .select()
@@ -3976,19 +4269,22 @@ export async function getCheckoutView(sessionCtx: CheckoutContext): Promise<Chec
       imageUrl: string | null;
       redirectUrl: string | null;
     }> = [];
+    const found = ctx.items.length
+      ? await tx
+          .select({
+            price: prices,
+            kind: products.kind,
+            productName: sql<string>`coalesce(${products.externalName}, ${products.name})`,
+            imageUrl: products.imageUrl,
+            redirectUrl: products.redirectUrl,
+          })
+          .from(prices)
+          .innerJoin(products, eq(products.id, prices.productId))
+          .where(inArray(prices.id, [...new Set(ctx.items.map((l) => l.priceId))]))
+      : [];
+    const byId = new Map(found.map((r) => [r.price.id, r]));
     for (const line of ctx.items) {
-      const [row] = await tx
-        .select({
-          price: prices,
-          kind: products.kind,
-          productName: sql<string>`coalesce(${products.externalName}, ${products.name})`,
-          imageUrl: products.imageUrl,
-          redirectUrl: products.redirectUrl,
-        })
-        .from(prices)
-        .innerJoin(products, eq(products.id, prices.productId))
-        .where(eq(prices.id, line.priceId))
-        .limit(1);
+      const row = byId.get(line.priceId);
       if (!row) return null; // a price vanished — the session is no longer honorable
       rows.push({
         price: row.price,
@@ -4076,6 +4372,10 @@ export async function getCheckoutView(sessionCtx: CheckoutContext): Promise<Chec
       items: itemViews,
       coupons: sessionCtx.couponCodes,
       allow_coupons: biz.allowCustomerCoupons,
+      coupon_codes_left: Math.max(
+        0,
+        (biz.maxCustomerCouponCodes ?? 1) - sessionCtx.customerCouponCodes.length,
+      ),
       coupon_refusals: refusals,
       // Effective: tax-locked keys already `mandatory` (0334). A customer the session did
       // not create keeps their own address book: no shipping section (see the customer route).
@@ -4102,20 +4402,24 @@ export async function getCheckoutView(sessionCtx: CheckoutContext): Promise<Chec
           ? await earlyPaymentForm(tx, biz.id, rows[0]?.price.currency)
           : null,
       wallets_first: storefrontConfig.walletsFirst,
-      consentBase: {
-        period:
-          ctx.mode === "create" && storefrontConfig.recurringConsent ? recurringPeriod(rows) : null,
-        trial: (() => {
-          const plan = rows.find((r) => r.price.type === "recurring")?.price;
-          return plan?.trialPeriod && plan.trialPeriod > 0
-            ? { count: plan.trialPeriod, unit: plan.trialPeriodUnit ?? "day" }
-            : null;
-        })(),
-        termsUrl: storefrontConfig.termsUrl,
-        privacyUrl: storefrontConfig.privacyUrl,
-        termsRequired: storefrontConfig.requireTerms && ctx.mode !== "change",
-        marketingOffered: storefrontConfig.marketingConsent && ctx.mode !== "change",
-      },
+      upi_apps:
+        (storefrontConfig.upiAppButtons || storefrontConfig.upiQrOnComputers) &&
+        ctx.mode === "purchase"
+          ? await upiAppsFor(tx, biz.id, rows[0]?.price.currency).then((found) =>
+              found
+                ? {
+                    ...found,
+                    phones: storefrontConfig.upiAppButtons,
+                    computers: storefrontConfig.upiQrOnComputers,
+                  }
+                : null,
+            )
+          : null,
+      pay_once_offer:
+        ctx.mode === "create" && storefrontConfig.cardsWithoutAutopay === "pay_each_invoice"
+          ? await payOnceOfferFor(tx, biz.id, rows[0]?.price.currency)
+          : null,
+      consentBase: consentBaseOf(ctx, rows, storefrontConfig),
       status: ctx.status,
       mode: ctx.mode,
       customer_pinned: ctx.customerPinned,
@@ -4139,20 +4443,7 @@ export async function getCheckoutView(sessionCtx: CheckoutContext): Promise<Chec
   const offer = ctx.paymentLinkId ? await checkoutOffer(ctx) : null;
   const dueToday = ctx.mode === "create" ? await projectFirstPayment(ctx, recurring) : null;
   const { consentBase, ...baseView } = base;
-  const consent: CheckoutConsentView = {
-    recurring_text: consentBase.period
-      ? recurringConsentText(
-          baseView.business.name,
-          consentBase.period,
-          nextPayment,
-          consentBase.trial,
-        )
-      : null,
-    terms_url: consentBase.termsUrl,
-    privacy_url: consentBase.privacyUrl,
-    terms_required: consentBase.termsRequired,
-    marketing_offered: consentBase.marketingOffered,
-  };
+  const consent = consentViewOf(baseView.business.name, consentBase, nextPayment);
   const withOffer = {
     ...baseView,
     consent,
@@ -4764,6 +5055,12 @@ export async function setCheckoutCustomer(
 
 export interface CheckoutCompleteInput {
   /**
+   * The payment a SIGNED gateway webhook named for `paymentIntentId`, so the completion it
+   * drives does not wait on a gateway list that lags the webhook (a RazorPay UPI QR).
+   * Server-side only: `completeCheckoutForPaymentIntent` sets it; no route reads it from a body.
+   */
+  gatewayChargeId?: string;
+  /**
    * Provider token for the buyer's card. Optional ONLY in change mode when the
    * customer already has a usable card on file — an upgrade shouldn't force
    * re-entering a card that's already vaulted. Required in create mode.
@@ -4807,7 +5104,20 @@ export interface CheckoutCompleteInput {
    * on. Lands on `subscriptions.po_number`: `createSubscription` on create mode, a direct
    * update alongside the payment-method repoint on change mode (see the two call sites).
    */
+  /**
+   * Purchase only: the buyer pays by scanning a UPI QR shown on the page (a computer, with
+   * `upi_qr_on_computers`). The gateway answers `upi_qr` when it can, else its usual action.
+   * Ignored when the setting is off.
+   */
+  upiQr?: boolean;
   poNumber?: string;
+  /**
+   * Create mode: the buyer pays the first invoice once with a card the gateway cannot charge
+   * automatically (`capabilities.cardBrandsWithoutAutopay`, e.g. amex). No card is saved; the
+   * subscription has automatic collection off and the customer pays each invoice. The value is
+   * the brand. Refused unless the session offers it (`payOnceOffer`).
+   */
+  payOnce?: string;
 }
 
 export interface CheckoutResult {
@@ -4916,7 +5226,9 @@ async function reactivationBase(
       .where(eq(subscriptionItems.subscriptionId, subscriptionId)),
   );
   return rows.map((r) => {
-    const snap = asPriceSnapshot(r.snapshot);
+    // Own-cadence amount: the rebuild aligns the custom price to the cycle again.
+    const stored = asPriceSnapshot(r.snapshot);
+    const snap = stored ? deAlignSnapshotFromCycle(stored) : null;
     return {
       priceId: r.priceId,
       pricePublicId: r.pricePublicId,
@@ -5054,8 +5366,8 @@ async function applySessionCoupons(
 /**
  * Completion of a reactivating session: the cancelled subscription is rebuilt with the
  * session's items, its coupons applied, and its fresh term billed — through the same
- * `reactivateAndBill` as the operator route. The charge is always taken first: a decline
- * leaves the subscription cancelled and the session open for another card.
+ * `reactivateAndBill` as the operator route. The charge is always taken first, whatever the
+ * collection setting: a decline leaves the subscription cancelled and the session open.
  */
 async function completeReactivation(
   ctx: CheckoutContext,
@@ -5112,6 +5424,8 @@ async function completeReactivation(
     // The buyer is on the page to pay: a decline keeps the subscription cancelled and the
     // page open for another card, whatever the business rule for operator reactivations.
     onChargeFailure: "refuse",
+    // Also when the subscription is collected by invoice: this page is where they pay.
+    collectNow: true,
     withOptions: true,
     items,
     // The session's coupons not already on the subscription, so a charge taken first is
@@ -5121,6 +5435,14 @@ async function completeReactivation(
     beforeBill: () => applySessionCoupons(ctx, target, args.now, { suppressAll: true }),
   });
   if (result.refused) throw new CheckoutError(result.refused.message);
+  // A restart claimed from a win-back offer counts as claimed once it is paid.
+  await (
+    await import("@/modules/retention/winback")
+  )
+    .markWinbackClaimedByCheckout(ctx.organizationId, ctx.sessionPublicId, args.now)
+    .catch((err) =>
+      log.error("win-back claim not recorded", { err, session: ctx.sessionPublicId }),
+    );
   return finishChangeResult(ctx, target, billedFrom);
 }
 
@@ -5828,8 +6150,12 @@ async function completePurchase(
     returnUrl?: string;
     cancelUrl?: string;
     poNumber?: string;
+    /** Pay by a UPI QR on the page (`CheckoutCompleteInput.upiQr`). */
+    upiQr?: boolean;
     /** The open charge a repeat first post started: reused when the amount still matches. */
     resumeIntent?: PaymentIntent;
+    /** `CheckoutCompleteInput.gatewayChargeId`. */
+    gatewayChargeId?: string;
   },
 ): Promise<CheckoutResult> {
   const built = await purchaseLines(ctx);
@@ -5850,6 +6176,8 @@ async function completePurchase(
     }
   }
   const biz = await getBusinessById(ctx.organizationId, ctx.businessId);
+  // A QR only where the business offers one: the flag comes from a public page.
+  const upiQr = Boolean(input.upiQr) && resolveStorefrontConfig(biz).upiQrOnComputers;
   if (input.pmId && resolveStorefrontConfig(biz).oneTimeSavePaymentMethod === "never") {
     throw new CheckoutError("This business does not save payment methods for one-time purchases.");
   }
@@ -5959,6 +6287,7 @@ async function completePurchase(
         ctx.businessId,
         intentPublicId,
         invoice.publicId,
+        input.gatewayChargeId ? { chargeId: input.gatewayChargeId } : undefined,
       );
       if (!consumed) failure = "The payment is no longer available.";
       else if (captureRefused(consumed.charge))
@@ -5991,7 +6320,12 @@ async function completePurchase(
       intent =
         (await applyCheckoutClientResult(ctx, intent.publicId, input.clientResult)) ?? intent;
     // Our row waits on the gateway's webhook; ask the gateway rather than wait for it.
-    const ready = await authorizeFromGateway(ctx.organizationId, ctx.businessId, intent);
+    const ready = await authorizeFromGateway(
+      ctx.organizationId,
+      ctx.businessId,
+      intent,
+      input.gatewayChargeId ? { chargeId: input.gatewayChargeId } : undefined,
+    );
     if (!ready)
       // The storefront matches this text to retry a return that beat the gateway's webhook.
       throw new CheckoutError("Complete the payment step first.");
@@ -6022,6 +6356,9 @@ async function completePurchase(
     : undefined;
   const open = sameCharge(input.resumeIntent, dueMinor, built.currency);
   if (open) throw new CheckoutActionRequiredError(open, null, PURCHASE_ACTION_MESSAGE);
+  // The amount moved (an address change re-priced the tax): the old charge is replaced, and a
+  // UPI QR for the old amount must stop being payable.
+  if (input.resumeIntent) await closeReplacedCharge(ctx, input.resumeIntent.publicId);
 
   // The card limit is the buyer's answer; any other refusal is ours and stays a 500.
   const minted = await createPaymentIntent({
@@ -6036,6 +6373,7 @@ async function completePurchase(
     session: "on_session",
     ...(input.returnUrl ? { returnUrl: input.returnUrl } : {}),
     ...(input.cancelUrl ? { cancelUrl: input.cancelUrl } : {}),
+    ...(upiQr && !pmPublicId ? { upiQr: true } : {}),
   }).catch((e: unknown) => {
     throw purchaseIntentRefusal(e) ?? e;
   });
@@ -6100,31 +6438,37 @@ async function completeCheckoutInner(
   if (!ctx.resultingCustomerId) {
     throw new CheckoutError("This checkout session has no customer");
   }
-  const customer = await getCustomerById(ctx.organizationId, ctx.resultingCustomerId);
-  if (!customer) throw new CheckoutError("The customer of this checkout session no longer exists");
+  const resultingCustomerId = ctx.resultingCustomerId;
+  // The checks before the claim only read: one transaction.
+  const customer = await withTenantReads(ctx.organizationId, async () => {
+    const customer = await getCustomerById(ctx.organizationId, resultingCustomerId);
+    if (!customer)
+      throw new CheckoutError("The customer of this checkout session no longer exists");
 
-  // Refused here, before any charge: the gateway would refuse it (Stripe India, a buyer abroad
-  // with no street) and the buyer would retry the same card. The details save clears it.
-  const gatewayMissing = await customerGatewayDetailsMissing(
-    ctx.organizationId,
-    ctx.businessId,
-    customer,
-  );
-  if (gatewayMissing.length > 0) throw new CheckoutDetailsRequiredError(gatewayMissing);
+    // Refused here, before any charge: the gateway would refuse it (Stripe India, a buyer abroad
+    // with no street) and the buyer would retry the same card. The details save clears it.
+    const gatewayMissing = await customerGatewayDetailsMissing(
+      ctx.organizationId,
+      ctx.businessId,
+      customer,
+    );
+    if (gatewayMissing.length > 0) throw new CheckoutDetailsRequiredError(gatewayMissing);
 
-  // A required ship-to holds at completion too: an API client can post the email alone.
-  // A customer the session did not create is exempt (no shipping section for them).
-  if (!ctx.customerPinned) {
-    const biz = await getBusinessById(ctx.organizationId, ctx.businessId);
-    if (sessionFieldConfig(biz, ctx.fieldConfig)["shipping.address"] === "mandatory") {
-      const book = await listShippingAddresses(ctx.organizationId, customer.id);
-      if (!book.some((a) => a.isDefault)) {
-        throw new CheckoutError(
-          "We could not complete the checkout. A shipping address is required. Add a shipping address and try again.",
-        );
+    // A required ship-to holds at completion too: an API client can post the email alone.
+    // A customer the session did not create is exempt (no shipping section for them).
+    if (!ctx.customerPinned) {
+      const biz = await getBusinessById(ctx.organizationId, ctx.businessId);
+      if (sessionFieldConfig(biz, ctx.fieldConfig)["shipping.address"] === "mandatory") {
+        const book = await listShippingAddresses(ctx.organizationId, customer.id);
+        if (!book.some((a) => a.isDefault)) {
+          throw new CheckoutError(
+            "We could not complete the checkout. A shipping address is required. Add a shipping address and try again.",
+          );
+        }
       }
     }
-  }
+    return customer;
+  });
 
   // Atomically claim the session (open → completing) BEFORE any charge. Only one
   // concurrent /complete can win the compare-and-set, so two parallel calls can
@@ -6184,7 +6528,12 @@ async function completeCheckoutInner(
     // Vault the buyer's card (raw card never touches us — PCI SAQ-A). In change
     // mode a token is optional: reuse the card already on file if none is given.
     let pmId: string | null = null;
-    if (input.paymentMethodId) {
+    /** The brand paid with once (`CheckoutCompleteInput.payOnce`); no card is saved. */
+    const payOnce = input.payOnce ? input.payOnce.toLowerCase() : null;
+    if (payOnce) await assertPayOnceOffered(ctx, payOnce, input.gatewayAccountId);
+    if (payOnce) {
+      // Nothing to save: this card cannot pay automatically.
+    } else if (input.paymentMethodId) {
       // Already vaulted, through the setup intent — see `CheckoutCompleteInput`.
       pmId = input.paymentMethodId;
     } else if (input.paymentMethodToken && !(ctx.mode === "purchase" && input.paymentIntentId)) {
@@ -6246,6 +6595,8 @@ async function completeCheckoutInner(
         ...(input.returnUrl ? { returnUrl: input.returnUrl } : {}),
         ...(input.cancelUrl ? { cancelUrl: input.cancelUrl } : {}),
         ...(input.poNumber ? { poNumber: input.poNumber } : {}),
+        ...(input.upiQr ? { upiQr: true } : {}),
+        ...(input.gatewayChargeId ? { gatewayChargeId: input.gatewayChargeId } : {}),
       });
     }
 
@@ -6293,7 +6644,8 @@ async function completeCheckoutInner(
     // auto-collection-OFF buyer. Both keep the old, un-deferred path.
     const planTrialPeriod =
       desired.find((d) => d.price.type === "recurring")?.price?.trialPeriod ?? 0;
-    const chargesNow = isAutoCollectOn(null, customer.autoCollection) && planTrialPeriod <= 0;
+    const chargesNow =
+      (payOnce !== null || isAutoCollectOn(null, customer.autoCollection)) && planTrialPeriod <= 0;
 
     // Pin the ship-to the buyer entered here. A customer the session did not create is
     // not pinned: null ships to whatever default they keep in the portal.
@@ -6309,6 +6661,8 @@ async function completeCheckoutInner(
       now,
       items,
       defaultPaymentMethodId: pmId!,
+      // Paid once with a card that cannot pay automatically: the customer pays each invoice.
+      ...(payOnce ? { autoCollection: "off" as const, autopayUnavailableBrand: payOnce } : {}),
       deferEventsTo: chargesNow ? deferred : undefined,
       skipRequiredCustomFields: true,
       // Checked against the rules when the operator minted the session.
@@ -6392,7 +6746,7 @@ async function completeCheckoutInner(
       // charge", the events are already out and a decline must not delete an
       // announced subscription.
       const collectsNow = isAutoCollectOn(subscription.autoCollection, customer.autoCollection);
-      if (chargesNow && collectsNow) {
+      if (chargesNow && (collectsNow || payOnce)) {
         // CHARGE FIRST. Plan the invoice read-only, take
         // the money, and only then persist anything: a decline leaves NO
         // subscription, NO invoice and NO events — instead of the cancelled sub +
@@ -6472,6 +6826,32 @@ async function completeCheckoutInner(
               consumedPaymentError = { code: "payment_intent_unusable", message: e.message };
             } else throw e;
           }
+        } else if (payOnce && plannedDue > 0n) {
+          // Leg 1 of a pay-once signup: a one-time card payment in the gateway's form. The
+          // provisional subscription goes; leg 2 posts the intent and creates it again.
+          const open = sameCharge(resumeIntent, plannedDue, subscription.currency);
+          await discardProvisional();
+          deferred.length = 0;
+          if (open) throw new CheckoutActionRequiredError(open, null);
+          if (resumeIntent) await closeReplacedCharge(ctx, resumeIntent.publicId);
+          const minted = await createPaymentIntent({
+            organizationId: ctx.organizationId,
+            businessId: ctx.businessId,
+            purpose: "payment",
+            flow: "new_subscription",
+            customerPublicId: customer.publicId,
+            letBuyerChooseMethod: true,
+            methodTypes: ["card"],
+            ...(input.gatewayAccountId ? { gatewayAccountId: input.gatewayAccountId } : {}),
+            amountMinor: Number(plannedDue),
+            currency: subscription.currency,
+            session: "on_session",
+            ...(input.returnUrl ? { returnUrl: input.returnUrl } : {}),
+            ...(input.cancelUrl ? { cancelUrl: input.cancelUrl } : {}),
+          }).catch((e: unknown) => {
+            throw purchaseIntentRefusal(e) ?? e;
+          });
+          throw new CheckoutActionRequiredError(minted.intent, minted.attempt);
         } else if (
           plannedDue > 0n &&
           (registration = await registrationFirstCharge(
@@ -6694,6 +7074,98 @@ async function completeCheckoutInner(
  * Stripe account adds its browser key, so the Payment Element mounts in deferred mode with the
  * options the intent will have (`createIntent`: manual capture, the methods Stripe offers).
  */
+/**
+ * The card brands the business's payment gateway for this currency takes one-time but cannot
+ * charge automatically, where that gateway also takes cards. Empty when none.
+ */
+async function payOnceBrandsFor(
+  tx: Tx,
+  businessId: string,
+  currency: string | undefined,
+  gatewayAccountId?: string | null,
+): Promise<string[]> {
+  if (!currency) return [];
+  try {
+    const account = await selectGatewayAccount(tx, {
+      businessId,
+      currency,
+      purpose: "payment",
+      ...(gatewayAccountId ? { override: gatewayAccountId } : {}),
+    });
+    if (account.methodTypes && !account.methodTypes.includes("card")) return [];
+    return [...(resolveAdapter(account).capabilities.cardBrandsWithoutAutopay ?? [])];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The offer for each active account the buyer can pick, so a business whose default
+ * gateway charges amex still offers pay-once when the buyer picks one that cannot.
+ */
+async function payOnceOfferFor(
+  tx: Tx,
+  businessId: string,
+  currency: string | undefined,
+): Promise<{ brands: string[]; gateway_accounts: Record<string, string[]> } | null> {
+  if (!currency) return null;
+  const accounts = await tx
+    .select({ publicId: gatewayAccounts.publicId })
+    .from(gatewayAccounts)
+    .where(and(eq(gatewayAccounts.businessId, businessId), eq(gatewayAccounts.status, "active")));
+  const byAccount: Record<string, string[]> = {};
+  for (const a of accounts) {
+    const brands = await payOnceBrandsFor(tx, businessId, currency, a.publicId);
+    if (brands.length > 0) byAccount[a.publicId] = brands;
+  }
+  if (Object.keys(byAccount).length === 0) return null;
+  return {
+    brands: await payOnceBrandsFor(tx, businessId, currency),
+    gateway_accounts: byAccount,
+  };
+}
+
+/** The brand a `payOnce` completion names, checked against what the session offers. */
+async function assertPayOnceOffered(
+  ctx: CheckoutContext,
+  brand: string,
+  gatewayAccountId?: string,
+): Promise<void> {
+  if (ctx.mode !== "create")
+    throw new CheckoutError(
+      "We could not start your subscription. This checkout cannot use that card.",
+    );
+  const biz = await getBusinessById(ctx.organizationId, ctx.businessId);
+  const currency = await resolveSessionCurrency(ctx);
+  const brands =
+    resolveStorefrontConfig(biz).cardsWithoutAutopay === "pay_each_invoice"
+      ? await withTenant(ctx.organizationId, (tx) =>
+          payOnceBrandsFor(tx, ctx.businessId, currency ?? undefined, gatewayAccountId),
+        )
+      : [];
+  if (!brands.includes(brand.toLowerCase()))
+    throw new CheckoutError(
+      "We could not start your subscription. This business does not accept that card. Use a different card.",
+    );
+}
+
+async function upiAppsFor(
+  tx: Tx,
+  businessId: string,
+  currency: string | undefined,
+): Promise<{ key_id: string } | null> {
+  if (currency !== "INR") return null;
+  try {
+    const account = await selectGatewayAccount(tx, { businessId, currency, purpose: "payment" });
+    if (account.gatewayKey !== "razorpay") return null;
+    if (account.methodTypes && !account.methodTypes.includes("upi")) return null;
+    const key = resolveAdapter(account).browserPublishableKey?.();
+    return key ? { key_id: key } : null;
+  } catch {
+    return null;
+  }
+}
+
 async function earlyPaymentForm(
   tx: Tx,
   businessId: string,

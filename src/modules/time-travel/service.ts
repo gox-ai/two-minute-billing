@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { systemDb, withTenant } from "@/platform/db";
-import { runWithClockScope } from "@/platform/clock";
+import { forgetRequestClock, runWithClockScope } from "@/platform/clock";
 import { timeTravels, businesses, subscriptions } from "@db/schema";
 import { createLogger } from "@/platform/logger";
 
@@ -80,6 +80,7 @@ export async function startTimeTravel(input: {
     businessId: input.bizId,
     genesisTime: input.genesisTime.toISOString(),
   });
+  forgetRequestClock(input.bizId);
   return withTenant(input.orgId, async (tx) => {
     const [existing] = await tx
       .select()
@@ -278,6 +279,7 @@ export async function travelForward(input: {
         .set({ simulatedNow: to, travelLeaseUntil: null, updatedAt: new Date() })
         .where(eq(timeTravels.id, tm.id)),
     );
+    forgetRequestClock(input.bizId);
     committed = true;
   } finally {
     if (!committed) {
@@ -371,6 +373,7 @@ export async function wipeTestBusinessData(input: {
       .set({ status: "not_enabled", simulatedNow: null, updatedAt: new Date() })
       .where(eq(timeTravels.businessId, input.bizId)),
   );
+  forgetRequestClock(input.bizId);
   // A destructive teardown: always logged.
   log.info("test business data deleted", { businessId: input.bizId, wiped });
   return { wiped };
@@ -394,6 +397,7 @@ export async function stopTimeTravel(input: {
       .set({ status: "not_enabled", simulatedNow: null, updatedAt: new Date() })
       .where(eq(timeTravels.businessId, input.bizId)),
   );
+  forgetRequestClock(input.bizId);
   log.info("time travel stopped", { businessId: input.bizId, wiped: 0, wipeRequested: false });
   return { wiped: 0 };
 }

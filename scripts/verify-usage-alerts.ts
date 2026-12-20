@@ -74,7 +74,9 @@ const alertEvents = async (alertPublicId: string, type: string) =>
         eq(events.type, type as never),
         sql`${events.data} -> 'usage_alert' ->> 'id' = ${alertPublicId}`,
       ),
-    );
+    )
+    // Oldest first: checks read the newest with .at(-1), and heap order is not insert order.
+    .orderBy(events.createdAt);
 const states = (alertPublicId: string, customerId: string, now?: Date) =>
   runWithClockScope({ onlyBusinessId: biz.id, ...(now ? { now } : {}) }, () =>
     withTenant(orgId, async (tx) => {

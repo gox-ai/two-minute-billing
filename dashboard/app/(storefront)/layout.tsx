@@ -1,3 +1,4 @@
+import { cn } from "@/lib/utils";
 import "@/app/globals.css";
 import type { ReactNode } from "react";
 import { Inter } from "next/font/google";
@@ -34,7 +35,13 @@ const inter = Inter({ subsets: ["latin"], display: "swap", variable: "--font-int
  */
 export default function StorefrontLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={inter.variable} suppressHydrationWarning>
+    // The scrollbar's space is always kept: content that grows (a UPI QR) must not narrow the
+    // page and drop the details form from two columns to one.
+    <html
+      lang="en"
+      className={cn(inter.variable, "scrollbar-gutter-stable")}
+      suppressHydrationWarning
+    >
       {/* A RECESSED ground, so the cards on top of it read as lifted sheets rather
           than as outlines on the same white.
           This used `--sidebar`, which was right only while that token happened to be

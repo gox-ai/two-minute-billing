@@ -21,6 +21,10 @@ import { PhoneField } from "@/components/ui/phone-field";
 import { getCountries } from "@/lib/api/geo";
 import { CalendarRows, IssuerRow, VatRow } from "./profile-fields";
 import { FISCAL_MONTHS } from "./fiscal-months";
+import {
+  BillingModelFields,
+  OnboardingTrackFields,
+} from "@/components/business/billing-model-fields";
 
 export const dynamic = "force-dynamic";
 
@@ -251,6 +255,29 @@ export default async function BusinessProfileSettings({
                 />
               }
             />
+          </SettingsCard>
+
+          <SettingsCard title="How you bill" padded>
+            {/* The marker says this card was posted, so an empty group clears the answer. */}
+            <input type="hidden" name="setup_answers_fields" value="1" />
+            <div className="space-y-5">
+              <BillingModelFields
+                saved={b.billing_models}
+                legend="How you bill your customers"
+                help="Selects the steps on Get started. It does not limit what you can create. Test mode and live mode share this answer."
+              />
+              <OnboardingTrackFields saved={b.onboarding_tracks} legend="Also show steps to" />
+              <p className="text-sm text-muted-foreground">
+                The steps are on{" "}
+                <Link
+                  href={`/businesses/${biz}/get-started`}
+                  className="text-primary hover:underline"
+                >
+                  Get started
+                </Link>
+                , also when you hid it from your menu.
+              </p>
+            </div>
           </SettingsCard>
 
           <SettingsCard title="Invoice issuer">

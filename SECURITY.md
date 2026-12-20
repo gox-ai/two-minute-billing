@@ -5,7 +5,7 @@ for them.
 
 ## Reporting a vulnerability
 
-Email **security@gox.ai**. Please do not open a public issue, pull request or discussion for a
+Email **security@twominutebilling.com**. Please do not open a public issue, pull request or discussion for a
 security problem.
 
 Include what you can of:

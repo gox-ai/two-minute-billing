@@ -668,6 +668,28 @@ const subsOf = accepted(
     fields(`GET subscriptions?customer: data[${i}]`, r, { id: "string", status: "string" }),
   );
 }
+// Several customers in one filter resolve in one read: unknown ids drop out, all-unknown is empty.
+{
+  const many = accepted(
+    "GET subscriptions?customer=a,b",
+    await call("GET", `${B}/subscriptions?customer=${C},cus_nosuchcustomer01,${C}&limit=100`),
+  );
+  const rows: Array<Record<string, any>> = many.body.data ?? [];
+  ok(
+    "GET subscriptions?customer=a,b: the known customer's rows only",
+    rows.length === 3 && rows.every((r) => r.customer === C),
+    shape(many),
+  );
+  const none = accepted(
+    "GET subscriptions?customer=unknown,unknown",
+    await call("GET", `${B}/subscriptions?customer=cus_nosuchcustomer01,cus_nosuchcustomer02`),
+  );
+  ok(
+    "GET subscriptions?customer=unknown,unknown: empty",
+    none.body.data?.length === 0,
+    shape(none),
+  );
+}
 
 // A card-paying customer: the paid-invoice, transaction and payment-method reads.
 let paidTxn: Record<string, any> | null = null;

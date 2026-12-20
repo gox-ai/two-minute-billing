@@ -1,5 +1,6 @@
 import { asc, eq } from "drizzle-orm";
 import { withTenant } from "@/platform/db";
+import { moneyLocale } from "@/platform/currency";
 import { customers, invoiceLineItems, subscriptionItems, prices, products } from "@db/schema";
 
 /**
@@ -150,7 +151,7 @@ async function planFromSubscription(
  */
 function money(minor: bigint, currency: string): string {
   try {
-    return new Intl.NumberFormat("en-US", {
+    return new Intl.NumberFormat(moneyLocale(currency), {
       style: "currency",
       currency: currency.toUpperCase(),
     }).format(Number(minor) / 100);

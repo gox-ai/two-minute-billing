@@ -82,3 +82,5 @@ None directly (the driven billing passes emit their own events).
   `verify:testlive`.
 - **2026-11-12** — `POST /v1/businesses/:biz/test_data/reset` sits beside `DELETE …/test_data` (same
   key rule, `test_tools:manage`). The work is `tenancy/resetTestBusiness`. `verify:test-reset`.
+- **2026-12-07** — Start, travel and stop clear the request's remembered clock (`forgetRequestClock`), so
+  `businessWallClock` reads it again after a write in the same request.

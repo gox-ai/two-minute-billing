@@ -1,0 +1,83 @@
+diff --git a/entity.cjs b/entity.cjs
+index f29518acaca7b22011184d0efe7c0e8961c4f8d8..dc5af27a40fe49cd45a3d072922b457586f89e5b 100644
+--- a/entity.cjs
++++ b/entity.cjs
+@@ -25,7 +25,7 @@ __export(entity_exports, {
+ module.exports = __toCommonJS(entity_exports);
+ const entityKind = Symbol.for("drizzle:entityKind");
+ const hasOwnEntityKind = Symbol.for("drizzle:hasOwnEntityKind");
+-function is(value, type) {
++function isUncached(value, type) {
+   if (!value || typeof value !== "object") {
+     return false;
+   }
+@@ -48,6 +48,28 @@ function is(value, type) {
+   }
+   return false;
+ }
++// Same answer for the same (prototype, type): memo it. instanceof against a changing type is slow.
++const isMemo = /* @__PURE__ */ new WeakMap();
++function is(value, type) {
++  if (!value || typeof value !== "object") {
++    return false;
++  }
++  const proto = Object.getPrototypeOf(value);
++  if (proto === null) {
++    return isUncached(value, type);
++  }
++  let byType = isMemo.get(proto);
++  if (byType === void 0) {
++    byType = /* @__PURE__ */ new Map();
++    isMemo.set(proto, byType);
++  }
++  let hit = byType.get(type);
++  if (hit === void 0) {
++    hit = isUncached(value, type);
++    byType.set(type, hit);
++  }
++  return hit;
++}
+ // Annotate the CommonJS export names for ESM import in node:
+ 0 && (module.exports = {
+   entityKind,
+diff --git a/entity.js b/entity.js
+index d940b54e243fc7cc9046c5411e47781d37a2b451..f615dff1fefa96010c244d6f0725366af49dd954 100644
+--- a/entity.js
++++ b/entity.js
+@@ -1,6 +1,6 @@
+ const entityKind = Symbol.for("drizzle:entityKind");
+ const hasOwnEntityKind = Symbol.for("drizzle:hasOwnEntityKind");
+-function is(value, type) {
++function isUncached(value, type) {
+   if (!value || typeof value !== "object") {
+     return false;
+   }
+@@ -23,6 +23,28 @@ function is(value, type) {
+   }
+   return false;
+ }
++// Same answer for the same (prototype, type): memo it. instanceof against a changing type is slow.
++const isMemo = /* @__PURE__ */ new WeakMap();
++function is(value, type) {
++  if (!value || typeof value !== "object") {
++    return false;
++  }
++  const proto = Object.getPrototypeOf(value);
++  if (proto === null) {
++    return isUncached(value, type);
++  }
++  let byType = isMemo.get(proto);
++  if (byType === void 0) {
++    byType = /* @__PURE__ */ new Map();
++    isMemo.set(proto, byType);
++  }
++  let hit = byType.get(type);
++  if (hit === void 0) {
++    hit = isUncached(value, type);
++    byType.set(type, hit);
++  }
++  return hit;
++}
+ export {
+   entityKind,
+   hasOwnEntityKind,

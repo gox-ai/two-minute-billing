@@ -42,7 +42,7 @@ interface SettingsView {
       mode: "record" | "enforce";
       usd_cents: number;
       used_usd_cents: number;
-      /** What members see: the allowance and its use in credits (1 credit ≈ 1 question). */
+      /** In credits (1 credit ≈ 1 question). Members see only used_percent. */
       credits: number;
       used_credits: number;
       used_percent: number;
@@ -62,7 +62,6 @@ function CardSave() {
 }
 
 const fmt = (n: number) => n.toLocaleString("en-US");
-const credits = (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "credit" : "credits"}`;
 const renewsOn = (iso: string) => fmtDate(iso, "UTC");
 
 export default async function AssistantSettingsPage() {
@@ -214,12 +213,9 @@ export default async function AssistantSettingsPage() {
         >
           <div className="flex flex-col gap-2 px-5 py-4 text-sm">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <span>
-                Your plan includes {credits(s.usage.allowance.credits)} for {ASSISTANT_NAME} each
-                month. A credit is about one question.
-              </span>
+              <span>Your plan includes use of {ASSISTANT_NAME} each month.</span>
               <span className="text-muted-foreground tabular-nums">
-                {credits(s.usage.allowance.used_credits)} used ({s.usage.allowance.used_percent}%)
+                {s.usage.allowance.used_percent}% used
               </span>
             </div>
             <span

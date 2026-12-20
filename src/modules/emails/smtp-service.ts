@@ -37,11 +37,37 @@ import {
 } from "./templates";
 import { loadTemplateOverride, checkTemplate } from "./template-service";
 import { createLogger } from "@/platform/logger";
+import { assertPublicHost, OutboundTargetError } from "@/platform/outbound";
 import { writeAuditLog } from "@/modules/audit/service";
 
 const log = createLogger("emails.smtp");
 
 export class SmtpConfigError extends Error {}
+
+const PRIVATE_HOST =
+  "We cannot use this SMTP host. It is a private or local network address. Enter the public host name of your mail server.";
+
+/**
+ * A fixed sentence per failure stage. The server's own text never reaches the caller: it
+ * would echo whatever answered on that host and port (CWE-209).
+ */
+function connectionTestError(e: unknown): string {
+  if (e instanceof OutboundTargetError) return PRIVATE_HOST;
+  const code = (e as { code?: unknown })?.code;
+  switch (code) {
+    case "EAUTH":
+      return "We could not sign in to the SMTP server. Check the username and password.";
+    case "ETLS":
+      return "We could not start a secure connection. Check the encryption setting for this port.";
+    case "EPROTOCOL":
+    case "EENVELOPE":
+      return "The server at this host and port did not answer as an SMTP server. Check the host and port.";
+    case "EDNS":
+      return "We could not find this SMTP host. Check the host name.";
+    default:
+      return "We could not connect to the SMTP server. Check the host, port and encryption setting.";
+  }
+}
 
 export interface SmtpSettingsView {
   enabled: boolean;
@@ -140,6 +166,14 @@ export async function saveSmtpSettings(
   businessId: string,
   input: SmtpSettingsInput,
 ): Promise<SmtpSettingsView | null> {
+  if (input.host?.trim()) {
+    try {
+      await assertPublicHost(input.host);
+    } catch (e) {
+      if (e instanceof OutboundTargetError) throw new SmtpConfigError(PRIVATE_HOST);
+      throw e;
+    }
+  }
   const result = await withTenant(organizationId, async (tx) => {
     const [b] = await tx.select().from(businesses).where(eq(businesses.id, businessId)).limit(1);
     if (!b) return null;
@@ -260,6 +294,7 @@ export async function testSmtpConnection(
     encryption: cfg.encryption,
     username: cfg.username,
     password: readSmtpPassword(row.smtpCredentialsEnc),
+    guardEgress: true,
   });
   try {
     await mailer.verify();
@@ -268,7 +303,7 @@ export async function testSmtpConnection(
     // Surfaced in the settings UI; logged too, because "my emails stopped" arrives
     // as a support question long after the operator clicked Test.
     log.warn("smtp connection test failed", { error: (e as Error).message });
-    return { ok: false, error: (e as Error).message ?? "connection failed" };
+    return { ok: false, error: connectionTestError(e) };
   } finally {
     // A throwaway instance — never cached, so nothing else will close it.
     mailer.close();

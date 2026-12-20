@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { openapiDocument } from "@/api/openapi";
+import { publicOpenapiDocument as openapiDocument } from "@/api/openapi";
 import { emitSchemaDts } from "../../scripts/lib/emit-schema-dts";
 
 const SCHEMA_PATH = join(import.meta.dirname, "..", "..", "sdk", "schema.d.ts");

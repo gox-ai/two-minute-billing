@@ -2,7 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { withTenant, type Tx } from "@/platform/db";
 import { businessTimezone } from "@/platform/business-tz";
 import { loadRateTimeline } from "@/platform/fx/history";
-import { businesses } from "@db/schema";
+import { businesses, retentionRules } from "@db/schema";
 import { eq } from "drizzle-orm";
 import { accountHolderName } from "@/modules/customers/names";
 import { reportableCustomer } from "./reportable";
@@ -1183,8 +1183,79 @@ export async function computePortalReport(
   const inW = savesCur.inWindow;
   const accepted = inW.filter((r) => r.kind === "offer_accepted");
   const cancelled = inW.filter((r) => r.kind === "cancelled");
+  const ruleRows = await withTenant(organizationId, (tx) =>
+    tx
+      .select({
+        id: retentionRules.id,
+        publicId: retentionRules.publicId,
+        name: retentionRules.name,
+      })
+      .from(retentionRules)
+      .where(eq(retentionRules.businessId, businessId)),
+  );
+  const ruleById = new Map(ruleRows.map((r) => [r.id, r]));
+  // MRR in the report currency, at the moment of the save.
+  const mrrOf = (r: (typeof inW)[number], v: number | null) =>
+    v != null && r.currency ? (money.convert(v, r.currency, r.createdAt) ?? 0) : 0;
+  const savedMrr = savesCur.saves.reduce((a, r) => a + mrrOf(r, r.mrrMinor), 0);
+  const discountMrr = savesCur.saves.reduce((a, r) => a + mrrOf(r, r.discountMrrMinor), 0);
+  const ruleKey = (r: { ruleId: string | null }) => r.ruleId ?? "default";
   const retention = {
     hold_days: SAVE_HOLD_DAYS,
+    /** Cancel flows opened; `started` below counts only the ones that ended in a choice. */
+    opened: savesCur.opened,
+    /** MRR of the saved subscriptions, and what their discount offers take off it each month. */
+    saved_mrr_minor: savedMrr,
+    discount_mrr_minor: discountMrr,
+    net_saved_mrr_minor: savedMrr - discountMrr,
+    rules: [...new Set(inW.map(ruleKey))]
+      .map((key) => {
+        const rule = key === "default" ? null : ruleById.get(key);
+        const rows = inW.filter((r) => ruleKey(r) === key);
+        const saved = savesCur.saves.filter((r) => ruleKey(r) === key);
+        return {
+          rule: rule?.publicId ?? null,
+          /** null name = the default offers (no rule matched), or a deleted rule. */
+          name: key === "default" ? null : (rule?.name ?? "Deleted rule"),
+          started: rows.length,
+          accepted: rows.filter((r) => r.kind === "offer_accepted").length,
+          saved: saved.length,
+          saved_mrr_minor: saved.reduce((a, r) => a + mrrOf(r, r.mrrMinor), 0),
+        };
+      })
+      .sort((a, b) => b.started - a.started),
+    /**
+     * Rules under test, by arm: customers who saw the arm's offers, took one, cancelled, and
+     * were saved. Cancel rate = cancelled ÷ saw; control saw no offers, so it is the baseline.
+     */
+    experiments: [
+      ...new Set(savesCur.viewed.filter((r) => r.variant && r.ruleId).map((r) => r.ruleId!)),
+    ].map((ruleId) => {
+      const rule = ruleById.get(ruleId);
+      const arms = ["a", "b", "control"].map((variant) => {
+        const of = (rows: typeof inW) =>
+          rows.filter((r) => r.ruleId === ruleId && r.variant === variant);
+        const saw = of(savesCur.viewed).length;
+        const took = of(accepted).length;
+        const lostN = of(cancelled).length;
+        return {
+          variant,
+          saw,
+          accepted: took,
+          cancelled: lostN,
+          saved: of(savesCur.saves).length,
+          cancel_rate_bps: saw > 0 ? Math.round((lostN * 10_000) / saw) : null,
+        };
+      });
+      return { rule: rule?.publicId ?? null, name: rule?.name ?? "Deleted rule", arms };
+    }),
+    /** The products customers named when they left for a competitor. */
+    competitors: [...new Set(cancelled.map((r) => r.competitor).filter((c): c is string => !!c))]
+      .map((competitor) => ({
+        competitor,
+        cancelled: cancelled.filter((r) => r.competitor === competitor).length,
+      }))
+      .sort((a, b) => b.cancelled - a.cancelled),
     started: accepted.length + cancelled.length,
     saw_offer: accepted.length + cancelled.filter((r) => r.offersShown).length,
     accepted: accepted.length,

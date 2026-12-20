@@ -22,6 +22,8 @@ type Due = {
   subscription_id: string | null;
   /** Set by the dunning pass: a retry, not a first collection. */
   dunning: boolean;
+  /** This claim's lease, so the end of the collection clears only its own. */
+  lease: string;
   /** The tick that handed this invoice over; the charge joins its trace. */
   collect_trace_id: string | null;
 };
@@ -32,6 +34,7 @@ async function claim(n: number): Promise<Due[]> {
     where id in (select id from invoices where collect_due_at <= now()
                  order by collect_due_at limit ${n} for update skip locked)
     returning id, organization_id, business_id, subscription_id, collect_trace_id,
+              collect_due_at::text lease,
               (status = 'payment_due' and next_attempt_at is not null) dunning`)) as unknown as Due[];
 }
 
@@ -56,8 +59,11 @@ async function collectOne(r: Due): Promise<void> {
         },
       ),
     );
+    // Only our own lease: a collection deferred by the gateway account limit moved it to its
+    // retry time, and that stays.
     await systemDb.execute(
-      sql`update invoices set collect_due_at = null, collect_trace_id = null where id = ${r.id}`,
+      sql`update invoices set collect_due_at = null, collect_trace_id = null
+          where id = ${r.id} and collect_due_at = ${r.lease}::timestamptz`,
     );
   } catch (e) {
     log.recurringError(`renewal_collect_failed:${r.id}`, e, {

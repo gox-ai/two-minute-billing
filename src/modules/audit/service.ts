@@ -19,6 +19,7 @@ import {
   cappedTotal,
 } from "@/platform/list-query";
 import { getTraceId } from "@/platform/trace";
+import { uuidv7 } from "@/platform/ids";
 import {
   auditLogs,
   auditLogSnapshots,
@@ -47,39 +48,38 @@ const log = createLogger("audit");
  * than a half-empty diff ("Show Content"). Omit them and the row still works
  * exactly as before — the diff simply has no surrounding context.
  */
-export async function writeAuditLog(
-  input: {
-    organizationId: string;
-    businessId?: string | null;
-    action: string;
-    resourceType?: string | null;
-    resourceId?: string | null;
-    before?: unknown;
-    after?: unknown;
-    /**
-     * The whole record as it was, or `null`/omitted when it did not exist yet.
-     * Passing `null` EXPLICITLY is how a creation is recorded: it makes the
-     * snapshot row exist with a null before-side, which is what tells the reader
-     * "this record was created" rather than "no snapshot was captured".
-     */
-    beforeFull?: unknown;
-    /** The whole record as it is now, or `null` when it was deleted. */
-    afterFull?: unknown;
-    actor?: string | null;
-    source?: string | null;
-    /**
-     * P4: overrides the ambient request IP. Callers virtually never pass this —
-     * it exists for the verify suites. Note the deliberate asymmetry with
-     * actor/source: those fall back to the string 'system', the IP falls back to
-     * NULL, because "no request" has an honest representation for an address and
-     * an invented one would be a claim about an origin.
-     */
-    ip?: string | null;
-  },
-  tx?: Tx,
-): Promise<void> {
+type AuditLogInput = {
+  organizationId: string;
+  businessId?: string | null;
+  action: string;
+  resourceType?: string | null;
+  resourceId?: string | null;
+  before?: unknown;
+  after?: unknown;
+  /**
+   * The whole record as it was, or `null`/omitted when it did not exist yet.
+   * Passing `null` EXPLICITLY is how a creation is recorded: it makes the
+   * snapshot row exist with a null before-side, which is what tells the reader
+   * "this record was created" rather than "no snapshot was captured".
+   */
+  beforeFull?: unknown;
+  /** The whole record as it is now, or `null` when it was deleted. */
+  afterFull?: unknown;
+  actor?: string | null;
+  source?: string | null;
+  /**
+   * P4: overrides the ambient request IP. Callers virtually never pass this —
+   * it exists for the verify suites. Note the deliberate asymmetry with
+   * actor/source: those fall back to the string 'system', the IP falls back to
+   * NULL, because "no request" has an honest representation for an address and
+   * an invented one would be a claim about an origin.
+   */
+  ip?: string | null;
+};
+
+function auditRowOf(input: AuditLogInput) {
   const ctx = currentEventContext();
-  const row = {
+  return {
     organizationId: input.organizationId,
     businessId: input.businessId ?? null,
     actor: input.actor ?? ctx?.actor ?? "system",
@@ -95,10 +95,16 @@ export async function writeAuditLog(
     // call site had to remember would be blank on the one that forgot.
     traceId: getTraceId() ?? null,
   };
-  // A snapshot is written only when the caller captured one. `'beforeFull' in input`
-  // rather than a truthiness test: `beforeFull: null` is the meaningful "did not
-  // exist yet" case and must still produce a row.
-  const hasSnapshot = "beforeFull" in input || "afterFull" in input;
+}
+
+// A snapshot is written only when the caller captured one. `'beforeFull' in input`
+// rather than a truthiness test: `beforeFull: null` is the meaningful "did not
+// exist yet" case and must still produce a row.
+const hasSnapshotOf = (input: AuditLogInput) => "beforeFull" in input || "afterFull" in input;
+
+export async function writeAuditLog(input: AuditLogInput, tx?: Tx): Promise<void> {
+  const row = auditRowOf(input);
+  const hasSnapshot = hasSnapshotOf(input);
   const write = async (t: Tx) => {
     const [written] = await t.insert(auditLogs).values(row).returning({ id: auditLogs.id });
     if (!hasSnapshot || !written) return;
@@ -115,6 +121,27 @@ export async function writeAuditLog(
   }
   // An audit row is a write, even when a report route (`onReplica`) records it.
   await onPrimary(() => withTenant(input.organizationId, write));
+}
+
+/** `writeAuditLog` for many rows on the caller's transaction: two inserts, not two per row. */
+export async function writeAuditLogs(inputs: AuditLogInput[], tx: Tx): Promise<void> {
+  if (inputs.length === 0) return;
+  // Ids are set here so each snapshot finds its row without relying on RETURNING order.
+  const rows = inputs.map((i) => ({ id: uuidv7(), ...auditRowOf(i) }));
+  await tx.insert(auditLogs).values(rows);
+  const snaps = inputs.flatMap((i, n) =>
+    hasSnapshotOf(i)
+      ? [
+          {
+            auditId: rows[n]!.id,
+            organizationId: i.organizationId,
+            beforeFull: i.beforeFull ?? null,
+            afterFull: i.afterFull ?? null,
+          },
+        ]
+      : [],
+  );
+  if (snaps.length) await tx.insert(auditLogSnapshots).values(snaps);
 }
 
 /** Columns every UPDATE moves (trigger-bumped); a diff of only these is no change. */

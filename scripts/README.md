@@ -71,7 +71,11 @@ pnpm tsx scripts/loadtest/run.ts --minutes 30 --label baseline # S1: the worker 
 pnpm tsx scripts/loadtest/report.ts               # report.md for the latest run
 pnpm tsx scripts/loadtest/reads.ts --rps 200      # S3: API read latency (run beside run.ts for "under peak")
 pnpm tsx scripts/loadtest/pages.ts                # S3: dashboard page times (needs the dashboard build)
+pnpm tsx scripts/loadtest/api-writes.ts --profile lifecycle --rps 30 --minutes 5   # merchant API writes (lifecycle|money|estimates|checkout|portal|noisy|all); --api-procs N, --concurrency-cap N, --org org_…
 taskset -c 0-3 pnpm tsx scripts/loadtest/nightly.ts            # S4: nightly metrics chain
+pnpm tsx scripts/loadtest/decline-peak.ts --decline-pct 10 --minutes 30   # failure path: decline peak + dunning rounds (wraps run.ts; any run.ts flag passes through)
+pnpm tsx scripts/loadtest/gateway-webhooks.ts --rps 200 --dup-pct 20       # failure path: inbound gateway webhook storm (needs a book with paid charges)
+pnpm tsx scripts/loadtest/webhook-receivers.ts --mode mixed --minutes 20   # failure path: bad outbound receivers (ok|slow|fail|timeout|mixed) under a peak
 ```
 
 - **Book:** every customer of the main business renews at one instant (calendar billing), an hour

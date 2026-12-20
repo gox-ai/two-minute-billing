@@ -11,6 +11,9 @@ vi.mock("@/platform/db", async (importOriginal) => {
   };
 });
 
+// The fixtures listen on 127.0.0.1, which the private-address guard refuses by default.
+const { config } = await import("@/platform/config");
+(config as { ALLOW_PRIVATE_OUTBOUND_URLS: string }).ALLOW_PRIVATE_OUTBOUND_URLS = "TRUE";
 const { providerFetch } = await import("@/providers/http");
 
 const servers: http.Server[] = [];

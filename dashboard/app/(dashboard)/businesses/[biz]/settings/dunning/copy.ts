@@ -82,6 +82,26 @@ export const INVOICE_OPTIONS: Array<{ value: FinalInvoice; label: string }> = [
   { value: "reverse", label: "Reverse (paid, order-cancellation credit note)" },
 ];
 
+export type LatePayment = "restore" | "keep";
+
+/** The end actions a late payment can undo. */
+export const UNDOABLE_END_ACTIONS: FinalSubscription[] = [
+  "cancel_at_term_end",
+  "pause",
+  "stop_charging",
+];
+
+export const LATE_PAYMENT_OPTIONS: Array<{ value: LatePayment; label: string }> = [
+  { value: "restore", label: "Undo the end action" },
+  { value: "keep", label: "Keep the end action" },
+];
+
+export const LATE_PAYMENT_HELP: Record<LatePayment, string> = {
+  restore:
+    "If the customer pays the invoice later, we undo the end action: we remove the scheduled cancellation, resume the subscription, or turn automatic collection on again. We undo only what dunning did. We do not undo a change that you made. If another unpaid invoice is still in dunning, we keep the end action.",
+  keep: "If the customer pays the invoice later, the end action stays. You must undo it by hand.",
+};
+
 export const SUBSCRIPTION_OPTIONS: Array<{ value: FinalSubscription; label: string }> = [
   { value: "cancel", label: "Cancel now" },
   { value: "cancel_at_term_end", label: "Cancel at the end of the term" },

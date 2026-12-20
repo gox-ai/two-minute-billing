@@ -12,9 +12,9 @@ numbered, which fields they carry, and sign them off.
 - **Call it what your tax authority expects.** Invoices can print as `INVOICE` or `TAX INVOICE`;
   credit notes as `CREDIT NOTE` or `REFUND`. Settings → Invoices, and Settings → Credit notes.
 - **Number them your way.** Add a date stamp to the number — the year, the fiscal year, a month or
-  a full date, in thirteen formats — choose the separators, and set how far the counter steps. The
-  screen shows you the actual next number as you type, so you can see the result before you save.
-  The counter always moves forward, so changing the format is safe.
+  a full date, in thirteen formats. Choose the separators, and set how far the counter steps.
+- **See the next number as you type.** The screen shows the actual next number, so you can see the
+  result before you save. The counter always moves forward, so changing the format is safe.
 - **Show only the fields you want.** Customer ID, subscription ID, billing address and tax number,
   invoice status, billing period, next billing date. Plus three you can now switch **on**: the
   shipping address, the credit notes raised against an invoice, and up to three of your own custom
@@ -30,13 +30,14 @@ numbered, which fields they carry, and sign them off.
   Settings → Payment instructions.
 
 **Your line items now show their maths.** Every invoice gains a **Units** and a **Unit price**
-column, so a line reads `5 × ₹940.00 = ₹4,700.00` instead of just the total. Nothing to switch on —
+column, so a line reads `5 × ₹940.00 = ₹4,700.00` instead of just the total. For example, 5 units at
+₹940.00 each give a line total of ₹4,700.00. Nothing to switch on —
 it is on every invoice and credit note from now on.
 
 Everything else about your existing documents is untouched until you change something. Every setting starts at exactly
 what your invoices already do, so nothing shifts under you the day this arrives.
 
-One correction worth calling out: a tax registration number was previously labelled "GSTIN" on
+One correction worth calling out: a tax registration number was previously labeled "GSTIN" on
 every invoice, whichever country you sell from. It now says GSTIN in India, VAT across the EU and
 the UK, and "Tax ID" elsewhere — so if you sell outside India, that caption on your documents is
 now the right one.

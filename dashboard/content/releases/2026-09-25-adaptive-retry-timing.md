@@ -23,9 +23,9 @@ of one schedule for every failure, each retry is timed by the reason the payment
 - **Your limits still apply.** No retry lands more than 30 days after the due date or past your
   dunning period, and mandate debits (UPI, e-NACH, card mandates) keep your retry schedule.
 
-These timings follow common practice rather than a guarantee, so compare your collections
-recovery rate before and after you turn it on. Adaptive retry timing is off until you do, and
-your existing schedule is unchanged.
+Adaptive retry timing follows common practice rather than a guarantee, so compare your collections
+recovery rate before and after you turn it on. The setting is off until you do, and your existing
+schedule is unchanged.
 
 ## Also in this release, for every business
 

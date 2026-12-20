@@ -1,5 +1,5 @@
 ---
-title: "Entitlements"
+title: "Entitlements API"
 description: "What a plan actually unlocks, so your product can ask the billing system instead of keeping its own copy of who bought what."
 seo:
   title: "Entitlements API reference"
@@ -20,8 +20,8 @@ A subscription's effective entitlements are the plan's grants **overlaid with an
 | `POST` | [`/v1/businesses/{biz}/features`](/help/developers/api-reference/entitlements/create-a-feature) | Create a feature |
 | `GET` | [`/v1/businesses/{biz}/features/{feature}`](/help/developers/api-reference/entitlements/get-a-feature) | Get a feature |
 | `PATCH` | [`/v1/businesses/{biz}/features/{feature}`](/help/developers/api-reference/entitlements/edit-a-feature-s-name) | Edit a feature's name, unit or description |
-| `DELETE` | [`/v1/businesses/{biz}/features/{feature}`](/help/developers/api-reference/entitlements/archive-a-feature) | Archive a feature |
-| `POST` | [`/v1/businesses/{biz}/features/{feature}/archive`](/help/developers/api-reference/entitlements/archive-a-feature-2) | Archive a feature |
+| `DELETE` | [`/v1/businesses/{biz}/features/{feature}`](/help/developers/api-reference/entitlements/archive-a-feature-with-delete) | Archive a feature with DELETE |
+| `POST` | [`/v1/businesses/{biz}/features/{feature}/archive`](/help/developers/api-reference/entitlements/archive-a-feature) | Archive a feature |
 | `POST` | [`/v1/businesses/{biz}/features/{feature}/reactivate`](/help/developers/api-reference/entitlements/reactivate-an-archived-feature) | Reactivate an archived feature |
 | `GET` | [`/v1/businesses/{biz}/products/{prod}/entitlements`](/help/developers/api-reference/entitlements/list-a-product-s-plan-entitlements) | List a product's plan entitlements |
 | `POST` | [`/v1/businesses/{biz}/products/{prod}/entitlements`](/help/developers/api-reference/entitlements/attach-a-feature-to-a-product) | Attach a feature to a product (plan) with a granted value |

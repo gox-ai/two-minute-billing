@@ -331,6 +331,85 @@ describe("analyze: history", () => {
     expect(out.summary.history?.credit).toEqual([{ currency: "USD", amount_minor: 1000 }]);
   });
 
+  it("credit notes and payments for one invoice stay within what it was billed and paid", () => {
+    const note = [
+      "credit_note_id",
+      "invoice_id",
+      "currency",
+      "date",
+      "total",
+      "amount_available",
+      "type",
+    ];
+    const run = (credit_notes: string[][], payments?: string[][]) => {
+      const { files: f, rows } = files({
+        customers,
+        invoices,
+        credit_notes: [note, ...credit_notes],
+        ...(payments
+          ? {
+              payments: [
+                [
+                  "transaction_id",
+                  "type",
+                  "customer_id",
+                  "invoice_id",
+                  "amount",
+                  "currency",
+                  "date",
+                  "refunded_transaction_id",
+                ],
+                ...payments,
+              ],
+            }
+          : {}),
+      });
+      return analyze(f, rows, { skip_invalid_rows: true }, ctx());
+    };
+    const msg = (out: ReturnType<typeof run>, id: string) =>
+      out.rows
+        .find((r) => r.id === id)
+        ?.errors.map((e) => e.message)
+        .join(" ") ?? "";
+    // i1 is paid, 55.00; i2 is open, 50.00, nothing paid.
+    const over = run([
+      ["cn1", "i1", "USD", "2026-10-05", "1000000.00", "1000000.00", "refundable"],
+    ]);
+    expect(msg(over, "credit_notes-1")).toMatch(/more than the invoice total/);
+    const sum = run([
+      ["cn1", "i1", "USD", "2026-10-05", "40.00", "40.00", ""],
+      ["cn2", "i1", "USD", "2026-10-06", "20.00", "20.00", ""],
+    ]);
+    expect(msg(sum, "credit_notes-1")).toBe("");
+    expect(msg(sum, "credit_notes-2")).toMatch(/more than the invoice total/);
+    const unpaid = run([
+      ["cn1", "i2", "USD", "2026-11-05", "10.00", "10.00", "refundable"],
+      ["cn2", "i2", "USD", "2026-11-05", "10.00", "0.00", "adjustment"],
+    ]);
+    expect(msg(unpaid, "credit_notes-1")).toMatch(/more than its paid amount/);
+    expect(msg(unpaid, "credit_notes-2")).toBe("");
+    const pays = run(
+      [],
+      [
+        ["p1", "payment", "c1", "i1", "55.00", "USD", "2026-10-02", ""],
+        ["p2", "payment", "c1", "i1", "900000.00", "USD", "2026-10-02", ""],
+      ],
+    );
+    expect(msg(pays, "payments-1")).toBe("");
+    expect(msg(pays, "payments-2")).toMatch(/more than the invoice total/);
+    const refunded = run(
+      [],
+      [
+        ["p1", "payment", "c1", "i1", "55.00", "USD", "2026-10-02", ""],
+        ["p2", "payment", "c1", "i1", "10.00", "USD", "2026-10-02", ""],
+        ["r1", "refund", "c1", "", "10.00", "USD", "2026-10-03", "p2"],
+      ],
+    );
+    expect(
+      refunded.rows.filter((r) => r.id.startsWith("payments-")).every((r) => r.errors.length === 0),
+    ).toBe(true);
+  });
+
   it("usage needs a usage price that is on the subscription", () => {
     const { files: f, rows } = files({
       usage: [

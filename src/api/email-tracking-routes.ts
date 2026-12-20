@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { recordClick, recordOpen } from "@/modules/emails/tracking-service";
+import { unsubscribeByToken, unsubscribeInfo } from "@/modules/emails/unsubscribe";
 import { createLogger } from "@/platform/logger";
 
 const log = createLogger("emails.tracking.routes");
@@ -39,6 +40,28 @@ export async function registerEmailTrackingRoutes(app: FastifyInstance) {
       .header("content-length", String(GIF.length))
       .type("image/gif")
       .send(GIF);
+  });
+
+  // Unsubscribe from offers. GET only reads (mail scanners fetch links); POST records. The
+  // POST is also the RFC 8058 one-click target, which sends a form body.
+  app.get("/e/u/:token", async (req, reply) => {
+    const info = await unsubscribeInfo((req.params as { token: string }).token);
+    if (!info) return notFound(reply);
+    return reply
+      .header("cache-control", "no-store")
+      .send({ object: "email_unsubscribe_info", ...info });
+  });
+  await app.register(async (form) => {
+    form.addContentTypeParser(
+      "application/x-www-form-urlencoded",
+      { parseAs: "string" },
+      (_req, body, done) => done(null, Object.fromEntries(new URLSearchParams(body as string))),
+    );
+    form.post("/e/u/:token", async (req, reply) => {
+      const ok = await unsubscribeByToken((req.params as { token: string }).token);
+      if (!ok) return notFound(reply);
+      return reply.header("cache-control", "no-store").send({ unsubscribed: true });
+    });
   });
 
   app.get("/e/c/:token", async (req, reply) => {

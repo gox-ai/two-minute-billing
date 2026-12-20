@@ -11,9 +11,12 @@ import { and, eq, inArray, lt } from "drizzle-orm";
 import { withTenant } from "@/platform/db";
 import { metricWindows } from "@db/schema";
 import { createLogger } from "@/platform/logger";
+import { config } from "@/platform/config";
+import { isFailure, runBounded } from "@/platform/concurrency";
 import { snapshotMrrCache, type SnapshotMrrCache } from "../snapshots";
 import { computeMetricPeriod } from "./compute";
-import { businessesWithBillingActivity, dayFor } from "./cron";
+import { newLifetimeCarry, type LifetimeCarry } from "./lifetime-carry";
+import { businessesWithBillingActivity, dayFor, windowsDueForRefresh } from "./cron";
 import { CURRENT_REFRESH_SECONDS } from "./freshness";
 
 const log = createLogger("metrics.daily.windows");
@@ -40,6 +43,7 @@ async function computeWindow(
   now: Date,
   zone: string | null,
   cache?: SnapshotMrrCache,
+  carry?: LifetimeCarry,
 ) {
   return withTenant(organizationId, (tx) =>
     computeMetricPeriod(tx, businessId, "day", end, now, {
@@ -47,113 +51,141 @@ async function computeWindow(
       periodStart: start,
       onlyNonAdditive: true,
       cache,
+      ...(carry ? { carry } : {}),
     }),
   );
 }
 
 /**
- * Recompute every rolling window ending today, per business, and drop windows that ended
- * more than three days ago — a rolling window is only ever read at today's end.
+ * Recompute the rolling windows ending today, per business, and drop windows that ended
+ * more than three days ago — a rolling window is only ever read at today's end. Which windows
+ * a pass writes: `windowsDueForRefresh` (every one, unless its settings are on).
  */
 export async function refreshRollingWindows(
   now: Date = new Date(),
   /** Tests scope the pass; the cron runs it for every business. */
-  opts: { businessIds?: readonly string[] } = {},
+  opts: { businessIds?: readonly string[]; concurrency?: number } = {},
 ) {
   // Imported here, not at the top: public-query reads this module.
   const { resolveWindow } = await import("./public-query");
   const all = await businessesWithBillingActivity();
   const list = opts.businessIds ? all.filter((b) => opts.businessIds!.includes(b.id)) : all;
+  const plans = list.map((b) => {
+    const zone = b.timezone ?? "UTC";
+    // Ascending start, so windows sharing an end read all-time totals once between them.
+    const windows = ROLLING_WINDOWS.map((preset) => {
+      const w = resolveWindow({ range: preset, timezone: zone, timezoneSource: "business" });
+      return { preset, start: w.start, end: w.end };
+    }).sort((x, y) => (x.start < y.start ? -1 : x.start > y.start ? 1 : 0));
+    return { business: b, windows };
+  });
+  const due = await windowsDueForRefresh(plans, now);
+  const work = plans.filter((p) => (due.get(p.business.id)?.size ?? 0) > 0);
   let failed = 0;
+  let written = 0;
   const runStart = Date.now();
-  let slowest: { businessId: string; ms: number } | null = null;
-  for (const b of list) {
-    const t0 = Date.now();
-    try {
-      const zone = b.timezone ?? "UTC";
-      // One per window END: the presets all end today, so they read the book once between them.
-      const caches = new Map<string, SnapshotMrrCache>();
-      for (const name of ROLLING_WINDOWS) {
-        const w = resolveWindow({ range: name, timezone: zone, timezoneSource: "business" });
-        const cache = caches.get(w.end) ?? snapshotMrrCache();
-        caches.set(w.end, cache);
-        const rows = await computeWindow(
-          b.organizationId,
-          b.id,
-          w.start,
-          w.end,
-          now,
-          b.timezone,
-          cache,
-        );
-        await withTenant(b.organizationId, async (tx) => {
-          await tx
+  // `as`: TS cannot see the callback assign it, and would narrow it to null.
+  let slowest = null as { businessId: string; ms: number } | null;
+  const { settled } = await runBounded(
+    work,
+    opts.concurrency ?? config.METRIC_WINDOWS_CONCURRENCY,
+    async ({ business: b, windows: all }) => {
+      const t0 = Date.now();
+      try {
+        const windows = all.filter((w) => due.get(b.id)!.has(w.preset));
+        written += windows.length;
+        // One per window END: the presets all end today, so they read the book once between them.
+        const caches = new Map<string, { cache: SnapshotMrrCache; carry: LifetimeCarry }>();
+        for (const w of windows) {
+          const shared = caches.get(w.end) ?? {
+            cache: snapshotMrrCache(),
+            carry: newLifetimeCarry({ pinned: true }),
+          };
+          caches.set(w.end, shared);
+          const rows = await computeWindow(
+            b.organizationId,
+            b.id,
+            w.start,
+            w.end,
+            now,
+            b.timezone,
+            shared.cache,
+            shared.carry,
+          );
+          await withTenant(b.organizationId, async (tx) => {
+            await tx
+              .delete(metricWindows)
+              .where(
+                and(
+                  eq(metricWindows.businessId, b.id),
+                  eq(metricWindows.periodStart, w.start),
+                  eq(metricWindows.periodEnd, w.end),
+                ),
+              );
+            if (rows.length === 0) return;
+            await tx.insert(metricWindows).values(
+              rows.map((r) => ({
+                organizationId: b.organizationId,
+                businessId: b.id,
+                windowName: w.preset,
+                periodStart: w.start,
+                periodEnd: w.end,
+                measure: r.measure,
+                dim: r.dim,
+                dimValue: r.dimValue,
+                currency: r.currency,
+                value: r.value,
+                denominator: r.denominator ?? null,
+              })),
+            );
+          });
+        }
+        const today = dayFor(b, now);
+        const cutoff = new Date(`${today}T00:00:00.000Z`);
+        cutoff.setUTCDate(cutoff.getUTCDate() - 3);
+        await withTenant(b.organizationId, (tx) =>
+          tx
             .delete(metricWindows)
             .where(
               and(
                 eq(metricWindows.businessId, b.id),
-                eq(metricWindows.periodStart, w.start),
-                eq(metricWindows.periodEnd, w.end),
+                lt(metricWindows.periodEnd, cutoff.toISOString().slice(0, 10)),
               ),
-            );
-          if (rows.length === 0) return;
-          await tx.insert(metricWindows).values(
-            rows.map((r) => ({
-              organizationId: b.organizationId,
-              businessId: b.id,
-              windowName: name,
-              periodStart: w.start,
-              periodEnd: w.end,
-              measure: r.measure,
-              dim: r.dim,
-              dimValue: r.dimValue,
-              currency: r.currency,
-              value: r.value,
-              denominator: r.denominator ?? null,
-            })),
-          );
+            ),
+        );
+        const ms = Date.now() - t0;
+        if (!slowest || ms > slowest.ms) slowest = { businessId: b.id, ms };
+        // Per business at debug: a run touches every business with subscriptions, which on a
+        // database with many businesses is one info line each, every half hour.
+        log.debug("rolling metric windows refreshed", {
+          event: "metric_windows_refreshed",
+          businessId: b.id,
+          windows: windows.length,
+          ms,
+        });
+      } catch (e) {
+        failed++;
+        log.error("rolling metric windows failed for one business", {
+          event: "metric_windows_refresh_failed",
+          businessId: b.id,
+          error_message: (e as Error).message,
         });
       }
-      const today = dayFor(b, now);
-      const cutoff = new Date(`${today}T00:00:00.000Z`);
-      cutoff.setUTCDate(cutoff.getUTCDate() - 3);
-      await withTenant(b.organizationId, (tx) =>
-        tx
-          .delete(metricWindows)
-          .where(
-            and(
-              eq(metricWindows.businessId, b.id),
-              lt(metricWindows.periodEnd, cutoff.toISOString().slice(0, 10)),
-            ),
-          ),
-      );
-      const ms = Date.now() - t0;
-      if (!slowest || ms > slowest.ms) slowest = { businessId: b.id, ms };
-      // Per business at debug: a run touches every business with subscriptions, which on a
-      // database with many businesses is one info line each, every half hour.
-      log.debug("rolling metric windows refreshed", {
-        event: "metric_windows_refreshed",
-        businessId: b.id,
-        windows: ROLLING_WINDOWS.length,
-        ms,
-      });
-    } catch (e) {
-      failed++;
-      log.error("rolling metric windows failed for one business", {
-        event: "metric_windows_refresh_failed",
-        businessId: b.id,
-        error_message: (e as Error).message,
-      });
-    }
-  }
+    },
+  );
   log.info("rolling metric windows refresh finished", {
     event: "metric_windows_refresh_run",
     businesses: list.length,
+    refreshed: work.length,
+    windows_written: written,
     failed,
     ms: Date.now() - runStart,
     slowest_business: slowest?.businessId ?? null,
     slowest_ms: slowest?.ms ?? null,
   });
+  // Each business catches its own failure; anything else failed the serial pass too.
+  const escaped = settled.find(isFailure);
+  if (escaped) throw escaped.error;
   return { failed };
 }
 

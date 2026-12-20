@@ -183,7 +183,11 @@ function runtimeConfigEnvNames(source: string): string[] {
 const nuxtConfig = readFileSync(join(ROOT, "docs-site/nuxt.config.ts"), "utf8");
 const runtimeKeys = runtimeConfigEnvNames(nuxtConfig);
 /** Baked into the prerendered pages, so the server must not change them. */
-const BUILD_TIME_KEYS = new Set(["NUXT_PUBLIC_EDITION", "NUXT_PUBLIC_GA_ID"]);
+const BUILD_TIME_KEYS = new Set([
+  "NUXT_PUBLIC_EDITION",
+  "NUXT_PUBLIC_GA_ID",
+  "NUXT_PUBLIC_CLARITY_ID",
+]);
 ok(
   "nuxt.config.ts runtimeConfig parsed",
   runtimeKeys.includes("NUXT_PRICING_API_URL"),

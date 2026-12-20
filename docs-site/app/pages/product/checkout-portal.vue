@@ -1,18 +1,33 @@
 <script setup lang="ts">
-/** Product: hosted checkout, payment links, the public pricing page and the customer portal. */
-import MkIllustration from "~/components/marketing/MkIllustration.vue";
+/**
+ * Product: hosted checkout, payment links, the pricing page and the customer portal.
+ * Brief: tmbilling-growth deliverables/product-checkout-portal (approved J0360). Link lifetimes
+ * as in the hosted checkout and portal guide: an API link 1 hour by default, an emailed link
+ * 5 days by default, single use.
+ */
 import MkCta from "~/components/marketing/MkCta.vue";
 import MkFaq from "~/components/marketing/MkFaq.vue";
-import MkPageBleed from "~/components/marketing/MkPageBleed.vue";
-import MkPageFlow from "~/components/marketing/MkPageFlow.vue";
-import MkPageHero from "~/components/marketing/MkPageHero.vue";
-import MkPageTrust from "~/components/marketing/MkPageTrust.vue";
-import MkPageWhy from "~/components/marketing/MkPageWhy.vue";
-import MkPageZig from "~/components/marketing/MkPageZig.vue";
-import MkRelated from "~/components/marketing/MkRelated.vue";
+import MkFold from "~/components/marketing/MkFold.vue";
+import MkIllustration from "~/components/marketing/MkIllustration.vue";
+import MkKit from "~/components/marketing/MkKit.vue";
+import MkProductHero from "~/components/marketing/MkProductHero.vue";
+import MkProductMove from "~/components/marketing/MkProductMove.vue";
+import MkProductPoints from "~/components/marketing/MkProductPoints.vue";
+import MkProductPortal from "~/components/marketing/MkProductPortal.vue";
+import MkProductRow from "~/components/marketing/MkProductRow.vue";
+import MkProductShelf from "~/components/marketing/MkProductShelf.vue";
+import MkProductSteps from "~/components/marketing/MkProductSteps.vue";
+import MkProductWhy from "~/components/marketing/MkProductWhy.vue";
+import MkProse from "~/components/marketing/MkProse.vue";
 import MkShot from "~/components/marketing/MkShot.vue";
 
 definePageMeta({ layout: "marketing", header: false, footer: false });
+
+const freeBand = await useFreeBand();
+const offers = await useCatalogOffers();
+const reason = computed(
+  () => `Free while you bill less than ${freeBand.value} a month. No credit card.`,
+);
 
 const checkout = [
   {
@@ -22,8 +37,8 @@ const checkout = [
   },
   {
     icon: "i-lucide-smartphone",
-    title: "Ways to pay",
-    body: "Apple Pay, Google Pay and Link through Stripe; UPI and net banking through Razorpay.",
+    title: "Wallets",
+    body: "Apple Pay, Google Pay and Link through Stripe; UPI and net banking through Razorpay in India.",
   },
   {
     icon: "i-lucide-shield-check",
@@ -39,57 +54,20 @@ const checkout = [
 
 const links = [
   {
-    icon: "i-lucide-link",
     title: "Reusable payment links",
     body: "Share one link anywhere. Each visitor gets a checkout of their own, and opens and sales are counted.",
   },
   {
-    icon: "i-lucide-layout-list",
     title: "A hosted pricing page",
     body: "Mark the payment links to show, and the page lists each with its buy button.",
   },
   {
-    icon: "i-lucide-list-plus",
     title: "Quantities and optional items",
     body: "Let buyers select a quantity within limits you set, and add optional items.",
   },
   {
-    icon: "i-lucide-bell",
     title: "Unfinished checkout emails",
-    body: "Optional emails an hour after a buyer leaves, and again a day later, with a link back.",
-  },
-];
-
-const portal = [
-  {
-    icon: "i-lucide-credit-card",
-    title: "Cards and backups",
-    body: "Add a card, and set the default and the backups.",
-  },
-  {
-    icon: "i-lucide-file-down",
-    title: "Invoices",
-    body: "See and download every invoice, and pay what is owed.",
-  },
-  {
-    icon: "i-lucide-id-card",
-    title: "Billing details",
-    body: "Edit the billing address and tax number, with the fields you allow.",
-  },
-  {
-    icon: "i-lucide-ticket-percent",
-    title: "Coupons",
-    body: "Apply or remove a coupon on the subscription.",
-  },
-  {
-    icon: "i-lucide-pause",
-    title: "Pause, skip or cancel",
-    body: "Pause, resume, skip a renewal, cancel or reactivate, each only when you allow it.",
-  },
-  {
-    icon: "i-lucide-sliders-horizontal",
-    title: "Your switches",
-    body: "Turn each action on or off under Settings → Customer portal.",
+    body: "When you turn them on: an email an hour after a buyer leaves, and again a day later.",
   },
 ];
 
@@ -97,7 +75,12 @@ const safe = [
   {
     icon: "i-lucide-key-round",
     title: "Single-use entry",
-    body: "A portal link works once and expires an hour after it is made. Your API key never reaches the browser.",
+    body: "Opening a link spends it. Your API key never reaches the browser.",
+  },
+  {
+    icon: "i-lucide-timer",
+    title: "Two short windows",
+    body: "An API link works for one hour by default; an emailed link for five days. You set both.",
   },
   {
     icon: "i-lucide-octagon-x",
@@ -109,24 +92,19 @@ const safe = [
     title: "Your brand",
     body: "Logo, icon and brand color on checkout, the portal, invoices and email.",
   },
-  {
-    icon: "i-lucide-vault",
-    title: "Cards go to your gateway",
-    body: "Card details go from the browser to your gateway, never to our servers or yours.",
-  },
 ];
 
 const why = [
   {
-    label: "Card numbers never reach your servers",
+    term: "Card numbers never reach your servers",
     body: "Card details go straight to your payment gateway, which keeps your scope at PCI DSS SAQ-A.",
   },
   {
-    label: "Portal links work once",
-    body: "Each link works once and then expires within an hour, so a forwarded email cannot open the account.",
+    term: "Portal links work once",
+    body: "Opening a link spends it, so a forwarded email cannot open the account a second time.",
   },
   {
-    label: "Reminders for unfinished checkouts",
+    term: "Reminders for unfinished checkouts",
     body: "When you turn them on, an unfinished checkout gets a reminder after an hour and again a day later.",
   },
 ];
@@ -161,14 +139,20 @@ const faq = [
       "No. Card details go from the customer's browser to your gateway. They never reach your servers or ours, which keeps you out of the compliance scope that storing card numbers brings.",
   },
   {
-    label: "How does a customer get into the customer portal?",
+    label: "Do customers need a password for the portal?",
     content:
-      "You generate a link from the dashboard, or your app requests one through the API and redirects a signed-in user. There is no separate password for your customers to forget.",
+      "No. You send a portal link from the dashboard, or your app requests one through the API for a signed-in user. A customer whose link expired can ask for a new one by email, and it goes to the address on file.",
   },
   {
-    label: "Why is a portal link single use?",
+    label: "How long does a portal link work?",
     content:
-      "So a forwarded or leaked link cannot be reused. It expires an hour after it is made, and you can revoke it sooner. Generate a fresh one whenever a customer asks.",
+      "A link your app gets through the API works for one hour by default, and you can set 1 to 24 hours. A link you send by email works for five days by default, and you can set 1 to 14 days. Each link works once.",
+  },
+  {
+    label: "Can I embed checkout in my own site?",
+    content:
+      "Yes. Checkout opens as a popup over your page or inline in your layout, and the portal opens as a popup, on the websites you list. The embed recipe has the code.",
+    link: { text: "embed recipe", to: "/help/developers/recipes/embed-checkout-and-portal" },
   },
   {
     label: "Can I publish a pricing page?",
@@ -183,123 +167,147 @@ const faq = [
 ];
 
 useMarketingSeo({
-  title: "Hosted checkout and customer portal",
+  title: "Customer portal software and checkout",
   crumb: "Checkout and portal",
   parents: [{ name: "Product", path: "/product" }],
   description:
-    "Give buyers a branded hosted checkout, payment links and a pricing page, and customers a self-serve billing portal. Cards go straight to your gateway.",
+    "Customer portal software and a hosted checkout with your brand: payment links, a pricing page and self-serve billing. Cards go straight to your gateway.",
   og: {
     headline: "Checkout and portal",
     title: "A hosted checkout and a self-serve billing portal",
     description: "Card details go straight to your gateway.",
   },
   faq,
+  offers,
 });
+
+const points = [
+  "Every feature is available in live mode, even when you pay nothing.",
+  "Your own payment gateway account, so the money goes straight to you",
+  "Your monthly price varies by billing range. We never take a share of revenue.",
+];
+const topics = {
+  why: "why it is safe",
+  checkout: "the hosted checkout",
+  portal: "the customer portal",
+  links: "payment links",
+  safe: "how links stay safe",
+  how: "from link to subscription",
+  moving: "moving your customers over",
+  faq: "the checkout and portal questions",
+};
 </script>
 
 <template>
   <div>
-    <MkPageHero
-      eyebrow="Hosted checkout and customer portal"
-      title="A hosted checkout and a self-serve billing portal, with your brand"
-      description="Two Minute Billing gives you a hosted checkout, payment links, a public pricing page and a self-serve customer portal, each with your logo and colors. Card details go straight to your payment gateway, and routine billing changes never reach your inbox."
-      :secondary="{
-        label: 'Hosted checkout and portal guide',
-        to: '/help/guides/hosted-checkout-and-portal',
-      }"
+    <!-- 1. Hero -->
+    <MkProductHero
+      h1="A hosted checkout and a self-serve billing portal, with your brand"
+      lede="Two Minute Billing gives you a hosted checkout, payment links, a public pricing page and a self-serve customer portal, each with your logo and colors. Card details go straight to your payment gateway, and customers change cards, pay invoices and manage their plan without writing to you. The [hosted checkout and portal guide](/help/guides/hosted-checkout-and-portal) has the setup."
+      :reason="reason"
     >
+      <template #proof>
+        <ul class="cp-chips" aria-label="Ways to pay at checkout">
+          <li>Cards</li>
+          <li>Apple Pay</li>
+          <li>Google Pay</li>
+          <li>3-D Secure</li>
+        </ul>
+      </template>
       <MkIllustration
         name="IllCheckoutHero"
         :width="600"
         :height="460"
-        alt="A customer portal in Fernhill Analytics' brand: the Growth plan, active at $99.00 a month with Pause and Cancel, a default and a backup card, and the November and October invoices, both paid."
+        alt="Example: a branded hosted checkout with the amount due today and its tax, and the customer portal behind it."
         eager
       />
-    </MkPageHero>
+    </MkProductHero>
 
-    <MkPageWhy
-      kicker="Why it matters"
-      title="Safe self-serve: cards go to your gateway, links work once"
-      description="A customer who updates a card at midnight pays at midnight. A customer who has to email you waits for business hours, and some never write."
+    <!-- 2. Why it matters -->
+    <MkProductWhy
+      title="Checkout and portal pages that keep card numbers off your servers"
+      text="The pages that take a card are the ones that most need to be tight. Card details go to [your own payment gateway](/product/payments), and every link that opens an account works once."
       :items="why"
     />
 
-    <MkPageZig
+    <!-- 3. Hosted checkout -->
+    <MkProductRow
+      name="checkout"
+      surface="plain"
+      job="show"
       kicker="Hosted checkout"
-      title="A hosted payment page that shows what is due today, with tax"
-      accent="hosted payment page"
-      description="The buyer selects a plan, enters their details and pays on a page with your logo and colors. What they see due is what they are charged."
-      :points="checkout"
-      :links="[
-        { label: 'Checkout and portal recipe', to: '/help/developers/recipes/checkout-and-portal' },
-        { label: 'Free trials and upgrades for SaaS', to: '/solutions/saas' },
-      ]"
+      title="A checkout that shows what is due, with tax, before the buyer pays"
+      text="The buyer selects a plan, enters their details and pays on a page with your logo and colors. What they see due is what they are charged. Apple Pay needs your domain registered with your gateway. Free trials and upgrades work as in [billing for SaaS](/solutions/saas)."
     >
-      <MkShot
-        src="/product/fragments/hosted-checkout"
-        alt="Hosted checkout: the buyer's details, the steps to pay, and the plan they are buying with the tax for each billing period"
-        :width="2272"
-        :height="912"
-        :crop="[1482, 212, 790, 700]"
-      />
-    </MkPageZig>
+      <template #visual>
+        <MkShot
+          src="/product/fragments/hosted-checkout-2026-10-27"
+          alt="Hosted checkout: the buyer's details, the steps to pay, and the plan they are buying with the tax for each billing period"
+          :width="2272"
+          :height="912"
+        />
+      </template>
+      <template #below>
+        <MkProductPoints :items="checkout" wide class="mt-0!" />
+      </template>
+    </MkProductRow>
 
-    <MkPageZig
+    <!-- 4. Customer portal: the page's own tool -->
+    <MkFold id="portal" name="portal" surface="tint" job="answer">
+      <UContainer class="cp-split">
+        <div>
+          <p class="mk-kicker mb-3">Customer portal</p>
+          <h2 class="mk-h2 text-highlighted">
+            A customer portal where you decide what customers can do
+          </h2>
+          <p class="cp-p">
+            <MkProse
+              text="Cards and backups, invoices, billing details, coupons, plan changes, pauses, skips and cancellations: each is a switch under Settings. Turn one on to see the portal change. Backup cards there also help [recover failed payments](/product/recovery)."
+            />
+          </p>
+          <p class="cp-p">
+            <MkProse
+              text="We make the link, not the customer: you send it from the dashboard, or your app gets one through the API for a signed-in user, as in [sending a portal link](/help/guides/hosted-checkout-and-portal#send-a-customer-a-link)."
+            />
+          </p>
+        </div>
+        <MkProductPortal />
+      </UContainer>
+    </MkFold>
+
+    <!-- 5. Payment links -->
+    <MkProductRow
+      :shot="{
+        src: '/product/hosted-pages-2026-11-11',
+        alt: 'Hosted pages settings: coupon codes, payment method permissions, and the cancel, pause and skip switches for the portal',
+        scale: 1.45,
+      }"
+      name="links"
+      surface="plain"
+      job="show"
       flip
-      bleed
-      kicker="Customer portal"
-      title="A customer portal for cards, invoices, billing details and plan changes"
-      accent="customer portal"
-      description="Each switch you turn on under Settings → Customer portal is a support request your team stops receiving. Whether customers may cancel on their own is your call."
-      :points="portal"
-      :links="[{ label: 'One-time and repeat orders for stores', to: '/solutions/ecommerce' }]"
-    >
-      <MkPageBleed
-        src="/product/fragments/customer-portal"
-        alt="The customer portal: nothing owed, the saved card, past invoices to download, and the plan with its next payment"
-        :width="2400"
-        :height="1140"
-        :scale="1.55"
-      />
-    </MkPageZig>
-
-    <MkPageZig
-      bleed
       kicker="Payment links"
-      title="Reusable payment links and a hosted pricing page"
-      accent="payment links"
-      description="Sell a plan or a one-time product from one link, or publish a pricing page that lists the links you mark."
-      :points="links"
-      :links="[
-        { label: 'Payment links recipe', to: '/help/developers/recipes/one-time-purchases' },
-      ]"
+      title="Sell from one link, or from a hosted pricing page"
+      text="Sell a plan or a one-time product from one link, or publish a pricing page that lists the links you mark. The [checkout and portal recipe](/help/developers/recipes/checkout-and-portal) creates the same through the API."
     >
-      <MkPageBleed
-        src="/product/hosted-pages"
-        alt="Hosted pages settings: coupon codes, invoice and payment method permissions, and the cancel, pause and skip switches for the portal"
-        :scale="1.45"
-      />
-    </MkPageZig>
+      <MkProductPoints :items="links" as="terms" />
+    </MkProductRow>
 
-    <MkPageZig
-      flip
+    <!-- 6. Safe by design -->
+    <MkProductRow
+      name="safe"
+      surface="tint"
+      job="reassure"
       kicker="Safe by design"
-      title="Portal links work once, expire after an hour and can be revoked"
-      accent="work once"
-      description="The pages that take a card are the ones that most need to be tight."
-      :points="safe"
-      :links="[{ label: 'Security', to: '/security' }]"
+      title="Links that work once, expire soon and can be revoked"
+      text="A link you create for your app works for 60 minutes by default; a link you send by email works for five days, so a customer can open it later. Each one works once. How we protect the rest is on [our security page](/security)."
     >
-      <div class="mk-surface p-5" role="img" aria-labelledby="cp-link">
-        <span id="cp-link" class="sr-only"
-          >A portal link for one customer: single use, expires in 60 minutes, and can be
-          revoked.</span
-        >
-        <div aria-hidden="true">
-          <div class="flex items-center justify-between gap-3">
-            <div class="text-sm font-semibold text-highlighted">Portal link</div>
+      <template #visual>
+        <figure class="mk-surface p-5">
+          <figcaption class="cp-link-head">
+            <span>Example: a portal link</span>
             <UBadge color="success" variant="subtle">Unused</UBadge>
-          </div>
+          </figcaption>
           <div class="mt-3 truncate rounded-lg bg-elevated px-3 py-2 font-mono text-xs text-toned">
             billing.example.com/portal/session/••••••••••••
           </div>
@@ -312,6 +320,14 @@ useMarketingSeo({
               <dt class="text-xs text-muted">Expires in</dt>
               <dd class="font-medium text-highlighted tabular-nums">60 min</dd>
             </div>
+            <div class="rounded-lg border border-default px-3 py-2">
+              <dt class="text-xs text-muted">Made by</dt>
+              <dd class="font-medium text-highlighted">Your app, through the API</dd>
+            </div>
+            <div class="rounded-lg border border-default px-3 py-2">
+              <dt class="text-xs text-muted">Opens</dt>
+              <dd class="font-medium text-highlighted">The customer portal</dd>
+            </div>
           </dl>
           <div class="mt-4 flex justify-end">
             <span
@@ -319,28 +335,105 @@ useMarketingSeo({
               >Revoke</span
             >
           </div>
-        </div>
-      </div>
-    </MkPageZig>
+        </figure>
+      </template>
+      <template #below>
+        <MkProductPoints :items="safe" wide class="mt-0!" />
+      </template>
+    </MkProductRow>
 
-    <MkPageFlow
-      kicker="How it works"
-      title="From a payment link to a subscription the customer manages"
+    <!-- 7. How it works -->
+    <MkProductSteps
+      title="From a link to a managed subscription"
+      text="Your app hears about each step by webhook, and the first invoice is [a branded PDF](/product/invoicing) with its tax."
       :steps="steps"
     />
 
-    <MkPageTrust />
+    <!-- 8. Moving over -->
+    <MkProductMove
+      what="your customers, their subscriptions and the references to their saved cards"
+      lead="Your customers keep the cards they saved at your gateway. After the move, send each one a portal link, and they see their plan, invoices and cards with your brand."
+    />
 
-    <MkFaq :items="faq" title="Checkout and portal questions" />
+    <!-- 9. FAQ -->
+    <MkFaq
+      id="faq"
+      box
+      :items="faq"
+      title="Checkout and customer portal questions"
+      data-fold="faq"
+      data-surface="plain"
+      data-job="answer"
+    />
 
-    <MkRelated />
-
+    <!-- 10. Close -->
     <MkCta
-      title="Open your own checkout in test mode"
-      accent="checkout"
-      description="Sign up free, create a payment link and buy your own plan with a test card."
-      shot="/product/hosted-pages"
-      :secondary="{ label: 'See pricing', to: '/pricing' }"
+      place="close"
+      title="Take your first payment on a hosted checkout"
+      accent="hosted checkout"
+      description="Create a plan and a payment link, and share it. Buyers pay on a page with your brand, and their card goes to your gateway."
+      shot="/product/hosted-pages-2026-11-11"
+      data-fold="close"
+      data-surface="tint"
+      data-job="act"
+    />
+
+    <MkProductShelf />
+
+    <MkKit
+      title="Start billing on your own gateway"
+      :reason="reason"
+      :points="points"
+      :topics="topics"
     />
   </div>
 </template>
+
+<style scoped>
+.cp-chips {
+  display: grid;
+  grid-template-columns: repeat(2, max-content);
+  gap: 0.5rem;
+  margin-top: 1.5rem;
+}
+@media (min-width: 640px) {
+  .cp-chips {
+    grid-template-columns: repeat(4, max-content);
+  }
+}
+.cp-chips li {
+  padding: 0.25rem 0.75rem;
+  border-radius: 0.375rem;
+  border: 1px solid var(--ui-border);
+  background: var(--mk-card);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--ui-text-toned);
+}
+.cp-p {
+  margin-top: 1rem;
+  font-size: 1.0625rem;
+  line-height: 1.65;
+  color: var(--ui-text-muted);
+}
+.cp-split {
+  display: grid;
+  gap: 2.5rem;
+}
+@media (min-width: 1024px) {
+  .cp-split {
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    gap: 4rem;
+    align-items: center;
+  }
+}
+.cp-link-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--ui-text-highlighted);
+}
+</style>

@@ -2,7 +2,7 @@ import { isOrder } from "@/modules/metrics/daily/order-predicate";
 import { RUNWAY_AMOUNT, RUNWAY_POOL } from "@/modules/metrics/daily/credit-runway";
 import { and, desc, eq, inArray, sql, type Column, type SQL } from "drizzle-orm";
 import { deleteCustomerRequestLogs } from "@/modules/request-log/service";
-import { afterCommit, withTenant, type Tx } from "@/platform/db";
+import { afterCommit, withTenant, withTenantTx, type Tx } from "@/platform/db";
 import { restateReportingForBusiness } from "@/modules/metrics/reportable";
 import { assertTestBusinessRoom } from "@/modules/tenancy/test-limits";
 import { notDeleted } from "@/modules/subscriptions/deleted-sql";
@@ -27,6 +27,7 @@ import {
   type ListFilter,
   type ListPage,
   cappedTotal,
+  exactTotalsRequested,
   TOTAL_CAP,
 } from "@/platform/list-query";
 
@@ -48,7 +49,7 @@ import type { TaxTreatment } from "@/modules/tax/service";
 import { buildEventData } from "@/modules/events/registry";
 import { deriveEffectiveCurrency } from "@/modules/customers/serialize";
 import { accountHolderNameSql } from "@/modules/customers/name-sql";
-import { apiStatusSql } from "@/modules/subscriptions/status-sql";
+import { apiStatusIsActiveSql, apiStatusSql } from "@/modules/subscriptions/status-sql";
 import { businessNow } from "@/platform/clock";
 import {
   customers,
@@ -69,7 +70,11 @@ import {
   customFieldFilterSet,
   type CustomFieldDefinitionRow,
 } from "@/modules/custom-fields/service";
-import { writeAuditLog, eraseAuditSnapshotsForResource } from "@/modules/audit/service";
+import {
+  writeAuditLog,
+  writeAuditLogs,
+  eraseAuditSnapshotsForResource,
+} from "@/modules/audit/service";
 import { auditSnapshot, changedFields } from "@/modules/audit/snapshot";
 import { effectivePatch } from "@/platform/effective-patch";
 import { listPaymentMethods, detachPaymentMethod } from "@/modules/payment-methods/service";
@@ -197,44 +202,122 @@ function applyAddress(
   set.billingPhone = a?.phone ?? null;
 }
 
+/** Importer-only options: a separate argument, so no request body can reach them. */
+export interface CreateCustomerInternal {
+  /** Run on the caller's transaction (the importer records the import row in it). */
+  tx?: Tx;
+  /** The source system's row timestamps, written on insert. */
+  sourceTimestamps?: { createdAt: Date; updatedAt: Date };
+}
+
+type CustomerCreateInput = { organizationId: string; businessId: string } & CustomerFields;
+type SourceStamps = { createdAt: Date; updatedAt: Date };
+
+/** The insert row for one customer, before the per-business checks (those need the tx). */
+function customerInsertValues(
+  input: CustomerCreateInput,
+  address: CustomerAddress | null | undefined,
+  stamps: SourceStamps | undefined,
+): typeof customers.$inferInsert {
+  const values: typeof customers.$inferInsert = {
+    organizationId: input.organizationId,
+    businessId: input.businessId,
+    publicId: input.publicId ?? publicId("cus"),
+    email: input.email ?? null,
+    firstName: input.firstName ?? null,
+    lastName: input.lastName ?? null,
+    company: input.company ?? null,
+    phone: input.phone ?? null,
+    currency: input.currency?.toUpperCase() ?? null,
+    locale: input.locale ?? null,
+    autoCollection: input.autoCollection ?? "on",
+    netTermDays: input.netTermDays ?? 0,
+    invoiceNotes: input.invoiceNotes ?? null,
+    shippingAddress: legacyShippingMirror(input.shippingAddress),
+    taxExempt: input.taxExempt ?? false,
+    emailNotifications: input.emailNotifications ?? true,
+    dunningExcluded: input.dunningExcluded ?? false,
+    dunningExcludedAt: input.dunningExcluded ? businessNow(input.businessId) : null,
+    excludeFromReporting: input.excludeFromReporting ?? false,
+    billingCcEmails: input.billingCcEmails ?? [],
+    billingBccEmails: input.billingBccEmails ?? [],
+    dunningPolicyId: input.dunningPolicyId ?? null,
+    vatNumber: input.vatNumber ?? null,
+    withholdingRateBps: input.withholdingRateBps ?? 0,
+    creditSettings: input.creditSettings ?? null,
+    taxTreatment: input.taxTreatment ?? "default",
+    taxBehavior: input.taxBehavior ?? null,
+    taxRegistrationNumber: input.taxRegistrationNumber ?? null,
+    metadata: input.metadata ?? null,
+    ...(stamps ? { createdAt: stamps.createdAt, updatedAt: stamps.updatedAt } : {}),
+  };
+  applyAddress(values, address);
+  return values;
+}
+
+/** `beforeFull: null` marks a CREATION: the Activity Log shows the body, not a diff against nothing. */
+const customerCreateAudit = (input: CustomerCreateInput, c: typeof customers.$inferSelect) => ({
+  organizationId: input.organizationId,
+  businessId: input.businessId,
+  action: "customer.create",
+  resourceType: "customer",
+  resourceId: c.publicId,
+  after: auditSnapshot(c),
+  beforeFull: null,
+  afterFull: auditSnapshot(c),
+});
+
+/** What follows the insert: shipping mirror, event, and (unless batched) the audit row. */
+async function afterCustomerInsert(
+  tx: Tx,
+  input: CustomerCreateInput,
+  inserted: typeof customers.$inferSelect,
+  values: typeof customers.$inferInsert,
+  stamps: SourceStamps | undefined,
+  audit: boolean,
+): Promise<typeof customers.$inferSelect> {
+  let c: typeof customers.$inferSelect | undefined = inserted;
+  if (values.shippingAddress != null) {
+    await setDefaultShippingFromLegacy(tx, {
+      organizationId: input.organizationId,
+      businessId: input.businessId,
+      customerId: c.id,
+      raw: values.shippingAddress,
+    });
+    [c] = await tx.select().from(customers).where(eq(customers.id, c.id)).limit(1);
+    // A mirror sync bumps updated_at; the source's time must survive it. Only when it
+    // moved: the row trigger stamps now() on an UPDATE that leaves updated_at unchanged.
+    if (stamps && c!.updatedAt.getTime() !== stamps.updatedAt.getTime()) {
+      [c] = await tx
+        .update(customers)
+        .set({ updatedAt: stamps.updatedAt })
+        .where(eq(customers.id, c!.id))
+        .returning();
+    }
+  }
+  await emitEvent(tx, {
+    organizationId: input.organizationId,
+    businessId: input.businessId,
+    type: "customer_created",
+    data: buildEventData(
+      "customer_created",
+      { id: c!.publicId, email: c!.email },
+      c!.resourceVersion,
+    ),
+  });
+  if (audit) await writeAuditLog(customerCreateAudit(input, c!), tx);
+  return c!;
+}
+
 export async function createCustomer(
-  input: { organizationId: string; businessId: string } & CustomerFields,
+  input: CustomerCreateInput,
+  internal?: CreateCustomerInternal,
 ): Promise<typeof customers.$inferSelect> {
   const address =
     input.fillFromPostal === false ? input.address : await fillAddressFromPostal(input.address);
-  return withTenant(input.organizationId, async (tx) => {
-    const values: typeof customers.$inferInsert = {
-      organizationId: input.organizationId,
-      businessId: input.businessId,
-      publicId: input.publicId ?? publicId("cus"),
-      email: input.email ?? null,
-      firstName: input.firstName ?? null,
-      lastName: input.lastName ?? null,
-      company: input.company ?? null,
-      phone: input.phone ?? null,
-      currency: input.currency?.toUpperCase() ?? null,
-      locale: input.locale ?? null,
-      autoCollection: input.autoCollection ?? "on",
-      netTermDays: input.netTermDays ?? 0,
-      invoiceNotes: input.invoiceNotes ?? null,
-      shippingAddress: legacyShippingMirror(input.shippingAddress),
-      taxExempt: input.taxExempt ?? false,
-      emailNotifications: input.emailNotifications ?? true,
-      dunningExcluded: input.dunningExcluded ?? false,
-      dunningExcludedAt: input.dunningExcluded ? businessNow(input.businessId) : null,
-      excludeFromReporting: input.excludeFromReporting ?? false,
-      billingCcEmails: input.billingCcEmails ?? [],
-      billingBccEmails: input.billingBccEmails ?? [],
-      dunningPolicyId: input.dunningPolicyId ?? null,
-      vatNumber: input.vatNumber ?? null,
-      withholdingRateBps: input.withholdingRateBps ?? 0,
-      creditSettings: input.creditSettings ?? null,
-      taxTreatment: input.taxTreatment ?? "default",
-      taxBehavior: input.taxBehavior ?? null,
-      taxRegistrationNumber: input.taxRegistrationNumber ?? null,
-      metadata: input.metadata ?? null,
-    };
-    applyAddress(values, address);
+  const stamps = internal?.sourceTimestamps;
+  return withTenantTx(input.organizationId, internal?.tx, async (tx) => {
+    const values = customerInsertValues(input, address, stamps);
     await assertTestBusinessRoom(tx, input.businessId, "customers");
     await enforceMetadataRules(tx, input.businessId, "customer", input.metadata ?? null, {
       mode: "create",
@@ -247,44 +330,54 @@ export async function createCustomer(
       input.customFields,
       { mode: "create", skipRequired: input.skipRequiredCustomFields },
     );
-    let [c] = await tx.insert(customers).values(values).returning();
-    if (values.shippingAddress != null) {
-      await setDefaultShippingFromLegacy(tx, {
-        organizationId: input.organizationId,
-        businessId: input.businessId,
-        customerId: c!.id,
-        raw: values.shippingAddress,
-      });
-      [c] = await tx.select().from(customers).where(eq(customers.id, c!.id)).limit(1);
-    }
-    await emitEvent(tx, {
-      organizationId: input.organizationId,
-      businessId: input.businessId,
-      type: "customer_created",
-      data: buildEventData(
-        "customer_created",
-        { id: c!.publicId, email: c!.email },
-        c!.resourceVersion,
-      ),
-    });
-    // `beforeFull: null` is what marks this a CREATION: it makes the snapshot row
-    // exist with a null before-side, so the Activity Log shows the new record's full
-    // body instead of a diff against nothing.
-    await writeAuditLog(
-      {
-        organizationId: input.organizationId,
-        businessId: input.businessId,
-        action: "customer.create",
-        resourceType: "customer",
-        resourceId: c!.publicId,
-        after: auditSnapshot(c!),
-        beforeFull: null,
-        afterFull: auditSnapshot(c!),
-      },
-      tx,
-    );
-    return c!;
+    const [c] = await tx.insert(customers).values(values).returning();
+    return afterCustomerInsert(tx, input, c!, values, stamps, true);
   });
+}
+
+/**
+ * Importer-only: create many customers on the caller's transaction with one multi-row
+ * insert and one audit insert. Same rows, events and audit entries as `createCustomer`
+ * per input; any failure throws for the whole batch, so the caller retries per row.
+ */
+export async function createCustomersBatch(
+  items: Array<{ input: CustomerCreateInput; sourceTimestamps?: SourceStamps }>,
+  tx: Tx,
+): Promise<Array<typeof customers.$inferSelect>> {
+  if (items.length === 0) return [];
+  const first = items[0]!.input;
+  const rows: Array<typeof customers.$inferInsert> = [];
+  for (const { input, sourceTimestamps } of items) {
+    const address =
+      input.fillFromPostal === false ? input.address : await fillAddressFromPostal(input.address);
+    const values = customerInsertValues(input, address, sourceTimestamps);
+    await enforceMetadataRules(tx, input.businessId, "customer", input.metadata ?? null, {
+      mode: "create",
+      scope: input.metadataRules,
+    });
+    values.customFields = await coerceCustomFields(
+      tx,
+      input.businessId,
+      "customer",
+      input.customFields,
+      { mode: "create", skipRequired: input.skipRequiredCustomFields },
+    );
+    rows.push(values);
+  }
+  await assertTestBusinessRoom(tx, first.businessId, "customers", items.length);
+  const inserted = await tx.insert(customers).values(rows).returning();
+  const byPublicId = new Map(inserted.map((c) => [c.publicId, c]));
+  const out: Array<typeof customers.$inferSelect> = [];
+  for (const [n, { input, sourceTimestamps }] of items.entries()) {
+    const c = byPublicId.get(rows[n]!.publicId!);
+    if (!c) throw new Error("customer batch insert returned no row");
+    out.push(await afterCustomerInsert(tx, input, c, rows[n]!, sourceTimestamps, false));
+  }
+  await writeAuditLogs(
+    items.map((it, n) => customerCreateAudit(it.input, out[n]!)),
+    tx,
+  );
+  return out;
 }
 
 /**
@@ -690,6 +783,59 @@ const UNPAID_INVOICE_STATUSES = ["posted", "payment_due", "not_paid"] as const;
  * whose FK is unindexed — that turns one filter into a sequential scan per row.
  */
 
+/** `cannot_be_charged`: a subscription that will charge again automatically. */
+const chargesAgain = sql`${apiStatusIsActiveSql}
+  AND ${notDeleted()}
+  AND ${subscriptions.mrr} > 0
+  AND coalesce(${subscriptions.autoCollection}, ${customers.autoCollection}) = 'on'`;
+/** `cannot_be_charged`: a payment method that still works (not expired by status or date). */
+const methodWorks = sql`${paymentMethods.status} NOT IN ('expired', 'invalid')
+  AND NOT (${paymentMethods.expYear} IS NOT NULL
+    AND ${paymentMethods.expMonth} IS NOT NULL
+    AND (make_timestamptz(${paymentMethods.expYear}, ${paymentMethods.expMonth}, 1, 0, 0, 0, 'UTC') + interval '1 month') <= now())`;
+
+/**
+ * `payment_method_expiring`: the card's last instant (end of its printed month, UTC) falls in
+ * the next ninety days. The (year, month) bounds are implied by the two exact tests; they let
+ * `payment_methods_expiry_idx` find the window's cards (1.8 s under load → 0.1 ms).
+ */
+const ym = (t: SQL) =>
+  sql`(extract(year from ${t} AT TIME ZONE 'UTC')::int, extract(month from ${t} AT TIME ZONE 'UTC')::int)`;
+const cardLastInstant = sql`(make_timestamptz(${paymentMethods.expYear}, ${paymentMethods.expMonth}, 1, 0, 0, 0, 'UTC') + interval '1 month' - interval '1 microsecond')`;
+export const cardExpiringSoon = sql`${paymentMethods.expYear} IS NOT NULL
+  AND ${paymentMethods.expMonth} IS NOT NULL
+  AND (${paymentMethods.expYear}, ${paymentMethods.expMonth}) >= ${ym(sql`now()`)}
+  AND (${paymentMethods.expYear}, ${paymentMethods.expMonth}) <= ${ym(sql`(now() + interval '90 days')`)}
+  AND ${cardLastInstant} >= now()
+  AND ${cardLastInstant} <= now() + interval '90 days'`;
+
+/**
+ * `cannot_be_charged=true` as the customer ids it matches, when at most `TOTAL_CAP`. As
+ * per-customer EXISTS checks, the planner guessed a few thousand renewing subscriptions where
+ * a large business has hundreds of thousands, and probed payment methods once per customer:
+ * 42 s for one list under load (scale test 2026-12-03). One set difference reads each side
+ * once. Same rows as the condition above; past the cap the condition is kept.
+ * `apiStatusIsActiveSql` lets the planner see ~all of them and hash-join customers: 1.24M
+ * blocks per call down to 74k (2026-12-09, 300,000 subscriptions).
+ */
+async function cannotBeChargedIds(tx: Tx, businessId: string): Promise<SQL | null> {
+  const rows = (await tx.execute(sql`
+    SELECT ${subscriptions.customerId} AS id FROM ${subscriptions}
+      JOIN ${customers} ON ${customers.id} = ${subscriptions.customerId}
+      WHERE ${subscriptions.businessId} = ${businessId} AND ${chargesAgain}
+    EXCEPT
+    SELECT ${paymentMethods.customerId} FROM ${paymentMethods}
+      WHERE ${paymentMethods.businessId} = ${businessId} AND ${methodWorks}
+    LIMIT ${TOTAL_CAP + 1}`)) as unknown as Array<{ id: string }>;
+  if (rows.length > TOTAL_CAP) return null;
+  return rows.length
+    ? inArray(
+        customers.id,
+        rows.map((r) => r.id),
+      )
+    : sql`false`;
+}
+
 const VIRTUAL_FILTERS: Record<string, VirtualFilter> = {
   subscription_status: {
     kind: "enum",
@@ -808,7 +954,7 @@ const VIRTUAL_FILTERS: Record<string, VirtualFilter> = {
       if (op !== "is") return undefined;
       const pays = sql`EXISTS (SELECT 1 FROM ${subscriptions}
         WHERE ${subscriptions.customerId} = ${customers.id}
-          AND ${apiStatusSql} = 'active'
+          AND ${apiStatusIsActiveSql}
           AND ${notDeleted()}
           AND ${subscriptions.mrr} > 0)`;
       return v === "true" ? pays : sql`NOT ${pays}`;
@@ -825,19 +971,10 @@ const VIRTUAL_FILTERS: Record<string, VirtualFilter> = {
     kind: "bool",
     condition: (op, v) => {
       if (op !== "is") return undefined;
-      const expires = sql`(make_timestamptz(${paymentMethods.expYear}, ${paymentMethods.expMonth}, 1, 0, 0, 0, 'UTC') + interval '1 month')`;
       const stuck = sql`(EXISTS (SELECT 1 FROM ${subscriptions}
-          WHERE ${subscriptions.customerId} = ${customers.id}
-            AND ${apiStatusSql} = 'active'
-            AND ${notDeleted()}
-            AND ${subscriptions.mrr} > 0
-            AND coalesce(${subscriptions.autoCollection}, ${customers.autoCollection}) = 'on')
+          WHERE ${subscriptions.customerId} = ${customers.id} AND ${chargesAgain})
         AND NOT EXISTS (SELECT 1 FROM ${paymentMethods}
-          WHERE ${paymentMethods.customerId} = ${customers.id}
-            AND ${paymentMethods.status} NOT IN ('expired', 'invalid')
-            AND NOT (${paymentMethods.expYear} IS NOT NULL
-              AND ${paymentMethods.expMonth} IS NOT NULL
-              AND ${expires} <= now())))`;
+          WHERE ${paymentMethods.customerId} = ${customers.id} AND ${methodWorks}))`;
       return v === "true" ? stuck : sql`NOT ${stuck}`;
     },
   },
@@ -845,13 +982,8 @@ const VIRTUAL_FILTERS: Record<string, VirtualFilter> = {
     kind: "bool",
     condition: (op, v) => {
       if (op !== "is") return undefined;
-      const expires = sql`(make_timestamptz(${paymentMethods.expYear}, ${paymentMethods.expMonth}, 1, 0, 0, 0, 'UTC') + interval '1 month' - interval '1 microsecond')`;
       const held = sql`EXISTS (SELECT 1 FROM ${paymentMethods}
-        WHERE ${paymentMethods.customerId} = ${customers.id}
-          AND ${paymentMethods.expYear} IS NOT NULL
-          AND ${paymentMethods.expMonth} IS NOT NULL
-          AND ${expires} >= now()
-          AND ${expires} <= now() + interval '90 days')`;
+        WHERE ${paymentMethods.customerId} = ${customers.id} AND ${cardExpiringSoon})`;
       return v === "true" ? held : sql`NOT ${held}`;
     },
   },
@@ -1018,50 +1150,94 @@ export interface CustomerListFilters {
  * expressions, same order, same zone.
  */
 /**
- * A substring search as the ids it matches, when there are at most `TOTAL_CAP` of them.
+ * The six searched fields as one text, exactly as the business-scoped trigram index stores it
+ * (migration 0582). Literals, not parameters: Postgres matches an index expression by its shape.
+ * The separator keeps a term from matching across two fields.
+ */
+const customerSearchText = sql`(coalesce(${customers.publicId}, '') || E'\\x1f' || coalesce(${customers.email}, '') || E'\\x1f' || coalesce(${customers.firstName}, '') || E'\\x1f' || coalesce(${customers.lastName}, '') || E'\\x1f' || coalesce(${customers.company}, '') || E'\\x1f' || coalesce(${customers.phone}, ''))`;
+
+/** Substring search over the six fields, in the one shape the business-scoped index serves. */
+function customerSearch(search?: string): SQL | undefined {
+  if (!search) return undefined;
+  // A term holding the separator could match across fields; it keeps the per-column form.
+  if (search.includes("\x1f")) {
+    return searchCondition(
+      [
+        customers.publicId,
+        customers.email,
+        customers.firstName,
+        customers.lastName,
+        customers.company,
+        customers.phone,
+      ],
+      search,
+    );
+  }
+  return sql`${customerSearchText} ILIKE ${`%${search}%`}`;
+}
+
+/**
+ * A substring search as the ids it matches under every other filter, when there are at most
+ * `TOTAL_CAP` of them, plus how many it found (capped), so the list total needs no second pass.
  *
- * Left as six `ILIKE`s beside a newest-first `LIMIT`, the planner walks the created-at index
+ * Left as an `ILIKE` beside a newest-first `LIMIT`, the planner walks the created-at index
  * hoping to fill a page early; a term matching ten of a million customers then reads the whole
  * business (37 s under load, D4). Resolved first through the trigram index, the page sorts only
  * the matches. A term matching more keeps the plain condition, where that walk is cheap.
  */
-async function narrowSearch(tx: Tx, businessId: string, search: SQL): Promise<SQL> {
+async function narrowSearch(
+  tx: Tx,
+  businessId: string,
+  conds: SQL[],
+  search: SQL,
+  term: string,
+): Promise<{ cond: SQL; matched: number }> {
   // A prepared statement switches to a generic plan after five runs, and a generic plan cannot
   // see the pattern, so it gives up the trigram index for a full scan (23 s under load, D4).
   await tx.execute(sql`set local plan_cache_mode = force_custom_plan`);
-  const hits = await tx
-    .select({ id: customers.id })
-    .from(customers)
-    .where(and(eq(customers.businessId, businessId), search))
-    .limit(TOTAL_CAP + 1);
-  if (hits.length > TOTAL_CAP) return search;
-  return hits.length
+  // Under RLS the ILIKE cannot be an index condition (it is not leakproof), so the trigram
+  // match runs in `app_customer_search_ids` (0591), scoped to this organization. Up to
+  // TOTAL_CAP candidates are then filtered here; more than that, and the plain path decides.
+  const candidates = term.includes("\x1f")
+    ? null
+    : ((await tx.execute(
+        sql`select id from app_customer_search_ids(${businessId}::uuid, ${`%${term}%`}, ${TOTAL_CAP + 1}) as m(id)`,
+      )) as unknown as Array<{ id: string }>);
+  let hits: Array<{ id: string }> = [];
+  if (!candidates || candidates.length > 0) {
+    const narrowed =
+      candidates && candidates.length <= TOTAL_CAP
+        ? [
+            inArray(
+              customers.id,
+              candidates.map((c) => c.id),
+            ),
+          ]
+        : [];
+    hits = await tx
+      .select({ id: customers.id })
+      .from(customers)
+      .where(and(...conds, ...narrowed, search))
+      .limit(TOTAL_CAP + 1);
+  }
+  if (hits.length > TOTAL_CAP) return { cond: search, matched: hits.length };
+  const cond = hits.length
     ? inArray(
         customers.id,
         hits.map((h) => h.id),
       )
     : sql`false`;
+  return { cond, matched: hits.length };
 }
 
 async function customerFilterConditions(
   tx: Tx,
   businessId: string,
   f: CustomerListFilters,
+  searched?: { matched?: number },
 ): Promise<SQL[]> {
   const conds: SQL[] = [eq(customers.businessId, businessId)];
   if (!f.includeArchived) conds.push(eq(customers.active, true));
-  const search = searchCondition(
-    [
-      customers.publicId,
-      customers.email,
-      customers.firstName,
-      customers.lastName,
-      customers.company,
-      customers.phone,
-    ],
-    f.search,
-  );
-  if (search) conds.push(await narrowSearch(tx, businessId, search));
   // Date filters bucket by the BUSINESS day, not the UTC day (business-tz.ts).
   const tz = await businessTimezone(tx, businessId);
   // `cf_*` specs go through the SAME call and the same zone, so a custom field of a
@@ -1080,9 +1256,23 @@ async function customerFilterConditions(
   for (const filter of f.filters ?? []) {
     const virtual = VIRTUAL_FILTERS[filter.field];
     if (!virtual) continue;
+    if (filter.field === "cannot_be_charged" && filter.op === "is" && filter.value === "true") {
+      const ids = await cannotBeChargedIds(tx, businessId);
+      if (ids) {
+        conds.push(ids);
+        continue;
+      }
+    }
     // `tz` matters only to a `date`-kind virtual field; the enum/bool ones ignore it.
     const c = virtual.condition(filter.op, filter.value, tz);
     if (c) conds.push(c);
+  }
+  // Last, so the ids it resolves already pass every other filter and their count is the total.
+  const search = customerSearch(f.search);
+  if (search) {
+    const narrowed = await narrowSearch(tx, businessId, conds, search, f.search!);
+    conds.push(narrowed.cond);
+    if (searched) searched.matched = narrowed.matched;
   }
   return conds;
 }
@@ -1158,12 +1348,16 @@ export async function listCustomersPage(
   const keyset = sortField === "created_at";
 
   return withTenant(organizationId, async (tx) => {
-    const conds = await customerFilterConditions(tx, businessId, f);
+    const searched: { matched?: number } = {};
+    const conds = await customerFilterConditions(tx, businessId, f, searched);
 
-    // The total covers the filtered set, before the cursor narrows it.
+    // The total covers the filtered set, before the cursor narrows it. A search has already
+    // counted it, capped as `cappedTotal` caps, so only an exact-total request counts again.
     const filterWhere = and(...conds)!;
     let total: number | null = null;
-    if (!f.startingAfter) {
+    if (!f.startingAfter && searched.matched !== undefined && !exactTotalsRequested()) {
+      total = searched.matched;
+    } else if (!f.startingAfter) {
       total = await cappedTotal(
         tx,
         tx
@@ -1509,6 +1703,34 @@ export async function getCustomerByPublicId(
       .where(and(eq(customers.businessId, businessId), eq(customers.publicId, customerPublicId)))
       .limit(1);
     return c ?? null;
+  });
+}
+
+/**
+ * Internal ids for several public ids in one read, in the order asked (repeats kept).
+ * Ids with no customer are skipped, as `getCustomerByPublicId` returning null would be.
+ */
+export async function getCustomerIdsByPublicIds(
+  organizationId: string,
+  businessId: string,
+  customerPublicIds: readonly string[],
+): Promise<string[]> {
+  if (customerPublicIds.length === 0) return [];
+  const rows = await withTenant(organizationId, (tx) =>
+    tx
+      .select({ id: customers.id, publicId: customers.publicId })
+      .from(customers)
+      .where(
+        and(
+          eq(customers.businessId, businessId),
+          inArray(customers.publicId, [...new Set(customerPublicIds)]),
+        ),
+      ),
+  );
+  const byPublicId = new Map(rows.map((r) => [r.publicId, r.id]));
+  return customerPublicIds.flatMap((pid) => {
+    const id = byPublicId.get(pid);
+    return id ? [id] : [];
   });
 }
 

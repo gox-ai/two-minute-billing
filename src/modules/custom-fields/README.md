@@ -93,3 +93,4 @@ string|number|boolean|date|enum, `enum_options`, `required`, `is_pii`, `show_in_
   customer/subscription; validate/coerce write-path; `cf_*` in customer/subscription API +
   business-settings UI; `verify:custom-fields`.
 - **2026-08-19** — Module logger adopted (`createLogger`): failure paths that previously swallowed their error now log it with the execution's `traceId`. Lines also reach Google Cloud Logging when `CLOUD_LOGGING=TRUE` (`src/platform/cloud-logging.ts`).
+- **2026-12-06** — `validateAndCoerce` reads definitions once per import run (`runMemo`); `createDefinition` / `updateDefinition` drop that memo so the run sees its own writes. Outside a run, every call reads.

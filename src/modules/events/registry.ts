@@ -85,6 +85,12 @@ export const EVENT_TYPES = [
   "subscription_resumed",
   "subscription_resumption_scheduled",
   "subscription_reactivated",
+  // The customer took an offer in the portal cancel flow instead of cancelling.
+  "subscription_retention_offer_accepted",
+  // A win-back offer was shown to a customer who cancelled or whose subscription ended.
+  "subscription_winback_offer_shown",
+  // The customer claimed a win-back offer: the cancel was undone with the coupon, or the restart was paid.
+  "subscription_winback_offer_claimed",
   // Soft delete. Distinct from `subscription_canceled`: nothing ended, nothing was
   // credited and no term closed — the subscription simply stopped being visible, and an
   // integrator holding a mirror of it should drop the row rather than mark it churned.

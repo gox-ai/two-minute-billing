@@ -10,7 +10,8 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { config } from "@/platform/config";
 import { isBot } from "@/modules/storefront-analytics/user-agent";
 
-export type TokenKind = "o" | "c";
+/** `o` open, `c` click, `u` unsubscribe from offers. */
+export type TokenKind = "o" | "c" | "u";
 
 const key = () =>
   createHmac("sha256", config.API_KEY_SECRET).update("tmbilling:email-engagement:v1").digest();

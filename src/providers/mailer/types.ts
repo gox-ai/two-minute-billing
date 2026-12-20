@@ -31,6 +31,8 @@ export interface OutboundEmail {
    * did not arrive, because nothing tells the merchant it went out incomplete.
    */
   attachments?: MailAttachment[];
+  /** Extra headers, e.g. `List-Unsubscribe` on an offer email. */
+  headers?: Record<string, string>;
 }
 
 export interface MailAttachment {

@@ -54,6 +54,7 @@ from `payments/settlement`.
   stale-pending sweep or an operator reconcile, which credit it then.
 
 ## Changelog
+- **2026-12-14** — `topUpWallet({ carriedOver: true })`: a balance a migration carries over is not a new free grant, so the grant limit does not apply.
 - **2026-10-28** — A top-up's pending payment writes `payments.method_type` from the charged method.
 - **2026-07-31** — Dashboard fully migrated off this module for *display*. The inline "Wallet
   top-up" form and its `promotional + excess` balance line are gone; credits are managed from the

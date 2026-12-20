@@ -645,6 +645,159 @@ ok(
     404,
 );
 
+// ── Follow-up questions and the cancellation feedback ───────────────────────
+const staffApi = (method: "GET" | "POST" | "PATCH", path: string, payload?: object) =>
+  app.inject({
+    method,
+    url: `/v1/businesses/${biz.publicId}${path}`,
+    headers: {
+      authorization: `Bearer ${org.secret}`,
+      ...(method !== "GET" ? { "idempotency-key": crypto.randomUUID() } : {}),
+    },
+    ...(payload ? { payload } : {}),
+  });
+const qs = [
+  { key: "switched_to", label: "Which product did you switch to?", kind: "text", required: true },
+  { key: "tried_support", label: "Did you contact support first?", kind: "yes_no", required: true },
+  { key: "extra", label: "Anything else?", kind: "text", required: false },
+];
+const mkReason = await staffApi("POST", "/reason_codes", {
+  applies_to: "subscription_cancellation",
+  code: "left_for_other",
+  label: "I switched",
+  category: "competitor",
+  questions: qs,
+});
+ok(
+  "questions round-trip: create returns them",
+  mkReason.statusCode === 201 && JSON.stringify(body(mkReason).questions) === JSON.stringify(qs),
+);
+const rsnId = body(mkReason).id as string;
+const rsnList = body(await staffApi("GET", "/reason_codes?applies_to=subscription_cancellation"));
+ok(
+  "questions round-trip: list returns them",
+  JSON.stringify(rsnList.data[0].questions) === JSON.stringify(qs),
+);
+ok(
+  "4 questions → 400",
+  (
+    await staffApi("POST", "/reason_codes", {
+      applies_to: "subscription_cancellation",
+      code: "too_many",
+      label: "Too many",
+      questions: [...qs, { key: "d", label: "D", kind: "text", required: false }],
+    })
+  ).statusCode === 400,
+);
+ok(
+  "a repeated key → 400",
+  (
+    await staffApi("PATCH", `/reason_codes/${rsnId}`, {
+      questions: [qs[0], { ...qs[1], key: "switched_to" }],
+    })
+  ).statusCode === 400,
+);
+ok(
+  "a bad key → 400",
+  (
+    await staffApi("PATCH", `/reason_codes/${rsnId}`, {
+      questions: [{ ...qs[0], key: "Bad Key" }],
+    })
+  ).statusCode === 400,
+);
+const refundQ = await staffApi("POST", "/reason_codes", {
+  applies_to: "refund",
+  code: "dup_charge",
+  label: "Duplicate charge",
+  questions: [qs[0]],
+});
+ok(
+  "a refund reason with questions → 400 with a message",
+  refundQ.statusCode === 400 && /cancellation reason/i.test(body(refundQ).error?.message ?? ""),
+);
+
+await setConfig({ allow_cancel_subscription: true, cancel_timing: "end_of_term" });
+const q1 = await buyer("ret-q1@example.com");
+const qFlow = (await flow(q1)).reasons as Array<{ code: string; questions: unknown[] }>;
+ok(
+  "the portal flow lists the questions of the reason",
+  JSON.stringify(qFlow.find((r) => r.code === "left_for_other")?.questions) === JSON.stringify(qs),
+);
+ok(
+  "a missing required answer → 400, and nothing cancels",
+  (await cancel(q1, { reason_code: "left_for_other", answers: { switched_to: "Acme Pay" } }))
+    .statusCode === 400 && (await subRow(q1.sub)).status !== "cancelled",
+);
+ok(
+  "a yes_no answer other than yes or no → 400",
+  (
+    await cancel(q1, {
+      reason_code: "left_for_other",
+      answers: { switched_to: "Acme Pay", tried_support: "maybe" },
+    })
+  ).statusCode === 400,
+);
+const longText = "x".repeat(1500);
+const qDone = await cancel(q1, {
+  reason_code: "left_for_other",
+  competitor: "Other Product",
+  offers_shown: false,
+  answers: {
+    switched_to: `  ${longText}  `,
+    tried_support: "YES",
+    unknown_key: "dropped",
+  },
+});
+ok("cancel with valid answers → 200", qDone.statusCode === 200);
+const qEvent = (await events(q1.customerId)).find((x) => x.kind === "cancelled");
+const stored = (qEvent?.answers ?? []) as Array<{
+  key: string;
+  label: string;
+  kind: string;
+  answer: string;
+}>;
+ok(
+  "the cancelled event keeps the answers with label and kind; unknown key dropped, text capped, yes_no lowercased",
+  stored.length === 2 &&
+    stored[0]?.key === "switched_to" &&
+    stored[0]?.label === qs[0]!.label &&
+    stored[0]?.kind === "text" &&
+    stored[0]?.answer.length === 1000 &&
+    stored[1]?.key === "tried_support" &&
+    stored[1]?.answer === "yes" &&
+    !stored.some((a) => a.key === "unknown_key"),
+);
+// The label is a snapshot: renaming the question later does not change the record.
+await staffApi("PATCH", `/reason_codes/${rsnId}`, {
+  questions: [{ ...qs[0], label: "Renamed", required: false }],
+});
+const fb = await staffApi("GET", `/subscriptions/${q1.sub}/cancellation_feedback`);
+const fbBody = body(fb);
+ok(
+  "cancellation_feedback returns the reason, competitor and answers",
+  fb.statusCode === 200 &&
+    fbBody.object === "cancellation_feedback" &&
+    fbBody.subscription === q1.sub &&
+    fbBody.reason_code === "left_for_other" &&
+    fbBody.competitor === "Other Product" &&
+    fbBody.answers?.length === 2 &&
+    fbBody.answers[0].label === qs[0]!.label &&
+    fbBody.offers_shown === false &&
+    typeof fbBody.cancelled_at === "string",
+);
+const q2 = await buyer("ret-q2@example.com");
+ok(
+  "cancellation_feedback with no cancel → 404",
+  (await staffApi("GET", `/subscriptions/${q2.sub}/cancellation_feedback`)).statusCode === 404,
+);
+// The current question is now one optional text: an answer to the old ones is dropped.
+const q3 = await cancel(q2, { reason_code: "left_for_other", answers: { tried_support: "no" } });
+ok(
+  "answers are checked against the CURRENT questions (a removed question no longer blocks)",
+  q3.statusCode === 200 &&
+    ((await events(q2.customerId)).find((x) => x.kind === "cancelled")?.answers ?? null) === null,
+);
+
 console.log(`\n${pass} passed, ${fail} failed`);
 await app.close();
 await closeDb();

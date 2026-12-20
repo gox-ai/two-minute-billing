@@ -20,14 +20,18 @@ import {
   GENERIC_HOLD_AFTER,
   HELD_GRACE_DAYS,
   INVOICE_OPTIONS,
+  LATE_PAYMENT_HELP,
+  LATE_PAYMENT_OPTIONS,
   SUBSCRIPTION_HELP,
   SUBSCRIPTION_OPTIONS,
+  UNDOABLE_END_ACTIONS,
   finalActionsLine,
   listDays,
   plainLine,
   unheldLine,
   type FinalInvoice,
   type FinalSubscription,
+  type LatePayment,
 } from "./copy";
 
 export interface DunningDefaults {
@@ -37,6 +41,7 @@ export interface DunningDefaults {
   periodDays: number | null;
   finalInvoice: FinalInvoice;
   finalSubscription: FinalSubscription;
+  onLatePayment: LatePayment;
   /** Per payment method retry days; empty = the main schedule. */
   methodDays: Record<"card" | "bank_debit" | "offline", number[]>;
   /** Smart mode's adaptive cadences, resolved. */
@@ -82,6 +87,7 @@ export function DunningFields({ d, policy = false }: { d: DunningDefaults; polic
   );
   const [inv, setInv] = useDefaultState<string>(d.finalInvoice);
   const [sub, setSub] = useDefaultState<string>(d.finalSubscription);
+  const [late, setLate] = useDefaultState<string>(d.onLatePayment);
   const [fundsMode, setFundsMode] = useDefaultState<string>(
     d.cadence.fundsGapDays == null ? "paydays" : "days",
   );
@@ -536,6 +542,27 @@ export function DunningFields({ d, policy = false }: { d: DunningDefaults; polic
             </>
           }
         />
+        {UNDOABLE_END_ACTIONS.includes(sub as FinalSubscription) ? (
+          <SettingRow
+            label="When an unpaid invoice is paid later"
+            htmlFor="on_late_payment"
+            help="What happens to the end action when the customer pays the invoice after dunning ended."
+            placement="end"
+            control={
+              <SelectAnswer
+                name="on_late_payment"
+                ariaLabel="When an unpaid invoice is paid later"
+                value={late}
+                onValueChange={setLate}
+                options={LATE_PAYMENT_OPTIONS}
+              />
+            }
+            consequence={LATE_PAYMENT_HELP[late as LatePayment]}
+          />
+        ) : (
+          // Hidden row: keep the stored choice on save.
+          <input type="hidden" name="on_late_payment" value={late} />
+        )}
       </SettingsCard>
 
       <SettingsCard title="Which invoices get dunning">

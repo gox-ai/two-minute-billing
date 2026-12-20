@@ -1,7 +1,7 @@
 // Pure presentation helpers — no server-only imports, so client components can
 // use them without pulling node:crypto (lib/api) into the browser bundle.
 
-import { currencyExponent, toMajor } from "./money";
+import { currencyExponent, moneyLocale, toMajor } from "./money";
 import { plural } from "./labels";
 
 /**
@@ -186,6 +186,7 @@ export function isQuantityBased(model?: string | null): boolean {
  */
 export {
   currencyExponent,
+  moneyLocale,
   minorPerMajor,
   toMinor,
   toMajor,
@@ -197,7 +198,7 @@ export {
 export function money(minor: number | null, currency: string): string {
   if (minor == null) return "—";
   try {
-    return new Intl.NumberFormat("en", { style: "currency", currency }).format(
+    return new Intl.NumberFormat(moneyLocale(currency), { style: "currency", currency }).format(
       toMajor(minor, currency),
     );
   } catch {
@@ -228,11 +229,13 @@ export function couponDurationLabel(
 /**
  * Compact money for dashboard headlines: 4957000 USD → `$49.57K`,
  * 190000000 → `$1.90M`. Amounts under 1,000 keep their full form (`$277.12`).
+ * INR uses lakh and crore (`₹2.50L`, `₹5.00Cr`) and never K: under ₹1,00,000 it is in full.
  */
 export function moneyCompact(minor: number | null, currency: string): string {
   if (minor == null) return "—";
+  if (isInrUnderLakh(minor, currency)) return money(minor, currency);
   try {
-    return new Intl.NumberFormat("en", {
+    return new Intl.NumberFormat(moneyLocale(currency), {
       style: "currency",
       currency,
       notation: "compact",
@@ -242,6 +245,11 @@ export function moneyCompact(minor: number | null, currency: string): string {
   } catch {
     return money(minor, currency);
   }
+}
+
+/** True for an INR amount under ₹1,00,000, which no compact form shortens. */
+export function isInrUnderLakh(minor: number, currency: string): boolean {
+  return currency.toUpperCase() === "INR" && Math.abs(toMajor(minor, currency)) < 1e5;
 }
 
 /** Compact count for chart axes / headlines: 49600 → `49.6k`. */

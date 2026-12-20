@@ -1,5 +1,5 @@
 ---
-title: "Custom Fields"
+title: "Custom Fields API"
 description: "Your own fields on our records, defined per business so each book keeps its own vocabulary."
 seo:
   title: "Custom Fields API reference"

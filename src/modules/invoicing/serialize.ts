@@ -1,6 +1,7 @@
 import { fixed12FromNumeric, formatFixed12 } from "@/platform/fixed";
 import { eq } from "drizzle-orm";
 import type { Tx } from "@/platform/db";
+import { requestMemo } from "@/platform/request-memo";
 import {
   invoices,
   invoiceLineItems,
@@ -584,11 +585,14 @@ export async function loadInvoiceSnapshot(
   // The webhook payload must carry the SAME period_end the REST read does — a consumer
   // reconciling an `invoice.generated` event against `GET /v1/invoices/:id` would
   // otherwise see the boundary move by a second.
-  const [biz] = await tx
-    .select({ anchorGranularity: businesses.anchorGranularity, timezone: businesses.timezone })
-    .from(businesses)
-    .where(eq(businesses.id, row.inv.businessId))
-    .limit(1);
+  const businessId = row.inv.businessId;
+  const [biz] = await requestMemo(`business-term:${businessId}`, () =>
+    tx
+      .select({ anchorGranularity: businesses.anchorGranularity, timezone: businesses.timezone })
+      .from(businesses)
+      .where(eq(businesses.id, businessId))
+      .limit(1),
+  );
   // Same reason as `biz` above: the webhook payload must carry the same discount
   // attribution the REST read does, or a consumer reconciling `invoice.generated`
   // against `GET /v1/invoices/:id` sees a subtotal it cannot reproduce in one and can

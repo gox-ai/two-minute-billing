@@ -15,9 +15,9 @@ import { dirname, join } from "node:path";
 import { parse } from "dotenv";
 
 /**
- * Every runtimeConfig key in nuxt.config.ts as its env name. NUXT_PUBLIC_EDITION and
- * NUXT_PUBLIC_GA_ID are left out on purpose: the build bakes them into the pages (one edition,
- * one gtag script), so the server must not change them.
+ * Every runtimeConfig key in nuxt.config.ts as its env name. NUXT_PUBLIC_EDITION,
+ * NUXT_PUBLIC_GA_ID and NUXT_PUBLIC_CLARITY_ID are left out on purpose: the build bakes them into
+ * the pages (one edition, one tag script), so the server must not change them.
  */
 export const DOCS_ROOT_ENV_KEYS = [
   "NUXT_PRICING_API_URL",

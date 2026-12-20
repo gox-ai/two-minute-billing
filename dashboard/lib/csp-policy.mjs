@@ -263,25 +263,17 @@ export const GATEWAY_FRAME_HOSTS = [
 ];
 
 /**
- * `'unsafe-inline'` in `script-src` is a Next.js requirement, not a choice (`'unsafe-eval'`
- * only in development and on the storefront, see `buildCsp`) — the framework inlines its bootstrap and hydration payload, and a nonce
- * scheme needs middleware that rewrites every response. Stated plainly rather than
- * left for a reader to infer: this policy's value is in `connect-src`, `object-src`,
- * `base-uri`, `form-action` and `frame-ancestors`, NOT in `script-src`.
- *
- * That is still most of the value. SR-2026-008 Finding 7 makes the case: the cheapest
- * and most effective directive against an injection is the one that stops the payload
- * phoning home, because exfiltration is the step every data-theft chain needs and the
- * one an attacker cannot work around. A policy that blocks nothing else but pins
- * `connect-src` to our own API is already worth shipping.
- *
- * Tightening `script-src` properly means nonce middleware, and that is a separate
- * change with its own failure modes.
+ * Operator routes get a per-response nonce from proxy.ts (`'strict-dynamic'`, no
+ * `'unsafe-inline'`): Next reads it from the request's CSP header and stamps its own scripts, and
+ * our inline scripts take it from `x-nonce`. The storefront still allows inline script: gateway
+ * SDKs there are not proven without it. On every route the policy's other value stays in
+ * `connect-src`, `object-src`, `base-uri`, `form-action` and `frame-ancestors`.
  */
 /**
  * A live 3DS challenge (Adyen Web, Square) frames the card issuer's ACS page and posts its
- * form from OUR document. Every issuer runs its own ACS host, so storefront routes allow any
- * https host in these two directives. connect-src stays an allow-list there too, so script
+ * form from OUR document. Every issuer runs its own ACS host, so checkout and the portal (the
+ * routes that take a payment, ISSUER_PREFIXES) allow any https host in these two directives;
+ * `/buy` and `/pricing` do not. connect-src stays an allow-list there too, so script
  * still cannot send data to an unlisted host. The operator dashboard keeps the strict policy.
  */
 export const STOREFRONT_ISSUER_SOURCES = "https:";
@@ -305,45 +297,58 @@ export const STOREFRONT_PATHS = [
 
 const hosts = (first, rest) => [...first, ...rest].join(" ");
 
-/** @param {{ storefront: boolean, frameAncestor?: string | null }} opts */
-export const buildCsp = ({ storefront, frameAncestor = null }) => {
+/** Sign-up pages load GA4 (`components/signup-analytics.tsx`); no other route loads Google's tag. */
+export const ANALYTICS_PREFIXES = ["/signup"];
+/** Storefront routes that can run a live 3DS challenge, and so frame or post to any issuer host. */
+export const ISSUER_PREFIXES = ["/checkout", "/portal"];
+/** The storefront: its policy comes from next.config (or `storefront()` in proxy.ts). */
+export const STOREFRONT_PREFIXES = ["/checkout", "/portal", "/buy", "/pricing"];
+
+/** @param {string} pathname @param {string[]} prefixes */
+export const under = (pathname, prefixes) =>
+  prefixes.some((p) => pathname === p || pathname.startsWith(p + "/"));
+
+/**
+ * @param {{ storefront: boolean, frameAncestor?: string | null, nonce?: string | null,
+ *   analytics?: boolean, issuer?: boolean }} opts
+ *
+ * `nonce` (operator routes, set per response by proxy.ts): scripts run only with the nonce or
+ * when a nonced script loads them (`'strict-dynamic'`), so injected HTML cannot run script.
+ * The storefront keeps `'unsafe-inline'`: gateway SDKs there are not proven without it.
+ * `analytics` adds Google's tag hosts (sign-up only); `issuer` adds any https host to
+ * frame-src and form-action (3DS on checkout and portal only). Pentest C-M2.
+ */
+export const buildCsp = ({
+  storefront,
+  frameAncestor = null,
+  nonce = null,
+  analytics = false,
+  issuer = false,
+}) => {
   const gw = (list) => (storefront ? list : []);
-  // Next needs eval only in development (fast refresh). The storefront keeps it for the gateway
-  // SDKs, which are not all proven without it; the operator dashboard drops it in production.
+  const ga = (list) => (analytics ? list : []);
+  const iss = issuer ? [STOREFRONT_ISSUER_SOURCES] : [];
   const evalSrc = storefront || process.env.NODE_ENV !== "production" ? " 'unsafe-eval'" : "";
+  const scriptBase = nonce
+    ? `'self' 'nonce-${nonce}' 'strict-dynamic'${evalSrc}`
+    : `'self' 'unsafe-inline'${evalSrc}`;
   return [
     "default-src 'self'",
-    `script-src 'self' 'unsafe-inline'${evalSrc} ${hosts(gw(GATEWAY_SCRIPT_HOSTS), [TURNSTILE_HOST, GSI_HOST, GA_SCRIPT_HOST])}`,
-    // Tailwind ships a stylesheet, but Next also inlines critical CSS.
+    `script-src ${scriptBase} ${hosts(gw(GATEWAY_SCRIPT_HOSTS), [TURNSTILE_HOST, GSI_HOST, ...ga([GA_SCRIPT_HOST])])}`,
     `style-src 'self' 'unsafe-inline' ${hosts(gw(GATEWAY_STYLE_HOSTS), [GSI_HOST])}`,
-    // Merchant logos are arbitrary https URLs supplied per business; `data:` covers
-    // inlined icons.
     "img-src 'self' https: data: blob:",
     `font-src ${hosts(["'self'", "data:"], gw(GATEWAY_FONT_HOSTS))}`,
-    `connect-src 'self' ${hosts(gw(GATEWAY_CONNECT_HOSTS), [TURNSTILE_HOST, GSI_HOST, ...GA_CONNECT_HOSTS])}`,
-    `frame-src 'self' ${hosts(gw(GATEWAY_FRAME_HOSTS), [TURNSTILE_HOST, GSI_HOST, ...gw([STOREFRONT_ISSUER_SOURCES])])}`,
+    `connect-src 'self' ${hosts(gw(GATEWAY_CONNECT_HOSTS), [TURNSTILE_HOST, GSI_HOST, ...ga(GA_CONNECT_HOSTS)])}`,
+    `frame-src 'self' ${hosts(gw(GATEWAY_FRAME_HOSTS), [TURNSTILE_HOST, GSI_HOST, ...iss])}`,
     "object-src 'none'",
-    // BOTH reporting directives (audit M6). `report-uri` is deprecated and still the only one
-    // some browsers implement; `report-to` is current and needs the Reporting-Endpoints header
-    // below. Naming one would silently collect nothing on half the fleet, and the whole point of
-    // the report-only phase is learning the host list.
     "report-uri /api/csp-report",
     "report-to csp-endpoint",
     "base-uri 'self'",
-    // Every form on both surfaces posts to a Next server action on this origin, except a
-    // gateway's signed `form_post` (GATEWAY_FORM_HOSTS, storefront only). This is the directive
-    // that stops an injected form from posting a buyer's card details or an operator's
-    // credentials somewhere else.
-    ["form-action 'self'", ...gw(GATEWAY_FORM_HOSTS), ...gw([STOREFRONT_ISSUER_SOURCES])].join(" "),
-    // 'none' everywhere, with `X-Frame-Options: DENY` beside it for older browsers. The one
-    // exception is a storefront page whose session names an `embed_origin` that is still on
-    // its business's list: `proxy.ts` sends this same policy with that one origin. A browser
-    // that applies `frame-ancestors` ignores X-Frame-Options, so DENY stays on that response.
+    ["form-action 'self'", ...gw(GATEWAY_FORM_HOSTS), ...iss].join(" "),
     `frame-ancestors ${frameAncestor ?? "'none'"}`,
   ].join("; ");
 };
 
-/** `CSP_REPORT_ONLY=TRUE` is the escape hatch; see the note in `next.config.mjs`. */
 export const cspHeaderNameFor = () =>
   process.env.CSP_REPORT_ONLY === "TRUE"
     ? "Content-Security-Policy-Report-Only"

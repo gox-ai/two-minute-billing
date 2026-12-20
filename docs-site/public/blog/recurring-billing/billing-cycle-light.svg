@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540" role="img" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" text-anchor="middle">
+  <title>After checkout and the first payment, renewals and receipts repeat until cancellation or the end of a fixed term.</title>
+  <rect x=".5" y=".5" width="959" height="539" rx="16" fill="#ffffff" stroke="#e1e2f8"/>
+  <g fill="#ececfb" stroke="#4e4eda" stroke-opacity=".28" stroke-width="1.5">
+    <rect x="30" y="42" width="272" height="176" rx="16"/>
+    <rect x="344" y="42" width="272" height="176" rx="16"/>
+    <rect x="658" y="42" width="272" height="176" rx="16"/>
+    <rect x="344" y="322" width="272" height="176" rx="16"/>
+    <rect x="30" y="322" width="272" height="176" rx="16"/>
+  </g>
+  <g fill="none" stroke="#4e4eda" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M303 130H338m-9-9 9 9-9 9M617 130H652m-9-9 9 9-9 9"/>
+    <path d="M748 219v13q0 38-38 38H518q-38 0-38 38v8m-9-9 9 9 9-9"/>
+    <path d="M617 410h95a128 128 0 0 0 128-128v-58m-9 9 9-9 9 9"/>
+    <path d="M343 410H308m9-9-9 9 9 9"/>
+  </g>
+  <g fill="#0b1220" font-size="24" font-weight="700">
+    <text x="166" y="104">Checkout</text>
+    <text x="480" y="104">First payment</text>
+    <text x="794" y="82" fill="#0893a6">Renewal</text>
+    <text x="480" y="384">After payment</text>
+    <text x="166" y="373" font-size="22">Cancellation or
+      <tspan x="166" dy="28">end of a fixed term</tspan>
+    </text>
+  </g>
+  <g fill="#5b6475" font-size="18">
+    <text x="166" y="142">Customer consent and
+      <tspan x="166" dy="26">a saved payment method</tspan>
+    </text>
+    <text x="480" y="142">On the start date,
+      <tspan x="480" dy="26">after any free trial</tspan>
+    </text>
+    <text x="794" y="117">Amount calculated
+      <tspan x="794" dy="25">Invoice created</tspan>
+      <tspan x="794" dy="25">Charge to saved card</tspan>
+      <tspan x="794" dy="25">or bank account</tspan>
+    </text>
+    <text x="480" y="422">Receipt sent and
+      <tspan x="480" dy="26">next renewal scheduled</tspan>
+    </text>
+    <text x="166" y="439">No further charges</text>
+  </g>
+</svg>

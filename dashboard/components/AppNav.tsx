@@ -21,6 +21,7 @@ import { useDashboardMode } from "@/components/mode-provider";
 import { useNavCollapse } from "@/components/nav-collapse";
 import { NAV_FOCUS, RailTip } from "@/components/rail-tip";
 import { navCountsAction, type NavCounts } from "@/app/(dashboard)/nav-counts-action";
+import { NAV_COUNTS_EVENT } from "@/lib/nav-counts-event";
 import type { BillingModelId } from "@/lib/billing-models";
 
 export interface BizPerms {
@@ -152,6 +153,13 @@ const isGroup = isBizNavGroup;
  */
 function useNavCounts(biz: string, path: string): NavCounts | undefined {
   const [state, setState] = React.useState<{ biz: string; counts: NavCounts } | null>(null);
+  // A change that moves a count without a navigation (hiding Get started) asks for a re-read.
+  const [tick, setTick] = React.useState(0);
+  React.useEffect(() => {
+    const again = () => setTick((n) => n + 1);
+    window.addEventListener(NAV_COUNTS_EVENT, again);
+    return () => window.removeEventListener(NAV_COUNTS_EVENT, again);
+  }, []);
   React.useEffect(() => {
     let live = true;
     navCountsAction(biz).then(
@@ -163,7 +171,7 @@ function useNavCounts(biz: string, path: string): NavCounts | undefined {
     return () => {
       live = false;
     };
-  }, [biz, path]);
+  }, [biz, path, tick]);
   // A reading for another business is never shown, not even for one render.
   return state?.biz === biz ? state.counts : undefined;
 }
@@ -243,6 +251,7 @@ function BizSideNav({
                   active={activeLeaf(e)}
                   badge={e.badge}
                   badgeTone={e.badgeTone}
+                  badgeLabel={e.badgeLabel}
                 />
               ),
             )}
@@ -353,6 +362,7 @@ function NavLink({
   nested,
   badge,
   badgeTone,
+  badgeLabel,
 }: {
   href: string;
   label: string;
@@ -361,6 +371,7 @@ function NavLink({
   nested?: boolean;
   badge?: number;
   badgeTone?: "attention" | "news";
+  badgeLabel?: string;
 }) {
   return (
     <RailTip label={label}>
@@ -390,7 +401,11 @@ function NavLink({
           accessible name with it — see the rail block in globals.css. */}
         <span className="nav-label">{label}</span>
         {badge ? (
-          <NavBadge count={badge} tone={badgeTone} label={`${badge} ${label} needing attention`} />
+          <NavBadge
+            count={badge}
+            tone={badgeTone}
+            label={badgeLabel ?? `${badge} ${label} needing attention`}
+          />
         ) : null}
         <LinkPending />
       </Link>

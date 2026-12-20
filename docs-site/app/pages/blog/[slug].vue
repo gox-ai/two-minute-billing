@@ -6,6 +6,7 @@
  */
 import BlogChip from "~/components/blog/BlogChip.vue";
 import BlogCover from "~/components/blog/BlogCover.vue";
+import MkCopy from "~/components/marketing/MkCopy.vue";
 import MkCta from "~/components/marketing/MkCta.vue";
 
 definePageMeta({ layout: "marketing", header: false, footer: false });
@@ -57,16 +58,6 @@ onMounted(() => {
 onBeforeUnmount(() => window.removeEventListener("scroll", spy));
 
 const site = String(useSiteConfig().url ?? "").replace(/\/+$/, "");
-const copied = ref(false);
-async function copyLink() {
-  try {
-    await navigator.clipboard.writeText(`${site}${p.path}`);
-    copied.value = true;
-    setTimeout(() => (copied.value = false), 2000);
-  } catch {
-    // No clipboard permission: the address bar still has the link.
-  }
-}
 
 useMarketingSeo({
   card: p.prebuilt,
@@ -120,16 +111,11 @@ useBlogFeedLink();
             </UBadge>
           </div>
           <h1 class="blog-title mt-4 text-highlighted">{{ p.title }}</h1>
-          <p class="mt-4.5 text-lg leading-relaxed text-pretty text-muted sm:text-[1.1875rem]">
-            {{ p.description }}
-          </p>
-          <div class="mt-5.5 flex flex-wrap gap-x-4.5 gap-y-1.5 text-sm text-dimmed">
-            <span class="font-semibold text-toned">{{ BLOG_AUTHOR }}</span>
-            <span
-              >Published <time :datetime="p.date">{{ blogDate(p.date) }}</time></span
-            >
-            <span v-if="p.updated">
-              Updated <time :datetime="p.updated">{{ blogDate(p.updated) }}</time>
+          <div class="mt-4.5 flex flex-wrap gap-x-4.5 gap-y-1.5 text-sm text-dimmed">
+            <!-- Last-updated only, never a published date (owner, 2026-12-16). -->
+            <span>
+              Updated
+              <time :datetime="p.updated ?? p.date">{{ blogDate(p.updated ?? p.date) }}</time>
             </span>
             <span>{{ p.readingTime }} min read</span>
           </div>
@@ -158,7 +144,9 @@ useBlogFeedLink();
             <h2 id="sources" class="mt-10 text-lg font-semibold! text-highlighted">Sources</h2>
             <ol class="mt-2.5 list-decimal space-y-1 ps-5 text-sm leading-relaxed text-muted">
               <li v-for="s in p.sources" :key="s.url">
-                <a :href="s.url" class="font-medium text-primary hover:underline">{{ s.title }}</a
+                <a :href="s.url" class="font-medium text-primary underline underline-offset-2">{{
+                  s.title
+                }}</a
                 >, checked <time :datetime="s.checked">{{ blogDate(s.checked) }}</time>
               </li>
             </ol>
@@ -188,9 +176,13 @@ useBlogFeedLink();
             </ul>
           </template>
           <div class="mt-6 flex gap-2">
-            <UButton color="neutral" variant="outline" size="sm" @click="copyLink">
-              {{ copied ? "Link copied." : "Copy link" }}
-            </UButton>
+            <MkCopy :source="() => `${site}${p.path}`">
+              <template #default="{ copied, copy }">
+                <UButton color="neutral" variant="outline" size="sm" @click="copy">
+                  {{ copied ? "Link copied." : "Copy link" }}
+                </UButton>
+              </template>
+            </MkCopy>
             <UButton
               :href="`${p.path}.md`"
               external
@@ -227,12 +219,7 @@ useBlogFeedLink();
       </UContainer>
     </section>
 
-    <MkCta
-      :title="cta.title"
-      :description="cta.description"
-      :shot="cta.shot"
-      :secondary="{ label: 'Talk to us', to: '/contact' }"
-    />
+    <MkCta :title="cta.title" :description="cta.description" :shot="cta.shot" />
   </div>
 </template>
 

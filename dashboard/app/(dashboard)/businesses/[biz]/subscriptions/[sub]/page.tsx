@@ -46,7 +46,7 @@ import { requirePermission, allows } from "@/lib/session";
 import { PageHeader } from "@/components/page-header";
 import { PaymentMethodRow } from "@/components/payments/payment-method-row";
 import { StatusChip, Chip, IdChip } from "@/components/patterns/chip";
-import { plural, quantityLabel } from "@/lib/labels";
+import { brandLabel, plural, quantityLabel } from "@/lib/labels";
 import { RailLink } from "@/components/patterns/action-rail";
 import {
   Facts,
@@ -1297,13 +1297,23 @@ export default async function SubscriptionDetail({
                     ),
                     configRow(
                       "Auto collection",
-                      <AutoCollectionInline
-                        biz={biz}
-                        sub={subId}
-                        value={sub.auto_collection ?? customer?.auto_collection ?? null}
-                        overridden={sub.auto_collection != null}
-                        canEdit={isManager}
-                      />,
+                      <div className="flex flex-col gap-1">
+                        <AutoCollectionInline
+                          biz={biz}
+                          sub={subId}
+                          value={sub.auto_collection ?? customer?.auto_collection ?? null}
+                          overridden={sub.auto_collection != null}
+                          canEdit={isManager}
+                        />
+                        {sub.autopay_unavailable_brand ? (
+                          <span className="text-xs text-muted-foreground">
+                            Off because the customer paid with a card that cannot pay automatically
+                            ({brandLabel(sub.autopay_unavailable_brand)}). They pay each invoice. It
+                            turns on again when they add a payment method that can pay
+                            automatically.
+                          </span>
+                        ) : null}
+                      </div>,
                     ),
                     // Counts cycles AFTER the current one: 0 = this term is the last,
                     // null renews forever.

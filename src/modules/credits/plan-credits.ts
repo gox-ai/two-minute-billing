@@ -57,6 +57,8 @@ interface PlanCycleInput {
   periodEnd: Date;
   /** The period's own invoice, written earlier in this transaction. */
   invoiceId?: string;
+  /** The caller already holds `lockCustomerBalances` in this transaction. */
+  customerLocked?: boolean;
 }
 
 async function perCycleItems(tx: Tx, subscriptionId: string) {
@@ -81,8 +83,11 @@ export async function applyPlanCredits(
   tx: Tx,
   input: PlanCycleInput,
 ): Promise<{ granted: number; rolled: number; expired: number }> {
-  const settled = await settlePlanCycles(tx, input);
-  const { granted } = await grantPlanCycle(tx, input);
+  if (!input.customerLocked) await lockCustomerBalances(tx, input.subscription.customerId);
+  // Settling writes no items, so one read serves both steps.
+  const items = await perCycleItems(tx, input.subscription.id);
+  const settled = await settlePlanCycles(tx, { ...input, customerLocked: true }, items);
+  const { granted } = await grantPlanCycle(tx, input, items);
   return { granted, ...settled };
 }
 
@@ -94,11 +99,12 @@ export async function applyPlanCredits(
 export async function settlePlanCycles(
   tx: Tx,
   input: Omit<PlanCycleInput, "invoiceId">,
+  items?: Awaited<ReturnType<typeof perCycleItems>>,
 ): Promise<{ rolled: number; expired: number }> {
   const out = { rolled: 0, expired: 0 };
   // The customer lock before the grant rows (the one lock order of the credit paths).
-  await lockCustomerBalances(tx, input.subscription.customerId);
-  for (const it of await perCycleItems(tx, input.subscription.id)) {
+  if (!input.customerLocked) await lockCustomerBalances(tx, input.subscription.customerId);
+  for (const it of items ?? (await perCycleItems(tx, input.subscription.id))) {
     const gc = it.gc;
     const due = await tx
       .select()
@@ -192,13 +198,17 @@ export async function settlePlanCycles(
  * Step 3: grant the new cycle (amount × item quantity), effective for the period. With
  * `grant_when: invoice_paid` and `invoiceId`, it waits for that invoice to be paid.
  */
-export async function grantPlanCycle(tx: Tx, input: PlanCycleInput): Promise<{ granted: number }> {
+export async function grantPlanCycle(
+  tx: Tx,
+  input: PlanCycleInput,
+  items?: Awaited<ReturnType<typeof perCycleItems>>,
+): Promise<{ granted: number }> {
   const held =
     !!input.invoiceId &&
     readResetSettings(await loadBillingRulesRow(input.organizationId, input.businessId, tx))
       .planCredits.grantWhen === "invoice_paid";
   let granted = 0;
-  for (const it of await perCycleItems(tx, input.subscription.id)) {
+  for (const it of items ?? (await perCycleItems(tx, input.subscription.id))) {
     const gc = it.gc;
     const ref = cycleRef(it.itemId, input.periodStart);
     const [done] = await tx

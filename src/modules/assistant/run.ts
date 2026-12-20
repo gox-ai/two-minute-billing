@@ -47,6 +47,7 @@ import {
   ownKeyOf,
   recentDeclines,
   recordUsage,
+  finishTurn,
   serializeMessage,
   capReached,
   type MessageExtras,
@@ -257,6 +258,8 @@ export interface TurnInput {
   userAgent?: string | null;
   signal?: AbortSignal;
   now?: Date;
+  /** The usage row `startTurn` counted: this turn's tokens go there, also on failure. */
+  turnId?: string;
 }
 
 /**
@@ -958,6 +961,8 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<AssistantEvent>
   const guard = new StreamGuard(sourceSnippets);
   const follow = new FollowUpFilter();
   let usage = { input: 0, output: 0 };
+  // Summed per step, so a turn that fails part way still records what it spent.
+  const spent = { input: 0, output: 0 };
   let failed = false;
   let cut = false;
   const callStart = performance.now();
@@ -1019,6 +1024,8 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<AssistantEvent>
       } else if (part.type === "finish-step") {
         const st = timing.steps.at(-1);
         if (st) st.end = performance.now();
+        spent.input += part.usage.inputTokens ?? 0;
+        spent.output += part.usage.outputTokens ?? 0;
       } else if (part.type === "text-delta") {
         text += part.text;
         // The follow-ups line is held back; once source was read, each line passes the guard.
@@ -1048,6 +1055,19 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<AssistantEvent>
     while (queue.length) yield queue.shift()!;
   } catch (e) {
     failed = true;
+    if (input.turnId) {
+      await finishTurn({
+        organizationId: orgId,
+        userId: input.member.userId,
+        turnId: input.turnId,
+        conversationId: input.conversation.id,
+        provider: llm.provider,
+        model: llm.modelId,
+        billedTo: llm.billedTo,
+        inputTokens: spent.input,
+        outputTokens: spent.output,
+      }).catch((err) => log.error(err, { event: "assistant_usage_record_failed" }));
+    }
     while (queue.length) yield queue.shift()!;
     if (input.signal?.aborted) return;
     if (timedOut()) {
@@ -1223,7 +1243,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<AssistantEvent>
       figures: figures.unverified,
     });
   }
-  await recordUsage({
+  const turnUsage = {
     organizationId: orgId,
     userId: input.member.userId,
     conversationId: input.conversation.id,
@@ -1232,7 +1252,10 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<AssistantEvent>
     billedTo: llm.billedTo,
     inputTokens: usage.input,
     outputTokens: usage.output,
-  });
+  };
+  await (input.turnId
+    ? finishTurn({ ...turnUsage, turnId: input.turnId })
+    : recordUsage(turnUsage));
   if (llm.billedTo === "platform") {
     const after = await monthUsage(orgId).catch(() => null);
     const a = after?.allowance;

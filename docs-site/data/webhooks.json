@@ -3,7 +3,7 @@
     "src/modules/events/registry.ts",
     "src/modules/webhooks/outbox.ts"
   ],
-  "event_count": 174,
+  "event_count": 177,
   "family_count": 42,
   "delivery": {
     "success": "Any 2xx response.",
@@ -266,6 +266,21 @@
           "type": "subscription_reactivated",
           "summary": null,
           "internal_note": null
+        },
+        {
+          "type": "subscription_retention_offer_accepted",
+          "summary": "The customer took an offer in the portal cancel flow instead of cancelling. `content.retention` holds the `offer` (`pause`, `downgrade`, `discount` or `contact`), the `reason_code`, the `rule` id that matched (null for the default offers), `by` (`customer` or `staff`: who took the offer), and `mrr_minor` with its `currency`. `content.subscription` holds the `id`, `status` and `resource_version`.",
+          "internal_note": "The customer took an offer in the portal cancel flow instead of cancelling."
+        },
+        {
+          "type": "subscription_winback_offer_shown",
+          "summary": "A win-back offer was shown to a customer who cancelled, or whose subscription ended. `content.winback` holds the `offer` id, the `state` (`in_term`: the plan still runs, `ended`: it ended) and `expires_at`, the last moment the customer can claim it. Sent once per offer shown.",
+          "internal_note": "A win-back offer was shown to a customer who cancelled or whose subscription ended."
+        },
+        {
+          "type": "subscription_winback_offer_claimed",
+          "summary": "The customer claimed a win-back offer. In term, the cancel was undone and the coupon applied; ended, the restart checkout with the coupon was paid. `content.winback` holds the `offer` id, the `state`, the `coupon`, and `mrr_minor` with its `currency`.",
+          "internal_note": "The customer claimed a win-back offer: the cancel was undone with the coupon, or the restart was paid."
         },
         {
           "type": "subscription_deleted",

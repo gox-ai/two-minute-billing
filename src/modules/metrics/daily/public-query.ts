@@ -1741,14 +1741,19 @@ function buildSplit(
     byKey.set(s.dimValue, arr);
   }
 
+  // A stock slice is stored only where it is non-zero, so a period the headline covers and the
+  // slice does not is zero: the slice ended. Read as null, its row total stayed at its last
+  // figure and the rows overshot the headline. The residual below already reads it as zero.
+  const stockZero = (i: number) =>
+    m.kind === "stock" && m.aggregate === "last" && totalSeries[i]?.value != null ? 0 : null;
   const built = [...byKey.entries()].map(([key, cells]) => {
     const collapsed = collapse(m, cells, currency, convert);
-    const points: SeriesPoint[] = periods.map((p) => {
+    const points: SeriesPoint[] = periods.map((p, i) => {
       const cell = collapsed.get(p.end);
       return {
         t: p.end,
         label: p.label,
-        value: ratioValue(m, cell?.value ?? null, cell?.denominator ?? null),
+        value: cell ? ratioValue(m, cell.value ?? null, cell.denominator ?? null) : stockZero(i),
         ...(cell?.denominator != null
           ? { numerator: num(cell?.value ?? null), denominator: num(cell?.denominator ?? null) }
           : {}),
@@ -1842,11 +1847,10 @@ function buildSplit(
 /**
  * Do the rows returned actually add up to the headline?
  *
- * ASKED, NOT ASSUMED. The per-period arithmetic is exact, but a `value_at_end` stock folds
- * each row to ITS OWN last stored value: a slice that ended mid-window contributes that value
- * to its row total and nothing to the window's closing figure, so the row totals can exceed
- * the headline with every row correct. We do not doctor a residual to hide that — the split
- * declares itself non-exhaustive and names why.
+ * ASKED, NOT ASSUMED. A stock row reads zero in a period the headline covers and it does not
+ * (`stockZero`), so a slice that ended mid-window closes at zero and the rows add up. They can
+ * still miss: a period with no headline figure, or a sum split whose rows are folded apart. We
+ * do not doctor a residual to hide that — the split declares itself non-exhaustive and names why.
  */
 function exhaustiveness(
   m: MeasureDef,

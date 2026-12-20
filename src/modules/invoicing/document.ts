@@ -1,7 +1,7 @@
 import type { LineRating } from "@/modules/metering/rating";
 import { sellerTaxIdFor } from "@/modules/tax/settings";
 import { and, eq, inArray } from "drizzle-orm";
-import { currencyExponent } from "@/platform/currency";
+import { currencyExponent, groupWhole } from "@/platform/currency";
 import { fixed12FromNumeric, formatFixed12 } from "@/platform/fixed";
 import { withTenant, type Tx } from "@/platform/db";
 import { createLogger } from "@/platform/logger";
@@ -81,7 +81,7 @@ export function formatMoney(minor: bigint, currency: string): string {
   const abs = neg ? -minor : minor;
   const exp = currencyExponent(currency);
   const scale = 10n ** BigInt(exp);
-  const whole = (abs / scale).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const whole = groupWhole((abs / scale).toString(), currency);
   const sign = neg ? "-" : "";
   if (exp === 0) return `${sign}${currencySymbol(currency)}${whole}`;
   const frac = (abs % scale).toString().padStart(exp, "0");
@@ -103,7 +103,7 @@ export function lineFigures(
 ): { quantity: string; unitPrice: string } {
   const quantity =
     l.quantityDecimal != null
-      ? groupDecimal(formatFixed12(fixed12FromNumeric(l.quantityDecimal)))
+      ? groupDecimal(formatFixed12(fixed12FromNumeric(l.quantityDecimal)), "")
       : String(l.quantity);
   if (l.unitAmountDecimal == null)
     return { quantity, unitPrice: formatMoney(l.unitAmountMinor, currency) };
@@ -115,13 +115,14 @@ export function lineFigures(
   const shown = exp === 0 && !frac ? whole! : `${whole}.${frac.padEnd(exp, "0")}`;
   return {
     quantity,
-    unitPrice: `${neg ? "-" : ""}${currencySymbol(currency)}${groupDecimal(shown)}`,
+    unitPrice: `${neg ? "-" : ""}${currencySymbol(currency)}${groupDecimal(shown, currency)}`,
   };
 }
 
-const groupDecimal = (d: string) => {
+/** Groups the whole part: by `currency`'s rule for a price, in threes for a quantity (""). */
+const groupDecimal = (d: string, currency: string) => {
   const [whole, frac] = d.split(".");
-  const g = whole!.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const g = groupWhole(whole!, currency);
   return frac ? `${g}.${frac}` : g;
 };
 

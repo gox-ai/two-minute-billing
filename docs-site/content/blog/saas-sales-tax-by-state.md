@@ -3,6 +3,7 @@ title: "Sales tax on SaaS: how it works, state by state"
 seoTitle: "Sales tax on SaaS, state by state"
 description: "Which US states tax SaaS, which tax part of it and which do not, with each state's own ruling linked. Plus what changes in California on January 1, 2027."
 date: "2026-11-02"
+updated: "2026-12-12"
 category: Tax
 type: Guide
 draft: false
@@ -52,7 +53,10 @@ sources:
     checked: "2026-11-02"
   - title: "Pennsylvania Department of Revenue, Sales and Use Tax Bulletin 2016-01"
     url: "https://www.pa.gov/content/dam/copapwp-pagov/en/revenue/documents/taxlawpoliciesbulletinsnotices/taxbulletins/sut/documents/st_bulletin_2016-001.pdf"
-    checked: "2026-11-02"
+    checked: "2026-12-12"
+  - title: "Pennsylvania Department of Revenue, Tax on Digital Products"
+    url: "https://www.pa.gov/content/dam/copapwp-pagov/en/revenue/documents/taxtypes/sut/documents/digital_products_tax_qa.pdf"
+    checked: "2026-12-12"
   - title: "Texas Comptroller, Publication 96-259, Data processing services"
     url: "https://comptroller.texas.gov/taxes/publications/96-259.php"
     checked: "2026-11-02"
@@ -64,16 +68,19 @@ sources:
     checked: "2026-11-02"
   - title: "Massachusetts DOR, 830 CMR 64H.1.3, Computer industry services and products"
     url: "https://www.mass.gov/regulations/830-CMR-64h13-computer-industry-services-and-products"
-    checked: "2026-11-02"
+    checked: "2026-12-12"
   - title: "Connecticut DRS, Special Notice 2019(8)"
     url: "https://portal.ct.gov/-/media/drs/publications/pubssn/2019/sn-2019(8).pdf"
     checked: "2026-11-02"
   - title: "Colorado Department of Revenue, Sales and use tax topics: computer software"
     url: "https://tax.colorado.gov/sites/default/files/02.2021_SUTT_Computer%20Software.pdf"
-    checked: "2026-11-02"
+    checked: "2026-12-12"
   - title: "Colorado General Assembly, HB26-1223"
     url: "https://leg.colorado.gov/bills/hb26-1223"
-    checked: "2026-11-02"
+    checked: "2026-12-11"
+  - title: "Colorado General Assembly, HB26-1223, final act"
+    url: "https://leg.colorado.gov/bill_files/116933/download"
+    checked: "2026-12-11"
   - title: "DC Office of Tax and Revenue, Digital goods sales taxability chart"
     url: "https://otr.cfo.dc.gov/page/digital-goods-sales-taxability-chart"
     checked: "2026-11-02"
@@ -139,11 +146,12 @@ sources:
     checked: "2026-11-02"
 ---
 
-Whether you charge sales tax on a SaaS subscription depends on the state your customer is in. Each state decides if SaaS is taxable, and some tax only part of the price or only sales to consumers. California, which does not tax SaaS today, starts on January 1, 2027.
+Whether you charge sales tax on a SaaS subscription depends on the state your customer is in. Each state decides if SaaS is taxable, and some tax only part of the price or only sales to consumers. California and Colorado, which do not tax SaaS at the state level today, start on January 1, 2027.
 
 ::in-short
 - 45 states and the District of Columbia have a statewide sales tax, and each one decides for itself whether SaaS is in it.
 - Some states tax SaaS in full, some tax part of it, and some do not tax it. The table below links each state's own page.
+- California and Colorado start to tax SaaS on January 1, 2027.
 - You collect only in states where you must register. Check that with your tax adviser.
 ::
 
@@ -179,7 +187,7 @@ Some answers rest on a ruling, not a rule. A letter ruling answers one taxpayer'
 | State | SaaS taxable? | Note | Source |
 |---|---|---|---|
 | California | No today. Yes from January 1, 2027 | Digital products, including SaaS, join the tax base (SB 122) | [CDTFA](https://cdtfa.ca.gov/formspubs/l1036.pdf) |
-| Colorado | No (state tax) | Software from an application service provider is not taxed. The guidance covers state-administered tax, not home-rule cities | [Colorado Department of Revenue](https://tax.colorado.gov/sites/default/files/02.2021_SUTT_Computer%20Software.pdf) |
+| Colorado | No today. Yes from January 1, 2027 (state tax) | Today, software from an application service provider is not taxed. From January 1, 2027, HB26-1223 taxes software delivered by any means, including remote access through the internet. Software under an individually negotiated, signed license and software developed for one user stay exempt. The state guidance does not cover home-rule cities | [Colorado Department of Revenue](https://tax.colorado.gov/sites/default/files/02.2021_SUTT_Computer%20Software.pdf); [HB26-1223, final act](https://leg.colorado.gov/bill_files/116933/download) |
 | Connecticut | Partly | 1% when a business buys it for its own use, 6.35% otherwise (from October 1, 2019) | [Connecticut DRS](https://portal.ct.gov/-/media/drs/publications/pubssn/2019/sn-2019(8).pdf) |
 | District of Columbia | Software: Yes. SaaS not named | The chart lists software (canned, prepackaged or customized) as "taxable as data processing services" | [DC Office of Tax and Revenue](https://otr.cfo.dc.gov/page/digital-goods-sales-taxability-chart) |
 | Florida | No (ruling) | The department has ruled the subscriptions it reviewed are not taxable (TAA 16A-014, 2016). Binds only that taxpayer | [Florida Department of Revenue](https://floridarevenue.com/TaxLaw/Documents/16A-014.pdf) |
@@ -189,7 +197,7 @@ Some answers rest on a ruling, not a rule. A letter ruling answers one taxpayer'
 | Kentucky | Yes | "Prewritten computer software access services" are taxable | [Kentucky Department of Revenue](https://revenue.ky.gov/News/Publications/Sales%20Tax%20Newsletters/Sales%20Tax%20Facts%20Winter%202025-2026.pdf) |
 | Maine | No, if the server is out of state | Not taxed when served from an out-of-state server and nothing is downloaded. Taxable on an in-state third-party server (Rule 326) | [Maine Revenue Services](https://www.maine.gov/revenue/sites/maine.gov.revenue/files/inline-files/125c326-2025-188%20(NEW)_accessibility%20update.pdf) |
 | Maryland | Partly | 6% digital product tax includes SaaS. Excluded when bought only for commercial use in an enterprise computer system | [Comptroller of Maryland](https://www.marylandcomptroller.gov/content/dam/mdcomp/tax/legal-publications/tips/business/bustip29.pdf) |
-| Massachusetts | Yes | Taxable prewritten software includes "transfers of rights to use software installed on a remote server" | [Massachusetts DOR](https://www.mass.gov/regulations/830-CMR-64h13-computer-industry-services-and-products) |
+| Massachusetts | Yes | Taxable prewritten software includes "transfers of rights to use software installed on a remote server". A proposed repeal and replacement of this regulation was published on December 4, 2026, and the replacement keeps this rule | [Massachusetts DOR](https://www.mass.gov/regulations/830-CMR-64h13-computer-industry-services-and-products) |
 | Minnesota | No | "Subscriptions to use online-hosted software are not taxable." | [Minnesota Department of Revenue](https://www.revenue.state.mn.us/guide/computer-software-and-digital-products) |
 | Mississippi | Partly | Since July 1, 2023, exempt only when hosted on servers outside Mississippi | [Mississippi DOR](https://www.dor.ms.gov/sites/default/files/notices-technical-bulletins/72-23-12%2520Computer%2520Software%2520DPP%2520Notice%2520.pdf) |
 | Nevada | Electronic delivery: No. SaaS not named | "Products delivered electronically, such as software… are not subject to Nevada Sales or Consumer Use Tax." | [Nevada Department of Taxation](https://tax.nv.gov/faqs/sales-tax-faqs/) |
@@ -197,7 +205,7 @@ Some answers rest on a ruling, not a rule. A letter ruling answers one taxpayer'
 | New York | Yes | Prewritten software is taxable however it is conveyed, including remote access | [New York Tax Department](https://www.tax.ny.gov/pubs_and_bulls/tg_bulletins/st/computer_software.htm) |
 | North Carolina | No | "North Carolina does not impose sales or use tax on software as a service." | [North Carolina DOR](https://www.ncdor.gov/sutb-2026pdf/open) |
 | Oklahoma | No (ruling) | The department has ruled electronically delivered prewritten software exempt (LR-26-012, 2026). Only the requester can rely on it | [Oklahoma Tax Commission](https://oklahoma.gov/content/dam/ok/en/tax/documents/resources/rules-and-policies/letter-rulings/2026/LR-26-012.pdf) |
-| Pennsylvania | Yes | Canned software is taxable however it is accessed, including by subscription (from August 1, 2016). 6% | [Pennsylvania Department of Revenue](https://www.pa.gov/content/dam/copapwp-pagov/en/revenue/documents/taxlawpoliciesbulletinsnotices/taxbulletins/sut/documents/st_bulletin_2016-001.pdf) |
+| Pennsylvania | Yes | Canned software is taxable however it is accessed, including by subscription (from August 1, 2016). 6% | [Pennsylvania Department of Revenue](https://www.pa.gov/content/dam/copapwp-pagov/en/revenue/documents/taxlawpoliciesbulletinsnotices/taxbulletins/sut/documents/st_bulletin_2016-001.pdf); rate: [Tax on Digital Products](https://www.pa.gov/content/dam/copapwp-pagov/en/revenue/documents/taxtypes/sut/documents/digital_products_tax_qa.pdf) |
 | South Carolina | Yes | Taxed as a communications service. A data processing exclusion can apply | [South Carolina DOR](https://www.dor.sc.gov/sites/dor/files/Documents/Policy%20Manuals/Chapter%2017%20-%20Communications.pdf) |
 | Tennessee | Yes | Remotely accessed software is taxable from July 1, 2015, at the 7% state rate plus local tax | [Tennessee Department of Revenue](https://www.tn.gov/content/dam/tn/revenue/documents/notices/sales/sales15-14.pdf) |
 | Texas | Partly | Taxed as a data processing service. 20% of the charge is exempt, so 80% is taxed | [Texas Comptroller](https://comptroller.texas.gov/taxes/publications/96-259.php) |
@@ -206,7 +214,7 @@ Some answers rest on a ruling, not a rule. A letter ruling answers one taxpayer'
 | Washington | Yes | Remote access software is subject to sales and use tax | [Washington DOR](https://dor.wa.gov/forms-publications/publications-subject/tax-topics/digital-products-including-digital-goods) |
 | Wisconsin | Partly | Remotely accessed prewritten software can be a taxable digital good (5%). Not when the provider processes the client's data under its own control | [Wisconsin DOR](https://www.revenue.wi.gov/DOR%20Publications/pb240.pdf) |
 
-We list a state only when its own revenue department or legislature states the rule. Every page was checked on November 2, 2026. We will add more states as we check them.
+We list a state only when its own revenue department or legislature states the rule. Every page was checked on November 2, 2026. Colorado, Pennsylvania and Massachusetts were checked again on December 12, 2026. We will add more states as we check them.
 
 ## What changes in California on January 1, 2027?
 
@@ -229,7 +237,9 @@ Three more points from the same notice:
 
 California is not the first state to make this move. Vermont taxes all prewritten software, including remote access, from July 1, 2024 ([Vermont Department of Taxes](https://tax.vermont.gov/business-and-corp/sales-and-use-tax/prewritten-computer-software)).
 
-Colorado is different. [HB26-1223](https://leg.colorado.gov/bills/hb26-1223), signed on June 4, 2026, repeals the exemption for downloaded software from January 1, 2027. The bill summary does not mention SaaS.
+Colorado starts on the same day. [HB26-1223](https://leg.colorado.gov/bills/hb26-1223), signed on June 4, 2026, makes "all software that is available for repeated sale and license" subject to sales and use tax from January 1, 2027. The act defines computer software as instructions "delivered by any means, including compact disc, download, or remote access through the internet" ([final act](https://leg.colorado.gov/bill_files/116933/download)). Today, Colorado does not tax software provided through an application service provider ([Colorado Department of Revenue](https://tax.colorado.gov/sites/default/files/02.2021_SUTT_Computer%20Software.pdf)). From January 1, 2027, software sold on standard terms and used over the internet is taxable, and that includes SaaS.
+
+Two kinds of software stay exempt in Colorado: software developed for one user, and software under a license that is "individually bargained" and signed by both sides. A standard agreement that every customer accepts, such as website terms, does not count, even if it is signed. The state's guidance "does not apply to sales taxes administered by any home-rule city", so a home-rule city can differ from the state ([Colorado Department of Revenue](https://tax.colorado.gov/sites/default/files/02.2021_SUTT_Computer%20Software.pdf)).
 
 ## Which states have no sales tax?
 
@@ -260,7 +270,7 @@ These figures are dated. Each state can change its threshold, so check the state
 The customer's location decides the rate. It picks the state, and in many states it picks the local rate too. States use different tests for "location":
 
 - **New York:** the local rate follows where the buyer uses the software ([New York Tax Department](https://www.tax.ny.gov/pubs_and_bulls/tg_bulletins/st/computer_software.htm)).
-- **Pennsylvania:** the location of the sale is the customer's billing address ([Pennsylvania Department of Revenue](https://www.pa.gov/content/dam/copapwp-pagov/en/revenue/documents/taxlawpoliciesbulletinsnotices/taxbulletins/sut/documents/st_bulletin_2016-001.pdf)).
+- **Pennsylvania:** the location of the sale is the customer's billing address ([Pennsylvania Department of Revenue, Tax on Digital Products](https://www.pa.gov/content/dam/copapwp-pagov/en/revenue/documents/taxtypes/sut/documents/digital_products_tax_qa.pdf)).
 - **Tennessee:** the software is accessed from Tennessee "if a customer's residential or primary business address is in this state" ([Tennessee Department of Revenue](https://www.tn.gov/content/dam/tn/revenue/documents/notices/sales/sales15-14.pdf)).
 - **California (from 2027):** for local and district tax, the place of sale "is generally the customer's address" ([CDTFA](https://cdtfa.ca.gov/formspubs/l1036.pdf)).
 
@@ -271,7 +281,7 @@ Some states also let a business buyer with users in several states pay tax on a 
 The taxable amount can also differ from the price. In Texas, tax applies to 80% of a data processing charge ([Texas Comptroller](https://comptroller.texas.gov/taxes/publications/96-259.php)). The state rate is 6.25% ([Texas Comptroller](https://comptroller.texas.gov/taxes/publications/94-127.php)). On a $49.00 plan:
 
 - Taxable amount: $49.00 × 80% = $39.20
-- State tax: $39.20 × 6.25% = $2.45
+- State tax: 6.25% of $39.20 = $2.45
 
 Local tax, where it applies, is added on top.
 

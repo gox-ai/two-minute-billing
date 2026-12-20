@@ -22,6 +22,7 @@ import {
 import { systemDb, withTenant, type Tx } from "@/platform/db";
 import { config } from "@/platform/config";
 import { publicId } from "@/platform/ids";
+import { assertPublicUrl, OutboundTargetError } from "@/platform/outbound";
 import { encryptSecret } from "@/platform/secrets";
 import { createLogger } from "@/platform/logger";
 import { effectivePermissions } from "@/modules/auth/permissions";
@@ -513,12 +514,29 @@ export async function listPushSubscriptions(organizationId: string, userId: stri
   return rows.map(serializePush);
 }
 
+/** Browser push services answer on 443 at a public address; refuse anything else (CWE-918). */
+async function assertPushEndpoint(endpoint: string): Promise<void> {
+  const bad = () =>
+    new NotificationError(
+      "endpoint: We cannot use this push address. Enable notifications on this device again.",
+      "invalid",
+    );
+  if (new URL(endpoint).port !== "") throw bad();
+  try {
+    await assertPublicUrl(endpoint);
+  } catch (e) {
+    if (e instanceof OutboundTargetError) throw bad();
+    throw e;
+  }
+}
+
 /**
  * Add this device, or take it over: the endpoint is the browser's, and the person who
  * subscribed last owns it. `systemDb` because the row may belong to another account.
  */
 export async function savePushSubscription(userId: string, raw: unknown) {
   const input = parse(pushSubscriptionInput, raw);
+  await assertPushEndpoint(input.endpoint);
   const [row] = await systemDb
     .insert(pushSubscriptions)
     .values({

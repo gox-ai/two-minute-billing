@@ -1,5 +1,6 @@
 import {
   isStripeCardNotAccepted,
+  isStripeIndiaAmexRefusal,
   normalizeRazorpayDecline,
   normalizeStripeDecline,
   payerDeclineMessage,
@@ -8,6 +9,7 @@ import {
 } from "../../src/providers/decline-codes";
 import {
   CARD_NOT_ACCEPTED,
+  INDIA_AMEX_NOT_ACCEPTED,
   PAYER_CLIENT_REASON,
   PAYER_LEAD,
   PAYER_NEXT_STEP,
@@ -137,7 +139,8 @@ export interface StripeClientError {
 export function stripeClientReason(error: StripeClientError | null | undefined): string | null {
   if (!error) return null;
   if (error.type === "validation_error") return errorText(error);
-  // Refused for the card itself (an India-issued American Express): another card works.
+  // Refused for the card itself: another card works. Named only where Stripe names it.
+  if (isStripeIndiaAmexRefusal(error)) return INDIA_AMEX_NOT_ACCEPTED;
   if (isStripeCardNotAccepted(error)) return CARD_NOT_ACCEPTED;
   // Decline code first, as the Stripe adapter reads it. No category: Stripe.js types a
   // failed 3DS check `invalid_request_error`, which the rules read as our own fault.
@@ -179,6 +182,8 @@ export interface RazorpayClientError {
   source?: string;
   /** Where in the payment it failed, e.g. `payment_authentication`. */
   step?: string;
+  /** The payment that failed, when RazorPay created one. */
+  metadata?: { payment_id?: string; order_id?: string };
 }
 
 /**

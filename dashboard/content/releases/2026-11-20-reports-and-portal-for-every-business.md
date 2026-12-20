@@ -46,8 +46,9 @@ invoice and keep the payment method in the same step.
 
 - **Organization home.** Each business card shows the figure that fits it: MRR, or revenue in
   the last 30 days for a business with orders, usage or credits. The totals show the same MRR,
-  paying customers, churn and trial conversion cards as a business. Revenue of every type shows
-  below them. A business shows "No price" only when it has no price.
+  paying customers, churn and trial conversion cards as a business, and revenue of every type
+  shows below them.
+- **"No price" means no price.** A business shows "No price" only when it has no price.
 - **Business Home.** If a business has subscriptions and other models, the cards for orders,
   usage and credits show under MRR.
 - **Setup steps.** The steps end when the business has any price and any first bill. You can

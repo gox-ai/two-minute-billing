@@ -35,7 +35,9 @@ import { accountHolderName } from "@/lib/names";
 import type { BillingDetailsLike } from "@/lib/stripe-confirm";
 import { clearActiveIntent, setActiveIntent } from "@/lib/buyer-error-report";
 import { RadioGroup, RadioOption } from "@/components/ui/radio-group";
+import { OPTION_LIST, optionRow } from "@/components/ui/option-list";
 import { Landmark } from "lucide-react";
+import { brandLabel } from "@/lib/labels";
 import { PaymentMark, type PaymentMarkKey } from "@/components/brand/payment-mark";
 import { railsForCurrency, type MethodType } from "../../method-choice";
 import { useReportInstrument } from "../../storefront-footer";
@@ -65,6 +67,8 @@ type AddRow = {
   marks: PaymentMarkKey[];
   bank: boolean;
   note: string | null;
+  /** Card brands this row's gateway takes once but cannot save (Razorpay: amex). */
+  noAutopay: string[];
   /** A card form we draw in our page: it opens inside the row, with no second step. */
   formHere: boolean;
 };
@@ -144,7 +148,10 @@ export function AddCard({
   countries,
   early = false,
   setupCurrency,
+  cardsWithoutAutopay = "pay_each_invoice",
 }: {
+  /** What a card in a row's `noAutopay` does at this business: pays each invoice, or is refused. */
+  cardsWithoutAutopay?: "pay_each_invoice" | "refuse";
   /**
    * `storefront_config.payment_form_early`: with details missing, the gateway's form shows
    * with them (Stripe's card fields in deferred mode; another gateway's button, disabled until
@@ -202,6 +209,7 @@ export function AddCard({
           marks: addRowMarks(r.method, g.gateway_key, currency),
           bank: BANK_RAILS.has(r.method),
           note: addRowNote(r.method, g.gateway_key),
+          noAutopay: r.method === "card" ? (g.cards_without_autopay ?? []) : [],
           formHere: r.method === "card" && addRowNote(r.method, g.gateway_key) == null,
         });
       }
@@ -223,6 +231,7 @@ export function AddCard({
           marks: addRowMarks(m, g.gateway_key, currency),
           bank: BANK_RAILS.has(m),
           note: addRowNote(m, g.gateway_key),
+          noAutopay: m === "card" ? (g.cards_without_autopay ?? []) : [],
           formHere: m === "card" && addRowNote(m, g.gateway_key) == null,
         });
       }
@@ -384,8 +393,10 @@ export function AddCard({
      */
     const strandedRail =
       selectedGw?.gateway_key === "razorpay" && activeMethodType === "bank_transfer";
-    // Embedded: every provider page opens in a new tab, opened inside the click for the same reason.
-    const authTab = strandedRail || embedded ? window.open("", "_blank") : null;
+    // Only the bank rail always redirects. An embed's other approvals show their link in the
+    // panel below: a tab opened here for a card form stayed blank and, on a phone, took the
+    // buyer away from the form.
+    const authTab = strandedRail ? window.open("", "_blank") : null;
     setRefusal(null);
     setStarting(true);
     const res = await portalBeginSetupAction(
@@ -528,6 +539,7 @@ export function AddCard({
   ) => {
     const result = await openRazorpayCheckout(descriptor, {
       businessName: me.business.name,
+      logoUrl: me.business.icon_url ?? me.business.logo_url,
       // Rail-aware and honest: this sheet is a VAULT SETUP, and "save this card" is the
       // wrong caption for a UPI Autopay mandate. The string used to be hardcoded in
       // `razorpay-checkout.ts` for every caller, charges included.
@@ -674,10 +686,10 @@ export function AddCard({
     const name = awaitingApproval.provider;
     return (
       <div className="flex flex-col gap-3">
-        <Alert tone="info" title={`Approve with ${name ?? "your provider"} in the new tab`}>
+        <Alert tone="info" title={`Approve with ${name ?? "your provider"} in a new tab`}>
           <p>
-            {name ?? "Your provider"} opens in a new tab. Approve the payment method there. Then
-            return to this page and select Continue after approval.
+            Select Open {name ?? "the approval page"}. It opens in a new tab. Approve the payment
+            method there. Then return to this page and select Continue after approval.
           </p>
         </Alert>
         {awaitingApproval.url ? (
@@ -687,7 +699,7 @@ export function AddCard({
             rel="noopener noreferrer"
             className="self-start text-sm font-medium text-primary hover:underline"
           >
-            {`Open ${name ?? "the approval page"} again`}
+            {`Open ${name ?? "the approval page"}`}
           </a>
         ) : null}
         <div className="flex flex-wrap items-center gap-2">
@@ -821,7 +833,7 @@ export function AddCard({
             setRefusal(null);
           }}
           aria-label="Payment method"
-          className="flex flex-col gap-0 overflow-hidden rounded-xl border"
+          className={OPTION_LIST}
         >
           {methodRows.map((r) => {
             const open = r.key === selectedRow?.key;
@@ -831,12 +843,7 @@ export function AddCard({
               (r.method === "card" || r.method === "upi") &&
               unattendedLimitMinor != null;
             return (
-              <div
-                key={r.key}
-                className={`border-b px-3.5 py-3 transition-colors last:border-b-0 ${
-                  open ? "bg-muted/40 ring-1 ring-primary/50 ring-inset" : "hover:bg-muted/50"
-                }`}
-              >
+              <div key={r.key} className={optionRow(open)}>
                 <RadioOption
                   value={r.key}
                   label={
@@ -854,9 +861,15 @@ export function AddCard({
                     </span>
                   }
                 />
-                {open && (r.note || afa || achText || r.formHere) ? (
+                {open && (r.note || afa || achText || r.formHere || r.noAutopay.length > 0) ? (
                   <div className="mt-3 flex flex-col gap-3 pl-7">
                     {r.note ? <p className="text-xs text-muted-foreground">{r.note}</p> : null}
+                    {r.noAutopay.length > 0 ? (
+                      <CardsWithoutAutopayNote
+                        brands={r.noAutopay}
+                        refused={cardsWithoutAutopay === "refuse"}
+                      />
+                    ) : null}
                     {/* Above ₹15,000 a card or UPI mandate needs the payer's approval on every
                         debit (RBI); a netbanking e-mandate does not. Advice, never a block. */}
                     {afa ? (
@@ -1087,4 +1100,22 @@ function billingFrom(me: PortalMe, form: HTMLFormElement | null): BillingDetails
       ...(get("line1") ? { line1: get("line1") } : {}),
     },
   };
+}
+
+/**
+ * A card brand this gateway cannot save for automatic payments (Razorpay: American Express).
+ * Said before its window opens: the gateway refuses the card there with its own words.
+ */
+function CardsWithoutAutopayNote({ brands, refused }: { brands: string[]; refused: boolean }) {
+  const names = brands.map(brandLabel).join(" and ");
+  return (
+    <div className="flex flex-col gap-1 rounded-xl border bg-muted p-3 text-sm">
+      <p className="font-medium">Paying with {names}?</p>
+      <p className="text-muted-foreground">
+        {refused
+          ? `${names} cards cannot be saved for automatic payments. Use a different card.`
+          : `${names} cards cannot pay automatically. You can pay each invoice with your card in this portal when it is due.`}
+      </p>
+    </div>
+  );
 }

@@ -39,6 +39,13 @@ export const PAYER_NEXT_STEP = {
  */
 export const CARD_NOT_ACCEPTED = "This card cannot be used for this payment. Use a different card.";
 
+/**
+ * Stripe India refused an India-issued American Express card. Only when Stripe's own text says
+ * so (`isStripeIndiaAmexRefusal`): the same refusal shape has other causes.
+ */
+export const INDIA_AMEX_NOT_ACCEPTED =
+  "American Express cards issued in India cannot be used for this payment. Use a different card.";
+
 /** Reasons the storefront gives in place of a gateway's own text. */
 export const PAYER_CLIENT_REASON = {
   authorizationUnfinished: "The authorization did not finish.",
@@ -123,6 +130,7 @@ export const PAYER_CLIENT_TEXTS: readonly string[] = [
   ...Object.values(PAYER_NEXT_STEP),
   ...Object.values(PAYER_CLIENT_REASON),
   CARD_NOT_ACCEPTED,
+  INDIA_AMEX_NOT_ACCEPTED,
   BUYER_GENERIC_REFUSAL,
   BUYER_GENERIC_FIELD_REASON,
   PAYMENT_ALREADY_IN_PROGRESS,

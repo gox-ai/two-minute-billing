@@ -48,9 +48,13 @@ import {
   changeTermEndAction,
   editTrialEndAction,
   applyManualDiscountAction,
+  loadRetentionOffersAction,
+  takeRetentionOfferAction,
 } from "@/app/(dashboard)/businesses/[biz]/subscriptions/actions";
 import { Alert } from "@/components/ui/alert";
-import type { CancelEstimate } from "@/lib/api/subscriptions";
+import type { CancelEstimate, StaffRetentionOffer } from "@/lib/api/subscriptions";
+import { toast } from "sonner";
+import { useRouter } from "next/navigation";
 import { SelectField } from "@/components/ui/select-field";
 import { CheckboxField } from "@/components/ui/checkbox";
 import { useDefaultState } from "@/lib/use-default-state";
@@ -129,6 +133,8 @@ function FooterButtons({
  */
 const CANCEL_REASONS: Array<{ code: string; label: string }> = [
   { code: "pricing_high", label: "Pricing was high" },
+  { code: "switched_competitor", label: "Switched to another product" },
+  { code: "missing_features", label: "Missing features I need" },
   { code: "pausing_will_return", label: "Pausing, will come back" },
   { code: "complicated_to_use", label: "Complicated to use" },
   { code: "product_has_issues", label: "Product has issues" },
@@ -830,6 +836,139 @@ const CREDITS_ON_CANCEL_OPTIONS: MenuOption[] = [
 const thisCallOnly = (what: string, setting: string) =>
   `Applies to this ${what} only. The business setting is "${setting}".`;
 
+function offerText(o: StaffRetentionOffer, currency: string): { title: string; note: string } {
+  if (o.offer === "pause")
+    return {
+      title:
+        o.months == null
+          ? "Pause instead"
+          : `Pause for ${o.customer_chooses ? "up to " : ""}${o.months} month${o.months === 1 ? "" : "s"}`,
+      note: "No payments while paused.",
+    };
+  if (o.offer === "downgrade")
+    return {
+      title: `Switch to ${o.plan}, ${money(o.amount_minor, currency)} ${
+        o.interval_count > 1 ? `every ${o.interval_count} ${o.interval}s` : `every ${o.interval}`
+      }`,
+      note: `${o.starts === "now" ? "Starts now." : "Starts at the next renewal."}${
+        o.includes.length ? ` Includes ${o.includes.join(", ")}.` : ""
+      }`,
+    };
+  if (o.offer === "discount") return { title: o.summary, note: "Applies to the subscription now." };
+  return { title: "Talk to us", note: "The customer gets the contact page." };
+}
+
+/** Offers the customer would get for this reason. Staff can take one for them; cancel stays open. */
+function RetentionOffersSection({
+  biz,
+  sub,
+  reason,
+  onTaken,
+}: {
+  biz: string;
+  sub: string;
+  reason: string;
+  onTaken: () => void;
+}) {
+  const router = useRouter();
+  const [data, setData] = React.useState<Awaited<
+    ReturnType<typeof loadRetentionOffersAction>
+  > | null>(null);
+  const [months, setMonths] = React.useState("1");
+  const [busy, setBusy] = React.useState(false);
+
+  React.useEffect(() => {
+    let live = true;
+    loadRetentionOffersAction(biz, sub, reason)
+      .then((r) => {
+        if (!live) return;
+        setData(r);
+        const p = r?.offers.find((o) => o.offer === "pause");
+        if (p && p.offer === "pause" && p.months) setMonths(String(p.months));
+      })
+      .catch(() => live && setData(null));
+    return () => {
+      live = false;
+    };
+  }, [biz, sub, reason]);
+
+  if (!data || data.offers.length === 0) return null;
+
+  async function take(o: StaffRetentionOffer) {
+    if (busy) return;
+    setBusy(true);
+    const res = await takeRetentionOfferAction(
+      biz,
+      sub,
+      o.offer,
+      o.offer === "pause" && o.customer_chooses ? Number(months) : undefined,
+      reason,
+    );
+    setBusy(false);
+    if (!res.ok) return void toast.error(res.error);
+    if (o.offer === "pause") toast.success("Subscription paused.");
+    else if (o.offer === "downgrade")
+      toast.success(res.starts === "now" ? "Plan changed." : "Plan change scheduled.");
+    else if (o.offer === "discount") toast.success("Discount applied.");
+    else toast.success("Offer recorded.");
+    onTaken();
+    router.refresh();
+  }
+
+  return (
+    <div className="flex flex-col gap-1.5 pb-3">
+      <span className="text-sm font-medium">Offers for this customer</span>
+      <div className="flex flex-col divide-y rounded-xl border bg-card">
+        {data.offers.map((o) => {
+          const t = offerText(o, data.currency);
+          const pauseMax = o.offer === "pause" && o.customer_chooses ? (o.months ?? 1) : 0;
+          return (
+            <div
+              key={o.offer}
+              className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5"
+            >
+              <div className="flex min-w-0 flex-[1_1_14rem] flex-col gap-0.5">
+                <span className="text-sm font-medium">{t.title}</span>
+                <span className="text-xs text-muted-foreground">{t.note}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                {pauseMax > 1 ? (
+                  <SelectField
+                    ariaLabel="Months to pause"
+                    value={months}
+                    onValueChange={setMonths}
+                    options={Array.from({ length: pauseMax }, (_, i) => ({
+                      value: String(i + 1),
+                      label: `${i + 1} month${i === 0 ? "" : "s"}`,
+                    }))}
+                  />
+                ) : null}
+                {o.offer === "contact" ? (
+                  <Button asChild type="button" size="sm" variant="outline">
+                    <a href={o.url} target="_blank" rel="noopener noreferrer">
+                      Open contact page
+                    </a>
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => take(o)}
+                  >
+                    {o.offer === "pause" ? "Pause" : o.offer === "downgrade" ? "Switch" : "Apply"}
+                  </Button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function CancelSubscriptionDialog({
   biz,
   sub,
@@ -1070,6 +1209,12 @@ export function CancelSubscriptionDialog({
 
             {/* The body scrolls; the header and the footer stay. */}
             <div className="-mx-6 min-h-0 flex-1 space-y-1 overflow-y-auto px-6">
+              <RetentionOffersSection
+                biz={biz}
+                sub={sub}
+                reason={reasonCode}
+                onTaken={() => setOpen(false)}
+              />
               <div>
                 <CancelRow label="When do you want to cancel the subscription?">
                   <InlineMenu

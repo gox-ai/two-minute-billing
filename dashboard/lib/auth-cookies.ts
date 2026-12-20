@@ -53,6 +53,9 @@ export const GOOGLE_STATE_COOKIE = "tmb_oauth_state";
  */
 export const GOOGLE_NONCE_COOKIE = "tmb_onetap_nonce";
 
+/** The invite link a Google sign-in started from (`/invite/google`), read by the callback. */
+export const GOOGLE_INVITE_COOKIE = "tmb_google_invite";
+
 /**
  * Where the visitor was headed, held across the Google round trip.
  *

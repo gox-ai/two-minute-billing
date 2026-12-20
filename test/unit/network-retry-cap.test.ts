@@ -6,6 +6,7 @@ import {
   NETWORK_RETRY_CAP,
 } from "@/modules/subscriptions/dunning-schedule";
 import { NETWORK_RETRY_CAP as DASHBOARD_CAP } from "../../dashboard/lib/dunning-caps";
+import { describeRazorpayToken } from "@/providers/razorpay";
 
 const base = {
   dunningStatus: null,
@@ -38,6 +39,17 @@ describe("NPCI presentation cap", () => {
       1, 2, 3, 4, 5, 6, 7, 8,
     ]);
     expect(capRetryDaysForRail([1, 2], "upi")).toEqual([1, 2]);
+  });
+
+  it("a card known to be foreign is uncapped; unknown and Indian stay capped", () => {
+    expect(networkRetryCap("card", null, false)).toBeNull();
+    expect(networkRetryCap("card", null, null)).toBe(2);
+    expect(networkRetryCap("card", null, true)).toBe(2);
+    expect(networkRetryCap("card", "IN", false)).toBeNull();
+    // The flag is about cards only: a UPI mandate keeps its NPCI cap.
+    expect(networkRetryCap("upi", null, false)).toBe(3);
+    expect(capRetryDaysForRail([1, 2, 3, 4, 5], "card", null, false)).toEqual([1, 2, 3, 4, 5]);
+    expect(capRetryDaysForRail([1, 2, 3, 4, 5], "card", null, null)).toEqual([1, 2]);
   });
 
   it("a UPI mandate exhausts after the third retry even with eight configured", () => {
@@ -83,5 +95,22 @@ describe("NPCI presentation cap", () => {
     // A settings screen quoting a cap the engine does not enforce is worse than one
     // that says nothing, so the two are pinned together here.
     expect(DASHBOARD_CAP).toEqual(NETWORK_RETRY_CAP);
+  });
+});
+
+describe("RazorPay card origin", () => {
+  const card = (c: Record<string, unknown>) =>
+    describeRazorpayToken({ id: "token_XXXXXXXXXXXX01", method: "card", card: c } as never);
+
+  it("an issuing-bank code means an Indian card", () => {
+    expect(card({ network: "Visa", issuer: "HDFC", international: false }).issuedInIndia).toBe(
+      true,
+    );
+  });
+  it("no issuing-bank code means a foreign card", () => {
+    expect(card({ network: "MasterCard", international: true }).issuedInIndia).toBe(false);
+  });
+  it("a token without card details says nothing", () => {
+    expect(card({ network: "MasterCard" }).issuedInIndia).toBeUndefined();
   });
 });

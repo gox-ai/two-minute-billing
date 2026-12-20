@@ -3,4 +3,6 @@
 export interface FaqItem {
   label: string;
   content: string;
+  /** Words of `content` the FAQ box shows as a link; the answer text stays the same. */
+  link?: { text: string; to: string };
 }

@@ -17,14 +17,25 @@
  *
  *   pnpm verify:metric-revenue-all
  */
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { closeDb, withTenant } from "@/platform/db";
 import { createOrganization, createBusiness } from "@/modules/tenancy/service";
 import { createCustomer } from "@/modules/customers/service";
 import { createPrice, createProduct } from "@/modules/catalog/service";
 import { assertRegistryImplemented, computeMetricPeriod } from "@/modules/metrics/daily/compute";
 import { MEASURES, measureById, ratioValue } from "@/modules/metrics/daily/measures";
-import { customers, invoiceLineItems, invoices, payments } from "@db/schema";
+import { computeRevenueMeasures } from "@/modules/metrics/daily/revenue-measures";
+import { computeInvoiceMeasures } from "@/modules/metrics/daily/invoice-measures";
+import { computeRevenueTotals } from "@/modules/metrics/daily/revenue-totals";
+import type { MetricDailyRow } from "@/modules/metrics/daily/write";
+import {
+  creditNotes,
+  customers,
+  invoiceBilledRevenue,
+  invoiceLineItems,
+  invoices,
+  payments,
+} from "@db/schema";
 
 const checks: Array<[string, boolean]> = [];
 const ok = (n: string, c: boolean) => checks.push([n, c]);
@@ -144,6 +155,22 @@ for (let i = 1; i <= 11; i++) {
 }
 const xJune = await invoice(x.id, "2026-06-20", "recurring", 9999);
 await pay(x.id, xJune, "2026-06-21", 9999);
+// Voided: out of every figure. A July credit note leaves June alone.
+await invoice(b.id, "2026-06-22", "one_time", 800, { status: "voided" });
+await withTenant(orgId, (tx) =>
+  tx.insert(creditNotes).values({
+    ...ids,
+    customerId: a.id,
+    invoiceId: aJune,
+    publicId: `cn_revall_${++seq}_${stamp}`,
+    creditMethod: "balance",
+    kind: "adjustment",
+    status: "adjusted",
+    totalMinor: 1000n,
+    currency: "USD",
+    createdAt: at("2026-07-05"),
+  }),
+);
 
 let paired = true;
 try {
@@ -212,6 +239,110 @@ ok(
   "day grain: the lifetime ratio is not written by the non-additive pass",
   !day.some((r) => r.measure === "customer_revenue_lifetime"),
 );
+
+// ── The stored fast paths equal the full computation ────────────────────────────────────
+// Reference: every billed, reportable invoice's revenue computed from its lines, no store.
+async function reference(from: Date, to: Date): Promise<string[]> {
+  return withTenant(orgId, async (tx) => {
+    const docs = (await tx.execute(sql`
+      select i.id, i.customer_id::text as customer, upper(i.currency) as currency, i.created_at
+      from invoices i
+      where i.business_id = ${bizId} and i.status in ('posted', 'payment_due', 'not_paid', 'paid')
+        and i.created_at < ${to.toISOString()}::timestamptz
+        and not exists (select 1 from customers c where c.id = i.customer_id and c.exclude_from_reporting)
+    `)) as unknown as Array<{ id: string; customer: string; currency: string; created_at: string }>;
+    const v = await computeRevenueTotals(
+      tx,
+      docs.map((d) => d.id),
+    );
+    const prevFrom = from.getTime() - (to.getTime() - from.getTime());
+    const by = new Map<string, { life: bigint; ever: Set<string>; pair: Map<string, bigint[]> }>();
+    for (const d of docs) {
+      const a = by.get(d.currency) ?? { life: 0n, ever: new Set(), pair: new Map() };
+      by.set(d.currency, a);
+      a.life += v.get(d.id)!;
+      a.ever.add(d.customer);
+      const t = new Date(d.created_at).getTime();
+      if (t < prevFrom) continue;
+      const p = a.pair.get(d.customer) ?? [0n, 0n];
+      p[t >= from.getTime() ? 1 : 0]! += v.get(d.id)!;
+      a.pair.set(d.customer, p);
+    }
+    const out: string[] = [];
+    for (const [cur, a] of by) {
+      out.push(`customer_revenue_lifetime|${cur}|${a.life}|${a.ever.size}`);
+      let opening = 0n;
+      let retained = 0n;
+      const now = [...a.pair.values()].map((p) => p[1]!).filter((x) => x !== 0n);
+      for (const [p, n] of a.pair.values()) {
+        if (p! <= 0n) continue;
+        opening += p!;
+        retained += n!;
+      }
+      out.push(`revenue_retention_all|${cur}|${retained}|${opening}`);
+      const sorted = now.sort((x, y) => (y > x ? 1 : y < x ? -1 : 0));
+      const top = sorted.slice(0, 10).reduce((s, x) => s + x, 0n);
+      out.push(`revenue_top10_share|${cur}|${top}|${now.reduce((s, x) => s + x, 0n)}`);
+    }
+    return out.sort();
+  });
+}
+const keyOf = (r: MetricDailyRow) => `${r.measure}|${r.currency}|${r.value}|${r.denominator ?? ""}`;
+const revenueNow = (from: Date, to: Date) =>
+  withTenant(orgId, async (tx) =>
+    (await computeRevenueMeasures({ tx, businessId: bizId, from, toExclusive: to }))
+      .filter((r) => r.measure !== "paying_customers_all")
+      .map(keyOf)
+      .sort(),
+  );
+const PER_GRAIN = new Set(["billed_customers", "revenue_per_customer"]);
+const invoicePair = (from: Date, to: Date) =>
+  withTenant(orgId, async (tx) => {
+    const args = { tx, businessId: bizId, from, toExclusive: to, now: NOW };
+    const full = (await computeInvoiceMeasures(args)).filter((r) => PER_GRAIN.has(r.measure));
+    const fast = await computeInvoiceMeasures({ ...args, perGrainOnly: true });
+    return [full.map(keyOf).sort().join(","), fast.map(keyOf).sort().join(",")] as const;
+  });
+const windows: Array<[string, Date, Date]> = [
+  ["June", at("2026-06-01"), at("2026-07-01")],
+  ["July (credit note)", at("2026-07-01"), at("2026-08-01")],
+  ["10 June", at("2026-06-10"), at("2026-06-11")],
+  ["12 months", at("2025-08-01"), at("2026-08-01")],
+];
+async function equivalence(label: string) {
+  for (const [name, from, to] of windows) {
+    const [want, got] = [await reference(from, to), await revenueNow(from, to)];
+    ok(
+      `${label}: revenue family over ${name} equals the per-invoice computation`,
+      want.join(",") === got.join(","),
+    );
+    if (want.join(",") !== got.join(",")) console.log({ want, got });
+    const [full, fast] = await invoicePair(from, to);
+    ok(
+      `${label}: billed customers and revenue per customer over ${name}: fast = full`,
+      full === fast,
+    );
+    if (full !== fast) console.log({ full, fast });
+  }
+}
+await withTenant(orgId, (tx) =>
+  tx.delete(invoiceBilledRevenue).where(eq(invoiceBilledRevenue.businessId, bizId)),
+);
+await equivalence("empty store");
+const stored = await withTenant(orgId, (tx) =>
+  tx.select().from(invoiceBilledRevenue).where(eq(invoiceBilledRevenue.businessId, bizId)),
+);
+ok(
+  "store: one row per billed, reportable invoice (18); voided, pending and excluded have none",
+  stored.length === 18,
+);
+await equivalence("filled store");
+// Status and exclusion are read at query time: a stored value never outlives them.
+await withTenant(orgId, async (tx) => {
+  await tx.update(invoices).set({ status: "voided" }).where(eq(invoices.id, cJune));
+  await tx.update(customers).set({ excludeFromReporting: true }).where(eq(customers.id, d.id));
+});
+await equivalence("after a void and an exclusion");
 
 let failed = 0;
 for (const [name, pass] of checks) {

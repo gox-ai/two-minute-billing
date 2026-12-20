@@ -6,8 +6,10 @@ tags: Payments, India, Customers
 summary: The mandate ceiling is set where the gateway reads it, and a customer's credit stays visible after cancellation.
 ---
 
+India card mandates register the right amount, and a customer's credit stays visible after a cancellation.
+
 - **The India card-mandate ceiling is set on the intent**, which is where the gateway reads it — so
-  the amount a mandate is authorised for is the amount that gets registered, and the same card gets
+  the amount a mandate is authorized for is the amount that gets registered, and the same card gets
   the same answer every time.
 - **Credit stays visible after a cancellation.** Money you owe a customer remains on their page
   whatever happened to the subscription that produced it.

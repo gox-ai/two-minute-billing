@@ -35,7 +35,8 @@ export function businessCreditScope(
  */
 export async function resolveGrantScopes<T extends { applicability: CreditApplicability }>(
   tx: Tx,
-  where: { businessId?: string; customerId?: string },
+  /** `creditConfig` given: the business's, already read in this transaction. */
+  where: { businessId?: string; customerId?: string; creditConfig?: BusinessCreditConfig | null },
   grants: T[],
 ): Promise<Array<T & { applicability: ResolvedApplicability }>> {
   if (grants.length === 0) return [];
@@ -48,13 +49,16 @@ export async function resolveGrantScopes<T extends { applicability: CreditApplic
       .limit(1);
     businessId = c?.businessId;
   }
-  const [biz] = businessId
-    ? await tx
-        .select({ creditConfig: businesses.creditConfig })
-        .from(businesses)
-        .where(eq(businesses.id, businessId))
-        .limit(1)
-    : [];
+  const [biz] =
+    where.creditConfig !== undefined
+      ? [{ creditConfig: where.creditConfig }]
+      : businessId
+        ? await tx
+            .select({ creditConfig: businesses.creditConfig })
+            .from(businesses)
+            .where(eq(businesses.id, businessId))
+            .limit(1)
+        : [];
   const fallback = businessCreditScope(biz?.creditConfig as BusinessCreditConfig | null);
   const scoped = grants.map((g) =>
     !g.applicability || g.applicability.kind === "metered"

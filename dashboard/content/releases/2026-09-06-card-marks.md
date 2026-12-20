@@ -7,7 +7,7 @@ summary: Operator screens show the real network mark — the same one the payer 
 ---
 
 A payer finds their card by its logo, not by re-reading four digits. Operator screens now do the
-same: a Visa, a RuPay card, a UPI Autopay mandate and a bank debit are each recognisable at a
+same: a Visa, a RuPay card, a UPI Autopay mandate and a bank debit are each recognizable at a
 glance — which is exactly what you want on the screens where a failed payment gets triaged.
 
 The mark comes from the same place the storefront uses, so the payer and the operator are always

@@ -1,4 +1,5 @@
 import { and, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { inSnapshotScope, snapshotMemo } from "@/platform/snapshot-memo";
 import type { Tx } from "@/platform/db";
 import {
   businesses,
@@ -195,13 +196,24 @@ export async function termCoveredByPriorInvoice(
  * end, by a pending draft, or by the renewal. Null when no invoice will bill usage
  * (trial, no term, cancelled, or the term's own invoice already covered it).
  */
-export async function usageWindowForNextInvoice(
+export function usageWindowForNextInvoice(
+  tx: Tx,
+  sub: WindowSub,
+): Promise<NextInvoiceUsageWindow | null> {
+  return snapshotMemo(`usageWindowForNextInvoice:${JSON.stringify(sub, bigintText)}`, () =>
+    readUsageWindowForNextInvoice(tx, sub),
+  );
+}
+
+const bigintText = (_k: string, v: unknown) => (typeof v === "bigint" ? `${v}n` : v);
+
+async function readUsageWindowForNextInvoice(
   tx: Tx,
   sub: WindowSub,
 ): Promise<NextInvoiceUsageWindow | null> {
   if (sub.status === "cancelled" || sub.status === "in_trial" || sub.status === "future")
     return null;
-  const [open] = await tx
+  const openRead = tx
     .select({
       publicId: invoices.publicId,
       metadata: invoices.metadata,
@@ -219,6 +231,21 @@ export async function usageWindowForNextInvoice(
     )
     .orderBy(desc(invoices.createdAt))
     .limit(1);
+  const bizRead = () =>
+    tx
+      .select({ pending: businesses.createPendingInvoices })
+      .from(businesses)
+      .where(eq(businesses.id, sub.businessId))
+      .limit(1);
+  // In a check's snapshot the three reads go out together; elsewhere each only when needed.
+  const ahead = inSnapshotScope()
+    ? await Promise.all([
+        openRead,
+        termCoveredByPriorInvoice(tx, sub),
+        sub.createPendingInvoices == null ? bizRead() : null,
+      ])
+    : null;
+  const [open] = ahead ? ahead[0] : await openRead;
   if (open)
     return {
       ...pendingInvoiceUsageWindow(open),
@@ -226,18 +253,15 @@ export async function usageWindowForNextInvoice(
       invoiceId: open.publicId,
     };
 
-  const w = termUsageWindow(sub, { priorCovered: await termCoveredByPriorInvoice(tx, sub) });
+  const priorCovered = ahead ? ahead[1] : await termCoveredByPriorInvoice(tx, sub);
+  const w = termUsageWindow(sub, { priorCovered });
   if (!w) return null;
   if (sub.cancelAtPeriodEnd || sub.remainingBillingCycles === 0)
     return { ...w, billedBy: "term_end_invoice", invoiceId: null };
   // Same rule as `usesPendingInvoices`: the subscription's flag, else the business default.
   let pending = sub.createPendingInvoices;
   if (pending == null) {
-    const [biz] = await tx
-      .select({ pending: businesses.createPendingInvoices })
-      .from(businesses)
-      .where(eq(businesses.id, sub.businessId))
-      .limit(1);
+    const [biz] = ahead?.[2] ?? (await bizRead());
     pending = biz?.pending ?? false;
   }
   return { ...w, billedBy: pending ? "pending_invoice" : "renewal", invoiceId: null };
@@ -247,7 +271,16 @@ export async function usageWindowForNextInvoice(
  * The closed window a held renewal invoice (`hold_until`) still bills at its close, or null.
  * Readers of the credit balance rate it beside the next invoice's window during the grace.
  */
-export async function heldUsageWindow(
+export function heldUsageWindow(
+  tx: Tx,
+  subscriptionId: string,
+): Promise<(UsageWindow & { invoiceId: string; holdUntil: Date }) | null> {
+  return snapshotMemo(`heldUsageWindow:${subscriptionId}`, () =>
+    readHeldUsageWindow(tx, subscriptionId),
+  );
+}
+
+async function readHeldUsageWindow(
   tx: Tx,
   subscriptionId: string,
 ): Promise<(UsageWindow & { invoiceId: string; holdUntil: Date }) | null> {

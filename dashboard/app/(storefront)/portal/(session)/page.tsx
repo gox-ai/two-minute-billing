@@ -20,6 +20,7 @@ import {
   portalListInvoices,
   portalListPurchases,
   portalListSubscriptions,
+  portalWinback,
   portalListShippingAddresses,
   portalListReceipts,
   portalListRequests,
@@ -84,6 +85,7 @@ import { accountHolderName } from "@/lib/names";
 import { canChargeMethod } from "@/lib/payment-method-status";
 import { SetupReturn } from "./setup-return";
 import { PaymentReturn } from "./payment-return";
+import { PortalWinback } from "./winback-offer";
 
 export const dynamic = "force-dynamic";
 
@@ -269,6 +271,11 @@ async function PortalContent({
   const nextInvoiceCount = invoices.length + 10;
   /** Empty on a fetch failure: the rest of the portal must still render (same rule as above). */
   const subscriptions = subs.ok && subs.data ? subs.data.data : [];
+  /** A win-back offer, read only for a customer who cancelled; showing it starts its validity. */
+  const winback = subscriptions.some((x) => x.status === "cancelled" || x.status === "non_renewing")
+    ? await portalWinback(token).catch(() => null)
+    : null;
+  const winbackOffer = winback?.ok && winback.data?.offer ? winback.data : null;
   /** Numbered receipts, newest first. */
   const receipts = rcpts.ok && rcpts.data ? rcpts.data.data : [];
   const moreReceipts = rcpts.ok && rcpts.data ? rcpts.data.has_more : false;
@@ -851,6 +858,7 @@ async function PortalContent({
           }
           plan={
             <>
+              {winbackOffer ? <PortalWinback offer={winbackOffer} /> : null}
               {subscriptions.length > 0 ? (
                 <PlanCard
                   session={session}
@@ -1164,6 +1172,9 @@ async function PortalContent({
                     unattendedLimitMinor={gws.data?.unattended_debit_limit_minor ?? null}
                     early={gws.data?.payment_form_early === true}
                     setupCurrency={gws.data?.currency ?? null}
+                    {...(gws.data?.cards_without_autopay
+                      ? { cardsWithoutAutopay: gws.data.cards_without_autopay }
+                      : {})}
                   />
                 </AddMethodDisclosure>
               </StorefrontSection>

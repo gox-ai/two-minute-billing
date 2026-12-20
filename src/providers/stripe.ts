@@ -82,6 +82,7 @@ import {
 } from "./decline-codes";
 import { currentEventContext } from "@/platform/event-context";
 import { bodyId, webhookEventId } from "./webhook-event-id";
+import { withoutRequestId } from "@/platform/gateway-text";
 
 /** The API version the SDK pins. Objects we read come back in this shape. */
 export const STRIPE_API_VERSION = Stripe.API_VERSION;
@@ -558,6 +559,10 @@ function stripeCardBrand(pi: unknown): string | null {
     : null;
 }
 
+/** Stripe's own sentence: `err.message` carries a `[req_…]` prefix since stripe-node 23.2. */
+const stripeText = (err: { message?: string | null }): string | undefined =>
+  withoutRequestId(err.message ?? undefined) || undefined;
+
 const stripeDeclineSignal = (err: {
   code?: string | null;
   decline_code?: string | null;
@@ -569,7 +574,7 @@ const stripeDeclineSignal = (err: {
   return {
     code: stripeDeclineReason(err),
     declineCode: err.decline_code ?? null,
-    message: err.message ?? null,
+    message: stripeText(err) ?? null,
     category: err.type ?? null,
     /**
      * `network_decline_code` first: it is the network's own reason
@@ -833,7 +838,7 @@ function chargeResultFromReadIntent(pi: Stripe.PaymentIntent): ChargeResult {
         code: f.code,
         // The issuer's reason (`decline_code`), not the generic `card_declined`.
         ...(providerCode ? { providerCode } : {}),
-        message: f.message ?? err.message ?? "Stripe refused this payment",
+        message: f.message ?? stripeText(err) ?? "Stripe refused this payment",
         retriable: f.retriable,
         ...(f.retryAfterMs ? { retryAfterMs: f.retryAfterMs } : {}),
       },
@@ -1056,7 +1061,7 @@ function isMissingMandateRefusal(message: string): boolean {
 function classifiedThrowFailure(
   err: Stripe.errors.StripeInvalidRequestError,
 ): ChargeResult["failure"] | undefined {
-  const f = normalizeFailure({ code: err.code, message: err.message });
+  const f = normalizeFailure({ code: err.code, message: stripeText(err) });
   const recognised = f.ruleId != null || (err.code != null && err.code in STRIPE_CODE_TABLE);
   if (!recognised) return undefined;
   // The missing-mandate refusal keeps its own code: the remedy is the customer authorizing
@@ -1067,13 +1072,13 @@ function classifiedThrowFailure(
     return {
       code: "mandate_missing",
       providerCode: err.code,
-      message: err.message,
+      message: withoutRequestId(err.message),
       retriable: false,
     };
   return {
     code: f.code,
     providerCode: err.code,
-    message: f.message ?? err.message,
+    message: f.message ?? withoutRequestId(err.message),
     retriable: f.retriable,
     ...(f.retryAfterMs ? { retryAfterMs: f.retryAfterMs } : {}),
     ruleId: f.ruleId,
@@ -1101,7 +1106,7 @@ function chargeResultFromCardError(err: Stripe.errors.StripeCardError): ChargeRe
       // OUR sentence when a rule wrote one (#69 stage 2). A gateway's own text is
       // written for a developer reading an API response and it reaches a payer's
       // inbox unedited as `declineMessage`.
-      message: f.message ?? err.message,
+      message: f.message ?? withoutRequestId(err.message),
       retriable: f.retriable,
       ...(f.retryAfterMs ? { retryAfterMs: f.retryAfterMs } : {}),
       ruleId: f.ruleId,
@@ -1686,7 +1691,8 @@ export class StripeProvider implements PaymentProvider {
         // support person opens when a renewal later fails on "the card they saved".
         ...(params.description ? { description: params.description } : {}),
         usage: "off_session",
-        payment_method_types: methodTypes,
+        // `allowed_`, not `payment_method_types` (no longer writable from 2026-09-30.endive).
+        allowed_payment_method_types: methodTypes,
         ...(params.ownershipRef
           ? { metadata: { [STRIPE_OWNERSHIP_KEY]: params.ownershipRef } }
           : {}),
@@ -1699,8 +1705,31 @@ export class StripeProvider implements PaymentProvider {
       },
       params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined,
     );
+    await this.refuseNoMethods("SetupIntent", si, methodTypes, () =>
+      this.stripe.setupIntents.cancel(si.id),
+    );
     if (!si.client_secret) throw new Error(`Stripe SetupIntent ${si.id} returned no client_secret`);
     return si as Stripe.SetupIntent & { client_secret: string };
+  }
+
+  /**
+   * `allowed_payment_method_types` drops a type the account cannot take instead of refusing
+   * (2026-09-30.endive), so an intent can come back with no method at all. Cancel it and refuse,
+   * as the old `payment_method_types` did. Measured 2026-12-10: ACH on an India account → `[]`.
+   */
+  private async refuseNoMethods(
+    kind: "PaymentIntent" | "SetupIntent",
+    obj: { id: string; payment_method_types?: string[] | null },
+    asked: string[],
+    cancel: () => Promise<unknown>,
+  ): Promise<void> {
+    // Stripe always sends the list; only an explicit empty one is refused.
+    if (!Array.isArray(obj.payment_method_types) || obj.payment_method_types.length > 0) return;
+    await cancel().catch(() => undefined);
+    throw new ProviderRefusalError(
+      `Stripe cannot take ${asked.join(", ")} on this account, so the ${kind} has no payment ` +
+        "method. Turn the method on in the Stripe account, or remove it from the gateway account.",
+    );
   }
 
   async initiateVaultSetup(input: InitiateVaultSetupInput): Promise<VaultSetupRef> {
@@ -2075,7 +2104,7 @@ export class StripeProvider implements PaymentProvider {
       if (isLostStripeAnswer(err)) {
         throw markStrandedObject(
           new ProviderIndeterminateError(
-            `Stripe did not confirm the charge (${(err as Error).name}): ${(err as Error).message}`,
+            `Stripe did not confirm the charge (${(err as Error).name}): ${stripeText(err as Error) ?? ""}`,
           ),
           strandedId,
         );
@@ -2310,7 +2339,7 @@ export class StripeProvider implements PaymentProvider {
         throw new ProviderRefusalError(
           Object.hasOwn(STRIPE_REFUND_REFUSALS, code)
             ? STRIPE_REFUND_REFUSALS[code]!
-            : `Stripe refused the refund. ${(err as Error).message}`,
+            : `Stripe refused the refund. ${stripeText(err as Error) ?? ""}`.trim(),
         );
       }
       throw err;
@@ -2419,12 +2448,12 @@ export class StripeProvider implements PaymentProvider {
             ? { confirm: true as const, off_session: input.session === "off_session" }
             : {}),
           ...(input.methodTypes
-            ? { payment_method_types: this.mapMethodTypes(input.methodTypes) }
+            ? { allowed_payment_method_types: this.mapMethodTypes(input.methodTypes) }
             : {}),
           ...(saveTypes
             ? {
                 setup_future_usage: "off_session" as const,
-                payment_method_types: saveTypes,
+                allowed_payment_method_types: saveTypes,
                 ...(saveCard ? this.indiaPaymentMandateOptions(input) : {}),
               }
             : {}),
@@ -2471,6 +2500,10 @@ export class StripeProvider implements PaymentProvider {
         },
         { idempotencyKey: input.idempotencyKey },
       );
+      if (input.methodTypes?.length || saveTypes)
+        await this.refuseNoMethods("PaymentIntent", pi, input.methodTypes ?? ["card"], () =>
+          this.stripe.paymentIntents.cancel(pi.id),
+        );
 
       if (pi.status === "requires_action") {
         return {
@@ -2710,8 +2743,10 @@ export class StripeProvider implements PaymentProvider {
     if (!pm || pi.setup_future_usage !== "off_session") return undefined;
     const charge = typeof pi.latest_charge === "object" ? pi.latest_charge : null;
     const details = charge?.payment_method_details;
+    // An expandable Mandate on Charges since 2026-09-30.endive.
+    const cardMandate = details?.card?.mandate;
     const mandateId =
-      details?.card?.mandate ??
+      (typeof cardMandate === "object" && cardMandate ? cardMandate.id : cardMandate) ??
       (details?.us_bank_account as { mandate?: string } | undefined)?.mandate ??
       (details?.sepa_debit as { mandate?: string } | undefined)?.mandate ??
       null;

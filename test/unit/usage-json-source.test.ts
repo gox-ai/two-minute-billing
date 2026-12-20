@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ExponentTooLargeError,
   expandExponent,
   JsonNumber,
   parseJsonExact,
@@ -22,6 +23,14 @@ describe("usage JSON numbers from source text", () => {
     expect(expandExponent("1.23e1")).toBe("12.3");
     expect(expandExponent("1E-13")).toBe("0.0000000000001");
     expect(expandExponent("12.50")).toBe("12.50");
+    expect(expandExponent("1e64")).toBe(`1${"0".repeat(64)}`);
+    expect(expandExponent("1e-064")).toBe(`0.${"0".repeat(63)}1`);
+  });
+
+  it("refuses an exponent past the cap instead of writing it out (pre-auth memory)", () => {
+    for (const n of ["1e65", "1e-65", "1e100000000", `1e${"9".repeat(400)}`])
+      expect(() => expandExponent(n)).toThrow(ExponentTooLargeError);
+    expect(() => parseJsonExact('{"a":[1e100000000]}')).toThrow(ExponentTooLargeError);
   });
 
   it("writes properties back with numbers as received", () => {

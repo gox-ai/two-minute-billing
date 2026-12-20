@@ -63,6 +63,22 @@ export function currencyExponent(code: string): number {
 }
 
 /**
+ * The locale money is shown in: INR groups the Indian way (₹1,00,000.00, ₹5,00,00,000),
+ * every other currency in 'en' (₹ aside, $1,000,000.00). Mirrored in `dashboard/lib/money.ts`.
+ */
+export function moneyLocale(code: string): string {
+  return code.toUpperCase() === "INR" ? "en-IN" : "en";
+}
+
+/** Group a whole-number digit string for `code`: "10000000" → "1,00,00,000" (INR), "10,000,000". */
+export function groupWhole(digits: string, code: string): string {
+  if (code.toUpperCase() !== "INR" || digits.length <= 3)
+    return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const head = digits.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ",");
+  return `${head},${digits.slice(-3)}`;
+}
+
+/**
  * Integer minor units → a human-facing money string: `249900` INR → `₹2,499.00`,
  * `1000` JPY → `¥1,000`.
  *
@@ -76,16 +92,17 @@ export function currencyExponent(code: string): number {
  *
  * Two things worth knowing about the output. The separator between a currency CODE and
  * the amount is a NON-BREAKING space (Intl's, so the pair cannot wrap) — compare with
- * `\u00A0`, not ' '. And the locale is pinned to 'en' rather than the host's, because
- * `toLocaleString(undefined, …)` made the rendered string depend on the SERVER's
- * locale: the same page grouped as `5,61,180` or `561,180` depending on where it ran.
- * Pinned also means it matches the dashboard, which pins 'en' too.
+ * `\u00A0`, not ' '. And the locale is pinned (see `moneyLocale`) rather than the host's,
+ * because `toLocaleString(undefined, …)` made the rendered string depend on the SERVER's
+ * locale. Pinned also means it matches the dashboard, which pins the same rule.
  */
 export function formatMoney(amountMinor: bigint | number, code: string): string {
   const exp = currencyExponent(code);
   const major = Number(amountMinor) / 10 ** exp;
   try {
-    return new Intl.NumberFormat("en", { style: "currency", currency: code }).format(major);
+    return new Intl.NumberFormat(moneyLocale(code), { style: "currency", currency: code }).format(
+      major,
+    );
   } catch {
     // Unknown/malformed code → Intl throws. Fall back to the currency's own exponent
     // rather than a blanket 2, so a zero-decimal amount does not grow fake decimals.

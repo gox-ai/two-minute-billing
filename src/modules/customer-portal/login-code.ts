@@ -10,8 +10,9 @@
  *   Only hashes are stored.
  * - One email can belong to several customers of a business; the customer then selects one.
  */
+import { afterReply } from "@/platform/after-reply";
 import { createHash, randomInt, timingSafeEqual } from "node:crypto";
-import { and, desc, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import { withTenant } from "@/platform/db";
 import { customers, portalLoginCodes } from "@db/schema";
 import { resolveStorefrontConfig } from "@/modules/checkout/storefront-config";
@@ -21,6 +22,11 @@ import { createPortalSession, exchangePortalAccessToken, findPortalBusiness } fr
 
 export const LOGIN_CODE_TTL_MS = 10 * 60_000;
 export const LOGIN_CODE_MAX_ATTEMPTS = 5;
+/**
+ * Codes that stay valid at once for one email. A new request voids only older ones, so
+ * requests by someone else cannot void the code the customer just received (pentest M-M5).
+ */
+export const LOGIN_CODE_LIVE = 3;
 
 export class PortalLoginError extends Error {
   constructor(
@@ -85,28 +91,43 @@ export interface SignInCodeJob {
 
 /**
  * Send a sign-in code when the email belongs to a customer. Resolves the same way either
- * way; rate limits are the route's job. The email goes through the job queue, so the
- * response time does not show whether the email has an account.
+ * way; rate limits are the route's job. Only the business is checked now; the customer
+ * lookup, the code and the send run after the reply, so the response time does not show
+ * whether the email belongs to a customer (pentest S-M5).
  */
 export async function requestPortalLoginCode(businessPublicId: string, email: string) {
   const biz = await business(businessPublicId);
+  afterReply("portal_sign_in_code", () => issuePortalLoginCode(biz, email));
+}
+
+async function issuePortalLoginCode(
+  biz: Awaited<ReturnType<typeof business>>,
+  email: string,
+): Promise<void> {
   const matches = await matchingCustomers(biz.organizationId, biz.id, email);
   if (matches.length === 0) return;
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
   const hash = loginEmailHash(email);
   const now = new Date();
   const codeId = await withTenant(biz.organizationId, async (tx) => {
-    // A new code voids the previous one.
-    await tx
-      .update(portalLoginCodes)
-      .set({ usedAt: now })
+    // A new code voids all but the newest LOGIN_CODE_LIVE - 1 earlier ones.
+    const live = await tx
+      .select({ id: portalLoginCodes.id })
+      .from(portalLoginCodes)
       .where(
         and(
           eq(portalLoginCodes.businessId, biz.id),
           eq(portalLoginCodes.emailHash, hash),
           isNull(portalLoginCodes.usedAt),
         ),
-      );
+      )
+      .orderBy(desc(portalLoginCodes.createdAt));
+    const older = live.slice(LOGIN_CODE_LIVE - 1).map((r) => r.id);
+    if (older.length)
+      await tx
+        .update(portalLoginCodes)
+        .set({ usedAt: now })
+        .where(inArray(portalLoginCodes.id, older));
     const [row] = await tx
       .insert(portalLoginCodes)
       .values({
@@ -176,7 +197,7 @@ export async function verifyPortalLoginCode(input: {
   if (!/^\d{6}$/.test(code)) throw new PortalLoginError(BAD_CODE);
   const hash = loginEmailHash(input.email);
   const now = new Date();
-  const [row] = await withTenant(biz.organizationId, (tx) =>
+  const rows = await withTenant(biz.organizationId, (tx) =>
     tx
       .select()
       .from(portalLoginCodes)
@@ -189,31 +210,39 @@ export async function verifyPortalLoginCode(input: {
         ),
       )
       .orderBy(desc(portalLoginCodes.createdAt))
-      .limit(1),
+      .limit(LOGIN_CODE_LIVE),
   );
-  if (!row) throw new PortalLoginError(BAD_CODE);
-  // Claim a try before comparing, so parallel guesses cannot all read the same count.
-  const [claimed] = await withTenant(biz.organizationId, (tx) =>
+  if (!rows.length) throw new PortalLoginError(BAD_CODE);
+  // Claim a try on every live code before comparing, so parallel guesses cannot all read the
+  // same count, and one wrong guess costs a try on each code.
+  const claimed = await withTenant(biz.organizationId, (tx) =>
     tx
       .update(portalLoginCodes)
       .set({ attempts: sql`${portalLoginCodes.attempts} + 1` })
       .where(
         and(
-          eq(portalLoginCodes.id, row.id),
+          inArray(
+            portalLoginCodes.id,
+            rows.map((r) => r.id),
+          ),
           lt(portalLoginCodes.attempts, LOGIN_CODE_MAX_ATTEMPTS),
         ),
       )
       .returning({ id: portalLoginCodes.id }),
   );
-  if (!claimed) throw new PortalLoginError(BAD_CODE);
-  const ok = timingSafeEqual(Buffer.from(codeHash(row.id, code)), Buffer.from(row.codeHash));
-  if (!ok) throw new PortalLoginError(BAD_CODE);
-  // Only a wrong code costs a try: give it back, so the "choose an account" step still works.
+  const claimedIds = claimed.map((c) => c.id);
+  const row = rows.find(
+    (r) =>
+      claimedIds.includes(r.id) &&
+      timingSafeEqual(Buffer.from(codeHash(r.id, code)), Buffer.from(r.codeHash)),
+  );
+  if (!row) throw new PortalLoginError(BAD_CODE);
+  // Only a wrong code costs a try: give them back, so the "choose an account" step still works.
   await withTenant(biz.organizationId, (tx) =>
     tx
       .update(portalLoginCodes)
       .set({ attempts: sql`${portalLoginCodes.attempts} - 1` })
-      .where(eq(portalLoginCodes.id, row.id)),
+      .where(inArray(portalLoginCodes.id, claimedIds)),
   );
   const matches = await matchingCustomers(biz.organizationId, biz.id, input.email);
   if (matches.length === 0) throw new PortalLoginError(BAD_CODE);
@@ -228,13 +257,26 @@ export async function verifyPortalLoginCode(input: {
   const chosen = input.customer ? matches.find((m) => m.publicId === input.customer) : matches[0];
   if (!chosen) throw new PortalLoginError("Select one of the accounts in the list.");
   // Spend the code once, even if two requests race.
-  const [spent] = await withTenant(biz.organizationId, (tx) =>
-    tx
+  const [spent] = await withTenant(biz.organizationId, async (tx) => {
+    const done = await tx
       .update(portalLoginCodes)
       .set({ usedAt: now })
       .where(and(eq(portalLoginCodes.id, row.id), isNull(portalLoginCodes.usedAt)))
-      .returning({ id: portalLoginCodes.id }),
-  );
+      .returning({ id: portalLoginCodes.id });
+    // The other live codes for this email are no longer needed.
+    if (done.length)
+      await tx
+        .update(portalLoginCodes)
+        .set({ usedAt: now })
+        .where(
+          and(
+            eq(portalLoginCodes.businessId, biz.id),
+            eq(portalLoginCodes.emailHash, hash),
+            isNull(portalLoginCodes.usedAt),
+          ),
+        );
+    return done;
+  });
   if (!spent) throw new PortalLoginError(BAD_CODE);
   const ticket = await createPortalSession({
     organizationId: biz.organizationId,

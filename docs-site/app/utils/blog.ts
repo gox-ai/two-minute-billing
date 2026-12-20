@@ -5,6 +5,7 @@
 
 export const BLOG_CATEGORIES = [
   { label: "Tax", slug: "tax", tone: "billing" },
+  { label: "Subscriptions", slug: "subscriptions", tone: "billing" },
   { label: "Failed payments", slug: "failed-payments", tone: "growth" },
   { label: "Pricing and proration", slug: "pricing-and-proration", tone: "neutral" },
   { label: "Revenue metrics", slug: "revenue-metrics", tone: "growth" },
@@ -41,7 +42,7 @@ export interface BlogCta {
 /** The closing call to action: the blog's own, or a category's where one fits better. */
 export const BLOG_CTA: BlogCta = {
   title: "Bill subscriptions on your own payment gateway",
-  description: "A flat monthly price, not a share of your revenue. No credit card required.",
+  description: "A fixed monthly fee, not a share of your revenue. No credit card required.",
 };
 const CATEGORY_CTA: Partial<Record<BlogCategory, BlogCta>> = {
   Tax: {

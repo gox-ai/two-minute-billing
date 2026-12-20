@@ -58,7 +58,16 @@ export async function bucketBalance(
       and currency = ${currency.toUpperCase()}
   `);
   const row = (res as unknown as Array<{ bal: string | number }>)[0];
-  const bal = BigInt(row?.bal ?? 0);
+  return clampBucket(BigInt(row?.bal ?? 0), customerId, account, currency);
+}
+
+/** A bucket's sum floored at 0; a negative one is logged, since it means credit leaked. */
+function clampBucket(
+  bal: bigint,
+  customerId: string,
+  account: CreditBucket,
+  currency: string,
+): bigint {
   if (bal < 0n) {
     // Must be impossible with the advisory lock; if it ever fires, money leaked.
     log.error("LEDGER INTEGRITY: a customer balance bucket is NEGATIVE — over-drawn credit", {
@@ -79,11 +88,26 @@ export async function bucketBalancesForCurrency(
   currency: string,
   tx?: Tx,
 ): Promise<CustomerBalances> {
-  const run = async (t: Tx): Promise<CustomerBalances> => ({
-    promotional: await bucketBalance(t, customerId, PROMOTIONAL_CREDIT, currency),
-    refundable: await bucketBalance(t, customerId, REFUNDABLE_CREDIT, currency),
-    excess: await bucketBalance(t, customerId, EXCESS_PAYMENT, currency),
-  });
+  // One grouped read; each bucket is the same sum `bucketBalance` takes.
+  const cur = currency.toUpperCase();
+  const run = async (t: Tx): Promise<CustomerBalances> => {
+    const rows = (await t.execute(sql`
+      select account,
+             coalesce(sum(case when direction = 'credit' then amount_minor else -amount_minor end), 0)::bigint as bal
+      from ledger_entries
+      where customer_id = ${customerId}
+        and account in (${PROMOTIONAL_CREDIT}, ${REFUNDABLE_CREDIT}, ${EXCESS_PAYMENT})
+        and currency = ${cur}
+      group by account
+    `)) as unknown as Array<{ account: string; bal: string | number }>;
+    const sum = (a: CreditBucket) =>
+      clampBucket(BigInt(rows.find((r) => r.account === a)?.bal ?? 0), customerId, a, currency);
+    return {
+      promotional: sum(PROMOTIONAL_CREDIT),
+      refundable: sum(REFUNDABLE_CREDIT),
+      excess: sum(EXCESS_PAYMENT),
+    };
+  };
   return tx ? run(tx) : withTenant(organizationId, run);
 }
 

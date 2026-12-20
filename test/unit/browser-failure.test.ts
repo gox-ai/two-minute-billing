@@ -7,7 +7,11 @@ import {
   hasGatewaySignal,
 } from "@/modules/payment-intents/browser-failure";
 import { buyerTextLeaks } from "@/modules/ops/buyer-error-leak";
-import { CARD_NOT_ACCEPTED, RETRY_IN_FORM } from "@/providers/payer-wording";
+import {
+  CARD_NOT_ACCEPTED,
+  INDIA_AMEX_NOT_ACCEPTED,
+  RETRY_IN_FORM,
+} from "@/providers/payer-wording";
 // Relative: the root `@/` alias points at src/.
 import { stripeClientFailure, stripeClientReason } from "../../dashboard/lib/gateway-errors";
 
@@ -19,16 +23,21 @@ const AMEX = {
 };
 
 describe("a card the business cannot accept (Stripe param card, no code)", () => {
-  it("the buyer reads our sentence, not Stripe's", () => {
-    expect(stripeClientReason(AMEX)).toBe(CARD_NOT_ACCEPTED);
+  it("the buyer reads our sentence, which names the card only where Stripe's text does", () => {
+    expect(stripeClientReason(AMEX)).toBe(INDIA_AMEX_NOT_ACCEPTED);
     const shown = stripeClientFailure(
       "We could not save your payment method.",
       AMEX,
       RETRY_IN_FORM,
     );
-    expect(shown).toContain(CARD_NOT_ACCEPTED);
-    expect(shown).not.toContain("American Express");
+    expect(shown).toContain(INDIA_AMEX_NOT_ACCEPTED);
+    expect(shown).not.toContain("aren't supported");
     expect(buyerTextLeaks(shown)).toBe(false);
+  });
+  it("the same refusal for any other reason stays generic", () => {
+    const other = { ...AMEX, message: "This card type isn't accepted." };
+    expect(stripeClientReason(other)).toBe(CARD_NOT_ACCEPTED);
+    expect(stripeClientReason({ ...AMEX, message: undefined })).toBe(CARD_NOT_ACCEPTED);
   });
   it("the operator reads card_restricted and Stripe's words, marked as the browser's", () => {
     const code = browserFailureCode("stripe", AMEX, "setup");

@@ -17,7 +17,7 @@ import { createCustomer } from "@/modules/customers/service";
 import { vaultPaymentMethod } from "@/modules/payment-methods/service";
 import { createProduct, createPrice } from "@/modules/catalog/service";
 import { createSubscription } from "@/modules/subscriptions/service";
-import { runBillingClockTick } from "@/modules/subscriptions/renewal";
+import { FIRST_PERIOD_HEAL_GRACE_MS, runBillingClockTick } from "@/modules/subscriptions/renewal";
 import { billSubscriptionPeriod } from "@/modules/invoicing/service";
 import { voidInvoice } from "@/modules/invoicing/ops";
 import { invoices } from "@db/schema";
@@ -123,7 +123,15 @@ async function main() {
   // ── The first-period heal racing itself ───────────────────────────────────
   // Active, start_date = term start, no invoice: the crash window the heal repairs.
   const b = await subscribe(payer.id, new Date());
-  const now = new Date();
+  // Inside the grace it is a signup still charging its first period: never billed here.
+  await runWithClockScope({ onlyBusinessId: biz.id }, () =>
+    runBillingClockTick(new Date(Date.now() + 60_000)),
+  );
+  ok(
+    "a tick inside the grace leaves an in-flight signup alone",
+    (await liveInvoices(b.id)).length === 0,
+  );
+  const now = new Date(Date.now() + FIRST_PERIOD_HEAL_GRACE_MS + 60_000);
   const ticks = await Promise.all(
     [1, 2, 3].map(() =>
       runWithClockScope({ onlyBusinessId: biz.id }, () => runBillingClockTick(now)),

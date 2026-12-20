@@ -25,8 +25,8 @@ import {
   RegenerateCodesButton,
   TurnOffTwoFactorButton,
 } from "@/components/account/two-factor-actions";
-import { StepUpProvider, type StepUpProof } from "@/components/account/step-up";
-import { getStepUpStatus } from "@/lib/step-up";
+import { StepUpProvider } from "@/components/account/step-up";
+import { getStepUpProps, getStepUpStatus } from "@/lib/step-up";
 import {
   AddPasskeyButton,
   RemoveAuthenticatorAppButton,
@@ -299,14 +299,7 @@ export default async function AccountPage({
     getStepUpStatus(),
   ]);
   // What the step-up dialog asks for: the server's method, narrowed by what this person has.
-  const stepUpProof: StepUpProof =
-    stepUp?.method === "totp" || mfa?.confirmed
-      ? mfa && !mfa.authenticatorApp
-        ? "recovery"
-        : "code"
-      : me.has_password === false
-        ? "google"
-        : "password";
+  const { proof: stepUpProof } = await getStepUpProps();
   // The current organization's requirement (0329). It decides whether "Turn off" is offered and
   // whether this card tells them they owe a setup.
   const orgTfa = me.organization_two_factor;

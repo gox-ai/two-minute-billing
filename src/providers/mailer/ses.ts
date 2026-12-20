@@ -292,7 +292,14 @@ export class SesMailer implements Mailer {
       text: msg.text,
       // Our own public id, echoed as a header several ESPs honour for dedupe — the same one
       // the SMTP path sends, so a retry after an ambiguous failure carries the same key.
-      ...(msg.idempotencyKey ? { headers: { "X-Entity-Ref-ID": msg.idempotencyKey } } : {}),
+      ...(msg.idempotencyKey || msg.headers
+        ? {
+            headers: {
+              ...(msg.headers ?? {}),
+              ...(msg.idempotencyKey ? { "X-Entity-Ref-ID": msg.idempotencyKey } : {}),
+            },
+          }
+        : {}),
       ...(msg.attachments?.length
         ? {
             attachments: msg.attachments.map((a) => ({

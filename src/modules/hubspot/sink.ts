@@ -1,5 +1,6 @@
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import type { Tx } from "@/platform/db";
+import { inRequestMemo, requestMemo } from "@/platform/request-memo";
 import { createLogger } from "@/platform/logger";
 import type { EventRow } from "@/modules/events/emit";
 import {
@@ -159,9 +160,11 @@ export async function enqueueResources(
  */
 export async function queueHubSpotSync(tx: Tx, event: EventRow): Promise<void> {
   if (!event.businessId) return;
-  try {
-    await tx.transaction(async (sp) => {
-      const [conn] = await sp
+  const businessId = event.businessId;
+  const key = `hubspot-connection:${businessId}`;
+  const connection = (q: Tx) =>
+    requestMemo(key, () =>
+      q
         .select({
           id: hubspotConnections.id,
           organizationId: hubspotConnections.organizationId,
@@ -171,11 +174,17 @@ export async function queueHubSpotSync(tx: Tx, event: EventRow): Promise<void> {
         .from(hubspotConnections)
         .where(
           and(
-            eq(hubspotConnections.businessId, event.businessId!),
+            eq(hubspotConnections.businessId, businessId),
             eq(hubspotConnections.status, "active"),
           ),
         )
-        .limit(1);
+        .limit(1),
+    ).then((r) => r[0]);
+  try {
+    // This request already knows there is no connection: no savepoint to open.
+    if (inRequestMemo(key) && !(await connection(tx))) return;
+    await tx.transaction(async (sp) => {
+      const conn = await connection(sp);
       if (!conn) return;
       const invoicesOn = parseSettings(conn.settings).invoices.enabled;
       const resources = await resourcesOf(sp, event, invoicesOn);

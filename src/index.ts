@@ -10,6 +10,7 @@ import { clientErrorHandler } from "./platform/client-error";
 import { edition, ignoredCloudSettings } from "./platform/edition";
 import { pingDb, closeDb, writeTrackingHook, writeTrackingCleanupHook } from "./platform/db";
 import { requestClockHook } from "./platform/clock";
+import { requestMemoHook } from "./platform/request-memo";
 import { strictParamsRouteHook } from "./api/strict-params";
 import { requestShapeHook } from "./api/request-shape";
 import { buyerErrorTextHook } from "./api/buyer-error-text";
@@ -201,6 +202,13 @@ export async function buildApp(opts?: {
   app.addHook("onResponse", writeTrackingCleanupHook);
   // Request-scoped Time Travel pin, filled by `resolveBusiness` (platform/clock.ts).
   app.addHook("onRequest", requestClockHook);
+  // Fixed lookups read once per request on the hosted checkout (platform/request-memo.ts).
+  app.addHook(
+    "onRequest",
+    requestMemoHook(
+      (url) => url.startsWith("/checkout/v1/") || url === "/v1/businesses/:biz/checkout_sessions",
+    ),
+  );
   // Route pattern for the `API_UNKNOWN_PARAMS=warn` log line (api/strict-params.ts).
   app.addHook("onRequest", strictParamsRouteHook);
   // Repeated query keys, NUL bytes and control characters in ids: a 400, never a 500.

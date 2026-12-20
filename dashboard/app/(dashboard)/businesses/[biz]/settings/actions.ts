@@ -1,5 +1,6 @@
 "use server";
 
+import { BILLING_MODEL_OPTIONS, ONBOARDING_TRACK_OPTIONS, readChoice } from "@/lib/setup-answers";
 import { EMBED_SIZE_KEYS, getEmbeddingSettings, saveEmbeddingSettings } from "@/lib/api/embedding";
 import {
   DEFAULT_HEADROOM_BPS as DEFAULT_MANDATE_HEADROOM_BPS,
@@ -173,6 +174,12 @@ export async function saveGeneralAction(
     tax_registration_number: data.tax_registration_number || null,
     ...(data.invoice_issuer ? { invoice_issuer: data.invoice_issuer } : {}),
     default_tax_code: data.default_tax_code || null,
+    ...(fd.get("setup_answers_fields") === "1"
+      ? {
+          billing_models: readChoice(fd, "billing_models", BILLING_MODEL_OPTIONS),
+          onboarding_tracks: readChoice(fd, "onboarding_tracks", ONBOARDING_TRACK_OPTIONS),
+        }
+      : {}),
     // The VIES switch shares the page's one form; the marker says its row was posted.
     ...(fd.get("vies_fields") === "1"
       ? { vies_validation_enabled: bool(fd, "vies_validation_enabled") }
@@ -1814,6 +1821,13 @@ export async function saveCheckoutSettingsAction(
         one_time_save_payment_method: ((v) => (v === "never" || v === "always" ? v : "ask"))(
           str(fd, "one_time_save_payment_method"),
         ),
+        // Only where the page shows the row (a gateway with such cards); else kept as stored.
+        ...(fd.has("cards_without_autopay")
+          ? {
+              cards_without_autopay:
+                str(fd, "cards_without_autopay") === "refuse" ? "refuse" : "pay_each_invoice",
+            }
+          : {}),
         recurring_consent: bool(fd, "recurring_consent"),
         require_terms: requireTerms,
         terms_url: termsUrl,
@@ -1821,6 +1835,8 @@ export async function saveCheckoutSettingsAction(
         marketing_consent: bool(fd, "marketing_consent"),
         checkout_layout: str(fd, "checkout_layout") === "one_page" ? "one_page" : "steps",
         payment_form_early: bool(fd, "payment_form_early"),
+        upi_app_buttons: bool(fd, "upi_app_buttons"),
+        upi_qr_on_computers: bool(fd, "upi_qr_on_computers"),
         bot_check_after_failures: ((n) =>
           n != null && Number.isInteger(n) && n >= 1 && n <= 20 ? n : null)(
           num(fd, "bot_check_after_failures"),
@@ -1889,6 +1905,8 @@ export async function savePortalSettingsAction(
         allow_cancel_subscription: bool(fd, "allow_cancel_subscription"),
         // A select, so it always posts; an unrecognised value resolves to `end_of_term`.
         cancel_timing: str(fd, "cancel_timing") === "immediately" ? "immediately" : "end_of_term",
+        // A select, so it always posts; anything but "app" keeps the portal's Cancel.
+        cancel_in_portal: str(fd, "cancel_in_portal") !== "app",
         allow_pause_resume: bool(fd, "allow_pause_resume"),
         allow_reactivate: bool(fd, "allow_reactivate"),
         allow_restart: bool(fd, "allow_restart"),
@@ -1942,6 +1960,20 @@ export async function savePortalSettingsAction(
         retention_coupon: strOrNull(fd, "retention_coupon"),
         retention_contact_url: strOrNull(fd, "retention_contact_url"),
         retention_offer_once: bool(fd, "retention_offer_once"),
+        cancel_show_lost_benefits: bool(fd, "cancel_show_lost_benefits"),
+        cancel_competitors: Array.from(
+          new Set(
+            fd
+              .getAll("cancel_competitors")
+              .map((v) => String(v).trim().slice(0, 60))
+              .filter(Boolean),
+          ),
+        ).slice(0, 20),
+        cancel_copy: {
+          reason_title: strOrNull(fd, "cancel_copy_reason_title"),
+          offers_title: strOrNull(fd, "cancel_copy_offers_title"),
+          confirm_title: strOrNull(fd, "cancel_copy_confirm_title"),
+        },
         portal_email_code: bool(fd, "portal_email_code"),
         portal_link_hours: intOrNull(fd, "portal_link_hours", 1, 24),
         portal_email_link_days: intOrNull(fd, "portal_email_link_days", 1, 14),

@@ -4,6 +4,7 @@ import {
   Gavel,
   HandCoins,
   Home,
+  ListChecks,
   Package,
   Plug,
   Receipt,
@@ -60,6 +61,8 @@ export interface BizNavLeaf {
    * needing action.
    */
   badgeTone?: "attention" | "news";
+  /** What a screen reader hears for the badge; default "<n> <label> needing attention". */
+  badgeLabel?: string;
   section?: BizNavSection;
 }
 export interface BizNavGroup {
@@ -109,10 +112,20 @@ export function businessNavEntries({
    * Live counts for the work surfaces. Omit a key to render no badge — the layout soft-fails
    * these, and "we could not count" must not display as zero.
    */
-  counts?: { retries?: number; disputes?: number };
+  counts?: { retries?: number; disputes?: number; setupLeft?: number };
 }): BizNavEntry[] {
   const base = `/businesses/${biz}`;
   return [
+    // Only while setup steps are open and the member has not hidden it (the count says both).
+    {
+      href: `${base}/get-started`,
+      label: "Get started",
+      icon: ListChecks,
+      show: (counts?.setupLeft ?? 0) > 0 && sees(perms, "settings:view"),
+      badge: counts?.setupLeft,
+      badgeTone: "news",
+      badgeLabel: `${counts?.setupLeft ?? 0} setup steps left`,
+    },
     {
       href: base,
       label: "Home",
@@ -140,6 +153,11 @@ export function businessNavEntries({
         {
           href: `${base}/reports/cancellations`,
           label: "Cancellations",
+          show: hasModel(models, "subscriptions"),
+        },
+        {
+          href: `${base}/reports/retention`,
+          label: "Retention",
           show: hasModel(models, "subscriptions"),
         },
         { href: `${base}/reports/recovery`, label: "Recovery", show: true },
@@ -327,6 +345,8 @@ export function businessNavEntries({
         // Was reachable only from a link inside the old settings page.
         { href: `${base}/settings/custom-fields`, label: "Custom fields", show: true },
         { href: `${base}/settings/reason-codes`, label: "Reason codes", show: true },
+        { href: `${base}/settings/retention`, label: "Retention rules", show: true },
+        { href: `${base}/settings/winback`, label: "Win-back offers", show: true },
         {
           href: `${base}/transfer`,
           label: "Transfer & sample data",

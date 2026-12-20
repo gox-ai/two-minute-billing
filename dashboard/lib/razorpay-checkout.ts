@@ -29,6 +29,9 @@ export interface RazorpayCheckoutDescriptor {
   recurring: boolean;
   /** Rail the auth order is already bound to (card | upi | emandate). */
   method?: string;
+  /** One-off orders: the order's amount, for a UPI app payment the page starts itself. */
+  amountMinor?: number;
+  currency?: string;
 }
 
 export type RazorpayResult =
@@ -37,7 +40,8 @@ export type RazorpayResult =
   /** A payment RazorPay reported done without naming it: the engine reads it from the order. */
   | { status: "unconfirmed" }
   | { status: "dismissed" }
-  | { status: "failed"; message: string };
+  /** `paymentId`: the last payment RazorPay refused, when it created one. */
+  | { status: "failed"; message: string; paymentId?: string };
 
 interface RazorpayInstance {
   open(): void;
@@ -98,6 +102,13 @@ export async function openRazorpayCheckout(
      */
     description?: string;
     prefill?: { name?: string | null; email?: string | null; contact?: string | null };
+    /**
+     * The page already offered UPI (app buttons or a QR) and the buyer chose another method:
+     * open on the card form. UPI stays in the sheet's list.
+     */
+    startOnCard?: boolean;
+    /** The business's icon. Without it the window shows the gateway account's own logo. */
+    logoUrl?: string | null;
   },
 ): Promise<RazorpayResult> {
   // TM Test simulates this rail. Its own dialog answers; the real sheet would open with a
@@ -156,6 +167,7 @@ export async function openRazorpayCheckout(
      * as a failure rather than as a shrug.
      */
     let lastFailure: string | null = null;
+    let lastFailedPayment: string | undefined;
     const rzp = new Razorpay({
       key: descriptor.keyId,
       order_id: descriptor.orderId,
@@ -168,6 +180,7 @@ export async function openRazorpayCheckout(
       // reads as a success that vaulted nothing.
       ...(descriptor.recurring ? { recurring: 1 } : {}),
       name: context.businessName,
+      ...(context.logoUrl ? { image: context.logoUrl } : {}),
       ...(context.description ? { description: context.description } : {}),
       // The rail is fixed by the auth order server-side, so Checkout offers only
       // what that order allows — we deliberately don't re-specify it here.
@@ -175,6 +188,7 @@ export async function openRazorpayCheckout(
         ...(context.prefill?.name ? { name: context.prefill.name } : {}),
         ...(context.prefill?.email ? { email: context.prefill.email } : {}),
         ...(context.prefill?.contact ? { contact: context.prefill.contact } : {}),
+        ...(context.startOnCard && !descriptor.recurring ? { method: "card" } : {}),
       },
       handler: (response: { razorpay_payment_id?: string }) =>
         response.razorpay_payment_id
@@ -191,11 +205,20 @@ export async function openRazorpayCheckout(
       // carries the last refusal when there was one — otherwise the buyer simply left.
       modal: {
         ondismiss: () =>
-          done(lastFailure ? { status: "failed", message: lastFailure } : { status: "dismissed" }),
+          done(
+            lastFailure
+              ? {
+                  status: "failed",
+                  message: lastFailure,
+                  ...(lastFailedPayment ? { paymentId: lastFailedPayment } : {}),
+                }
+              : { status: "dismissed" },
+          ),
       },
     });
     rzp.on("payment.failed", (e) => {
       lastFailure = razorpayClientReason(e?.error);
+      lastFailedPayment = e?.error?.metadata?.payment_id ?? lastFailedPayment;
       // Every refusal is reported as it happens: the sheet stays open for a retry, and a
       // later success or dismissal must not hide the refusals before it.
       reportBuyerError(lastFailure, { gateway: "razorpay", step: "sheet_failed" });

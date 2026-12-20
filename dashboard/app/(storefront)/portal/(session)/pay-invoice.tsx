@@ -1,5 +1,6 @@
 "use client";
 
+import { brandLabel } from "@/lib/labels";
 import { embedNotify, useEmbed } from "@/components/embed-bridge";
 import * as React from "react";
 import { createPortal } from "react-dom";
@@ -38,12 +39,23 @@ import {
   savePendingPayment,
 } from "@/lib/pending-payment";
 import { RadioGroup, RadioOption } from "@/components/ui/radio-group";
+import { OPTION_LIST, optionRow } from "@/components/ui/option-list";
+import { cn } from "@/lib/utils";
 import { SegmentIndicator } from "@/components/ui/segment-indicator";
 import { Landmark } from "lucide-react";
 import { PaymentMark, paymentMarkKey, type PaymentMarkKey } from "@/components/brand/payment-mark";
 import { CheckboxField } from "@/components/ui/checkbox";
 import { money } from "@/lib/format";
 import { privacyText } from "../../storefront-text";
+import { UpiQrPanel } from "../../upi-qr-panel";
+import {
+  availableUpiApps,
+  isPhone,
+  payWithUpiApp,
+  UPI_APPS,
+  upiAppLabel,
+  type UpiApp,
+} from "@/lib/razorpay-upi";
 
 /** A new Pay now try on an invoice (`detail`: its id). */
 const PAY_RETRY_EVENT = "tmb:pay-retry";
@@ -80,6 +92,8 @@ type PayChoice = {
   formHere?: boolean;
   /** The open row's gateway form shows its own card logos (see FORM_SHOWS_CARD_LOGOS). */
   formLogos?: boolean;
+  /** A RazorPay UPI row with UPI on the page: app buttons on phones, a QR on computers. */
+  upi?: { key_id: string; phones: boolean; computers: boolean };
 };
 
 /**
@@ -121,6 +135,12 @@ function rowNote(method: string, gatewayKey: string | undefined): string | null 
   return null;
 }
 
+/** Under the save box, where the gateway cannot save some cards (Razorpay: American Express). */
+function cannotSaveNote(brands: string[]): string {
+  const names = brands.map(brandLabel);
+  return `${names.join(" and ")} cards cannot be saved for automatic payments. To pay with one, clear this box.`;
+}
+
 /** What the save box names: the method the row keeps. */
 function saveNoun(method?: string): string {
   if (method === "paypal") return "PayPal account";
@@ -134,6 +154,12 @@ const GATEWAY_SIDE = new Set(["gateway_request_rejected", "gateway_error", "proc
 
 /** Above this, an India card or UPI debit needs the buyer's approval every time (RBI). */
 const INR_AFA_LIMIT_MINOR = 1_500_000;
+/** The engine's "not paid yet" on leg 2 (`consumePaymentIntent`), which a UPI QR waits through. */
+const NOT_COMPLETE_YET = /did not tell us yet that this payment is complete/;
+/** Another completion of this payment runs (the gateway's webhook): ask again shortly. */
+const STILL_COMPLETING = /already in progress\. Wait a moment/;
+/** How often a UPI QR asks whether it was paid. */
+const UPI_QR_POLL_MS = 4000;
 
 /** A new method's row: what the buyer pays WITH, never the provider's name. */
 function newMethodLabel(
@@ -300,6 +326,39 @@ export function PayInvoiceButton({
   /** Pay and save: the buyer's answer for the picked new-method row. */
   const [keep, setKeep] = React.useState(false);
   const pickedChoice = choices?.find((c) => c.key === picked);
+  /** A computer: a UPI row pays by a QR on the page (`upi_qr_on_computers`). */
+  const [computer, setComputer] = React.useState(false);
+  React.useEffect(() => setComputer(!isPhone()), []);
+  /** The UPI apps this phone can pay through, for a UPI row's buttons (`upi_app_buttons`). */
+  const [upiAppsHere, setUpiAppsHere] = React.useState<UpiApp[]>([]);
+  const upiPhoneKey = choices?.find((c) => c.upi?.phones)?.upi?.key_id ?? null;
+  React.useEffect(() => {
+    if (!upiPhoneKey) return;
+    let live = true;
+    void availableUpiApps(upiPhoneKey).then((apps) => {
+      if (live) setUpiAppsHere(apps);
+    });
+    return () => {
+      live = false;
+    };
+  }, [upiPhoneKey]);
+  /** Saving the method registers a mandate, which only the gateway's window can do. */
+  const saving = (c: PayChoice) => c.save?.mode === "always" || (c.save?.mode === "offer" && keep);
+  /** The open UPI row shows app buttons in place of Pay. */
+  const upiTiles = (c: PayChoice | undefined) =>
+    Boolean(c?.upi?.phones && !computer && upiAppsHere.length > 0 && !saving(c!));
+  /** Pay on the open UPI row shows a QR on this page. */
+  const upiQrFor = (c: PayChoice | undefined) =>
+    Boolean(c?.upi?.computers && computer && !saving(c!));
+  /** A UPI QR waits for the buyer's scan; a UPI app waits for their approval. */
+  const [upiQr, setUpiQr] = React.useState<{
+    imageUrl: string;
+    closesAt: number | null;
+    leave: (why: "cancel" | "other") => void;
+  } | null>(null);
+  const [upiWaiting, setUpiWaiting] = React.useState<{ app: UpiApp; cancel: () => void } | null>(
+    null,
+  );
   React.useEffect(() => {
     setKeep(pickedChoice?.save?.checked === true);
   }, [pickedChoice?.key, pickedChoice?.save?.checked]);
@@ -381,6 +440,7 @@ export function PayInvoiceButton({
       portalPayGatewaysAction(session, currency).catch(() => ({ ok: false as const, error: "" })),
     ]);
     const gws = listed.ok ? listed.gateways : [];
+    const upiFor = (gwa: string) => gws.find((g) => g.id === gwa)?.upi_apps;
     // Apple Pay opens on the gateway's own page. Shown only where the browser can pay with it.
     const wallets: PayChoice[] = applePayReady()
       ? gws
@@ -433,6 +493,9 @@ export function PayInvoiceButton({
             note,
             formHere: note == null,
             formLogos: gk != null && FORM_SHOWS_CARD_LOGOS.has(gk),
+            ...(n.method === "upi" && upiFor(n.gateway_account)
+              ? { upi: upiFor(n.gateway_account)! }
+              : {}),
           };
         })
       : // Options did not load: the old provider list still lets the buyer pay.
@@ -449,7 +512,9 @@ export function PayInvoiceButton({
       saved.length === 0 &&
       wallets.length === 0 &&
       fresh.length <= 1 &&
-      only?.save?.mode !== "offer"
+      only?.save?.mode !== "offer" &&
+      // UPI on the page is a choice in the list (its app buttons, or Pay for the QR).
+      !only?.upi
     )
       return void pay(
         only?.gateway,
@@ -479,6 +544,8 @@ export function PayInvoiceButton({
     methodType?: string,
     /** Step 1's row key: draw the gateway's form inside that row (option C). */
     inlineFor?: string,
+    /** A UPI row: pay in this app (a phone), or by a QR on this page (a computer). */
+    upi?: { app?: UpiApp; qr?: boolean },
   ) => {
     inlineRun.current = inlineFor ?? null;
     if (!inlineFor) setBusy(true);
@@ -494,6 +561,7 @@ export function PayInvoiceButton({
         paymentMethod,
         save,
         methodType,
+        upi?.qr,
       );
       if (!res.ok) return void refuse(res.error);
 
@@ -526,30 +594,132 @@ export function PayInvoiceButton({
           "We could not take your payment. The payment provider did not send the next step.",
         );
 
+      // A UPI QR on this page (a computer): show it and ask until it is paid, the buyer
+      // leaves it, or it closes. Another method starts a new payment; the engine closes the QR.
+      if (action.mode === "upi_qr" && action.upiQr) {
+        const qr = action.upiQr;
+        let left: "cancel" | "other" | null = null;
+        setUpiQr({
+          imageUrl: qr.imageUrl,
+          closesAt: qr.closesAt,
+          leave: (why) => {
+            left = why;
+          },
+        });
+        try {
+          for (;;) {
+            await new Promise((wake) => setTimeout(wake, UPI_QR_POLL_MS));
+            if (left) break;
+            if (qr.closesAt != null && Date.now() / 1000 > qr.closesAt)
+              return void refuse("The QR code expired. To try again, select Pay now.");
+            const done = await portalPayInvoiceAction(
+              session,
+              invoice,
+              window.location.origin,
+              pending.payment_intent.id,
+            );
+            if (done.ok) {
+              if (done.result.object !== "invoice_collection" && done.result.payment_error)
+                return void refuse(done.result.payment_error.message);
+              return finish(done.result);
+            }
+            if (!NOT_COMPLETE_YET.test(done.error) && !STILL_COMPLETING.test(done.error))
+              return void refuse(done.error);
+          }
+        } finally {
+          setUpiQr(null);
+        }
+        // "Pay with a card or another method": back to the list of ways to pay.
+        if (left === "other") void startPay();
+        return;
+      }
+
       // RazorPay: the challenge is their embedded modal, opened from this click. It
       // must be opened synchronously off the user gesture, which is why the whole
       // flow lives in the client rather than redirecting through the server.
       if (action.mode === "checkout" && action.checkout) {
-        const result = await openRazorpayCheckout(action.checkout as RazorpayCheckoutDescriptor, {
-          purpose: "payment",
-          businessName: me.business.name,
-          // Names what this sheet is FOR. `description` used to be hardcoded to "Save
-          // this card for future payments" inside the helper, which is a lie here — the
-          // buyer is settling an invoice, not saving an instrument — and it read that way
-          // inside RazorPay's own modal at the moment they paid. It is a parameter now,
-          // and the default is nothing rather than a plausible wrong sentence.
-          description: `Payment for invoice ${invoice}`,
-          prefill: {
-            // The human at the keyboard, so the ACCOUNT HOLDER — not the billing
-            // contact. The buyer is authenticating a payment in their own name;
-            // prefilling their finance team's would make them correct it or abandon.
-            name: accountHolderName(me.customer),
-            email: me.customer.email,
-            contact: me.customer.phone ?? me.customer.address.phone,
-          },
-        });
+        const buyer = {
+          email: me.customer.email,
+          contact: me.customer.phone ?? me.customer.address.phone,
+        };
+        // A UPI app button: start the payment in that app, no window. Null = this order
+        // cannot, so the window opens as before.
+        const app = upi?.app;
+        /** Our own check settled the invoice while the buyer was in the app. */
+        let settledHere:
+          | Extract<Awaited<ReturnType<typeof portalPayInvoiceAction>>, { ok: true }>["result"]
+          | null = null;
+        const viaApp = app
+          ? await (async () => {
+              try {
+                return await payWithUpiApp(
+                  action.checkout as RazorpayCheckoutDescriptor,
+                  app,
+                  buyer,
+                  (cancel) => setUpiWaiting({ app, cancel }),
+                  // razorpay.js often never reports back after the app switch: ask our engine.
+                  async () => {
+                    const done = await portalPayInvoiceAction(
+                      session,
+                      invoice,
+                      window.location.origin,
+                      pending.payment_intent.id,
+                    );
+                    if (
+                      !done.ok ||
+                      (done.result.object !== "invoice_collection" && done.result.payment_error)
+                    )
+                      return false;
+                    settledHere = done.result;
+                    return true;
+                  },
+                );
+              } finally {
+                setUpiWaiting(null);
+              }
+            })()
+          : null;
+        if (settledHere) return finish(settledHere);
+        const result =
+          viaApp ??
+          (await openRazorpayCheckout(action.checkout as RazorpayCheckoutDescriptor, {
+            purpose: "payment",
+            businessName: me.business.name,
+            logoUrl: me.business.icon_url ?? me.business.logo_url,
+            // Names what this sheet is FOR. `description` used to be hardcoded to "Save
+            // this card for future payments" inside the helper, which is a lie here — the
+            // buyer is settling an invoice, not saving an instrument — and it read that way
+            // inside RazorPay's own modal at the moment they paid. It is a parameter now,
+            // and the default is nothing rather than a plausible wrong sentence.
+            description: `Payment for invoice ${invoice}`,
+            prefill: {
+              // The human at the keyboard, so the ACCOUNT HOLDER — not the billing
+              // contact. The buyer is authenticating a payment in their own name;
+              // prefilling their finance team's would make them correct it or abandon.
+              name: accountHolderName(me.customer),
+              email: me.customer.email,
+              contact: me.customer.phone ?? me.customer.address.phone,
+            },
+          }));
         if (result.status === "dismissed") return;
-        if (result.status === "failed") return void refuse(result.message);
+        if (result.status === "failed") {
+          // A UPI app can approve after the page heard "failed" (the buyer came back late):
+          // ask once before saying so, so a paid buyer is never told to pay again.
+          if (viaApp) {
+            const late = await portalPayInvoiceAction(
+              session,
+              invoice,
+              window.location.origin,
+              pending.payment_intent.id,
+            );
+            if (
+              late.ok &&
+              !(late.result.object !== "invoice_collection" && late.result.payment_error)
+            )
+              return finish(late.result);
+          }
+          return void refuse(result.message);
+        }
         // Re-post the SAME call carrying the authorized intent; the server consumes it
         // against this invoice.
         const done = await portalPayInvoiceAction(
@@ -878,22 +1048,19 @@ export function PayInvoiceButton({
               value={picked ?? ""}
               onValueChange={setPicked}
               aria-label="Payment method"
-              className="relative isolate flex flex-col gap-0 overflow-hidden rounded-xl border"
+              className={cn(OPTION_LIST, "relative isolate")}
             >
               {/* One ring that glides to the selected row and eases to its height. */}
-              <SegmentIndicator className="rounded-none bg-muted/40 shadow-none ring-1 ring-primary/50 ease-(--ease-glide) ring-inset" />
+              <SegmentIndicator className="rounded-none bg-primary/5 shadow-none ease-(--ease-glide)" />
               {choices.map((c) => {
                 const open = picked === c.key;
                 return (
                   <div
                     key={c.key}
-                    className={`border-b px-3.5 py-3 transition-colors last:border-b-0 ${
-                      open
-                        ? "segment-on bg-muted/40 ring-1 ring-primary/50 ring-inset"
-                        : c.disabled
-                          ? "bg-muted/40"
-                          : "hover:bg-muted/50"
-                    }`}
+                    className={optionRow(
+                      open,
+                      open ? "segment-on" : c.disabled ? "bg-muted/40" : undefined,
+                    )}
                   >
                     <RadioOption
                       value={c.key}
@@ -920,15 +1087,62 @@ export function PayInvoiceButton({
                       }
                       {...(c.hint ? { hint: c.hint } : {})}
                     />
-                    {open && (c.note || c.save || c.formHere) ? (
+                    {open && (c.note || c.save || c.formHere || upiTiles(c)) ? (
                       <div className="sf-expand mt-3 flex flex-col gap-3 pl-7">
-                        {c.note ? <p className="text-xs text-muted-foreground">{c.note}</p> : null}
+                        {c.note && !upiTiles(c) && !upiQrFor(c) ? (
+                          <p className="text-xs text-muted-foreground">{c.note}</p>
+                        ) : upiQrFor(c) ? (
+                          <p className="text-xs text-muted-foreground">
+                            Select Pay to show a UPI QR code. You scan it with a UPI app on your
+                            phone.
+                          </p>
+                        ) : null}
+                        {upiTiles(c) ? (
+                          <div
+                            role="group"
+                            aria-label="Pay with a UPI app"
+                            className="grid grid-cols-3 gap-2"
+                          >
+                            {UPI_APPS.filter((a) => upiAppsHere.includes(a.app)).map(
+                              ({ app, label, mark }) => (
+                                <Button
+                                  key={app}
+                                  variant="outline"
+                                  className="h-auto flex-col gap-1.5 px-1 py-3 whitespace-normal"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    setChoices(null);
+                                    void pay(
+                                      c.gateway,
+                                      undefined,
+                                      undefined,
+                                      false,
+                                      undefined,
+                                      c.method,
+                                      undefined,
+                                      { app },
+                                    );
+                                  }}
+                                >
+                                  <PaymentMark mark={mark} className="h-8 w-16" />
+                                  <span className="text-center text-xs leading-tight font-medium">
+                                    {label}
+                                  </span>
+                                </Button>
+                              ),
+                            )}
+                          </div>
+                        ) : null}
                         {c.save?.mode === "offer" ? (
                           <CheckboxField
                             checked={keep}
                             onCheckedChange={setKeep}
                             label={`Save this ${saveNoun(c.method)} for future payments`}
-                            hint={c.save.text}
+                            hint={
+                              c.save.cannot_save_brands?.length
+                                ? `${c.save.text} ${cannotSaveNote(c.save.cannot_save_brands)}`
+                                : c.save.text
+                            }
                           />
                         ) : c.save?.mode === "always" ? (
                           <p className="text-xs text-muted-foreground">{c.save.text}</p>
@@ -953,7 +1167,7 @@ export function PayInvoiceButton({
                 );
               })}
             </RadioGroup>
-            {inlineChoice ? null : (
+            {inlineChoice || upiTiles(pickedChoice) ? null : (
               <PaymentDialogFooter>
                 <Button
                   disabled={busy || !picked}
@@ -973,6 +1187,8 @@ export function PayInvoiceButton({
                           }
                         : undefined,
                       chosen?.paymentMethod || chosen?.wallet ? undefined : chosen?.method,
+                      undefined,
+                      upiQrFor(chosen) ? { qr: true } : undefined,
                     );
                   }}
                 >
@@ -982,6 +1198,35 @@ export function PayInvoiceButton({
             )}
           </div>
         ) : null}
+      </PaymentDialog>
+      <PaymentDialog
+        open={upiQr != null}
+        onClose={() => upiQr?.leave("cancel")}
+        title={`Pay ${amount}`}
+        description="Pay with any UPI app on your phone."
+      >
+        {upiQr ? (
+          <UpiQrPanel
+            imageUrl={upiQr.imageUrl}
+            closesAt={upiQr.closesAt}
+            onOther={() => upiQr.leave("other")}
+            onCancel={() => upiQr.leave("cancel")}
+          />
+        ) : null}
+      </PaymentDialog>
+      <PaymentDialog
+        open={upiWaiting != null}
+        onClose={() => upiWaiting?.cancel()}
+        title={upiWaiting ? `Approve the payment in ${upiAppLabel(upiWaiting.app)}` : ""}
+        description={
+          upiWaiting?.app === "any"
+            ? "Select your UPI app on this phone. Approve the payment there. Then come back to this page. It completes by itself."
+            : `${upiWaiting ? upiAppLabel(upiWaiting.app) : "The app"} opens on this phone. Approve the payment there. Then come back to this page. It completes by itself.`
+        }
+      >
+        <Button variant="outline" className="w-full" onClick={() => upiWaiting?.cancel()}>
+          Cancel and select a different method
+        </Button>
       </PaymentDialog>
       {/* A dialog, not an inline panel: the invoice row's action slot is sized for a
           28px button, and rendering a card form into it collapsed the invoice text to a

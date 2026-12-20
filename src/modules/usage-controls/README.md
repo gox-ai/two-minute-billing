@@ -97,6 +97,7 @@ Every control is off until a business configures one (`businesses.usage_controls
   origins.
 
 ## Changelog
+- **2026-12-04** — Inside an access check (`inSnapshotScope`), `loadCustomerLimits` for one currency reads the limits and that currency's reached tier together. Elsewhere unchanged.
 - **2026-11-27** — The widget `script_url` is built from `ADVERTISED_API_URL`; `WEBHOOK_BASE_URL` is gone.
 - 2026-11-26 — The dashboard edits the widget's origins on Settings → Checkout ("Embed on your
   website"), the one list for checkout, portal and widget; the usage-controls page links to it.
