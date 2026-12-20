@@ -74,41 +74,8 @@ const checked = computed(() => pageDates.value?.m?.slice(0, 10));
 
 const gatewayCount = gatewayData.gateways.length;
 
-/** The plan prices, read from the catalogue at build time, with the date they were read. */
+/** The date the plan catalogue was read at build time. */
 const catChecked = useState("hp-cat-checked", () => new Date().toISOString().slice(0, 10));
-const catCheckedText = computed(() =>
-  new Date(`${catChecked.value}T00:00:00Z`).toLocaleDateString("en-US", {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-    timeZone: "UTC",
-  }),
-);
-const planRows = computed(() => {
-  const cur = plans.value?.preferred ?? "USD";
-  const f = (m: number) =>
-    new Intl.NumberFormat(moneyLocale(cur), {
-      style: "currency",
-      currency: cur,
-      maximumFractionDigits: 0,
-    }).format(m / 100);
-  const free = freePlans.value.find((p) => p.currency === cur);
-  const paid = (plans.value?.plans ?? [])
-    .filter((p) => p.currency === cur && p.interval === "month" && p.amountMinor > 0)
-    .sort((a, b) => a.amountMinor - b.amountMinor)
-    .map((p) => {
-      const band = bandOf(p);
-      return {
-        bills: band ? `Up to ${f(band)} a month` : "",
-        price: `${f(p.amountMinor)} a month`,
-      };
-    });
-  return [
-    ...(free?.bandMinor ? [{ bills: `Under ${f(free.bandMinor)} a month`, price: f(0) }] : []),
-    ...paid,
-  ];
-});
-
 /** The developer band's spec list: what an integration can rely on. */
 const devSpecs = [
   { k: "Testing", v: "Test cards for declines, expired cards and 3-D Secure" },
@@ -310,6 +277,7 @@ useMarketingSeo({
             tax, VAT and GST on every invoice.
           </p>
         </div>
+        <!-- Customer logos: hidden until we have more brands to show.
         <div class="hp-proof" data-md="skip">
           <p id="proof-title" class="hp-proof-label">Businesses that bill with us</p>
           <ul class="hp-logos" aria-labelledby="proof-title">
@@ -342,6 +310,7 @@ useMarketingSeo({
             </li>
           </ul>
         </div>
+        -->
         <MkGatewayPicker>
           <template #text>
             <span class="mk-kicker mb-4">Payments</span>
@@ -423,40 +392,6 @@ useMarketingSeo({
               from {{ steps.step0 }} to {{ steps.top }} a month. You get every feature. We never
               take a share of your revenue.
             </p>
-            <div
-              v-if="planRows.length"
-              class="hp-table-wrap hp-plans mt-5"
-              role="region"
-              aria-label="Plan prices"
-              tabindex="0"
-            >
-              <table :data-checked="catChecked" data-source="/api/plans" class="hp-table">
-                <caption class="hp-table-cap">
-                  Monthly price by billing volume
-                </caption>
-                <thead>
-                  <tr>
-                    <th scope="col" class="mk-label">You bill</th>
-                    <th scope="col" class="mk-label">Price</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="r in planRows" :key="r.bills">
-                    <th scope="row">{{ r.bills }}</th>
-                    <td>{{ r.price }}</td>
-                  </tr>
-                </tbody>
-              </table>
-              <p class="hp-src">
-                From our plan catalog, checked
-                <time :datetime="catChecked">{{ catCheckedText }}</time
-                >. <MkLink to="/pricing">See prices in your currency</MkLink>.
-              </p>
-              <p class="hp-src">
-                Bill over {{ steps.topBand }} a month? The price stays {{ steps.top }}. We offer an
-                agreement.
-              </p>
-            </div>
           </div>
           <div id="migration">
             <span class="mk-kicker mb-4">Migration</span>
